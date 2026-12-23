@@ -1,0 +1,56 @@
+---
+import Base from '../layouts/Base.astro';
+import Nav from '../components/Nav.astro';
+import Starfield from '../components/Starfield.astro';
+import StarTuner from '../components/StarTuner.astro';
+import Footer from '../components/Footer.astro';
+import Hero from '../modules/Hero.astro';
+import Research from '../modules/Research.astro';
+import Photos from '../modules/Photos.astro';
+import Projects from '../modules/Projects.astro';
+import { modules, type ModuleId } from '../config/site';
+
+// 新板块：写好组件后在这里登记，再到 config/site.ts 加一行
+const registry: Record<ModuleId, typeof Research> = {
+  research: Research,
+  photos: Photos,
+  projects: Projects,
+};
+const active = modules.filter((m) => m.enabled);
+---
+
+<Base>
+  <a class="skip" href="#main">跳到正文</a>
+  <Starfield />
+  <div id="top"></div>
+  <Nav />
+  <Hero />
+  <main id="main" class="wrap" tabindex="-1">
+    {
+      active.map((m) => {
+        const Module = registry[m.id];
+        return <Module id={m.id} title={m.title} />;
+      })
+    }
+  </main>
+  <Footer />
+  {import.meta.env.DEV && <StarTuner />}
+</Base>
+
+<style>
+  .skip {
+    position: fixed;
+    top: 12px;
+    left: 20px;
+    z-index: 10;
+    padding: 8px 16px;
+    background: var(--card);
+    transform: translateY(-200%);
+  }
+  .skip:focus {
+    transform: none;
+  }
+  main:focus {
+    outline: none;
+  }
+</style>

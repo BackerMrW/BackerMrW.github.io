@@ -1,0 +1,212 @@
+---
+import { getCollection } from 'astro:content';
+import { getImage, Picture } from 'astro:assets';
+import { formatExposure } from '../scripts/format';
+
+interface Props {
+  id: string;
+  title: string;
+}
+const { id, title } = Astro.props;
+
+const entries = (await getCollection('photos')).sort((a, b) => a.data.order - b.data.order);
+const photos = await Promise.all(
+  entries.map(async ({ data }) => ({
+    ...data,
+    exposure: `总曝光 ${formatExposure(data.exposureSeconds)}`,
+    full: await getImage({ src: data.image, format: 'webp', width: 2000, quality: 66 }),
+  })),
+);
+---
+
+<section class="section" id={id} aria-labelledby={`${id}-title`}>
+  <h2 id={`${id}-title`}>{title}</h2>
+  <div class="grid">
+    {
+      photos.map((p) => (
+        <figure class:list={['card', { featured: p.featured }]}>
+          <a
+            href={p.full.src}
+            data-photo={`${p.code} ${p.name}，${p.exposure}`}
+            aria-label={`查看大图：${p.code} ${p.name}，${p.exposure}`}
+          >
+            <Picture
+              src={p.image}
+              formats={['avif', 'webp']}
+              widths={p.featured ? [480, 800, 1340] : [400, 700]}
+              sizes={p.featured ? '(max-width: 680px) 100vw, 670px' : '(max-width: 680px) 100vw, 390px'}
+              quality={p.featured ? 60 : 50}
+              alt={p.alt}
+            />
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M10 2h4v4M14 2 9.5 6.5M6 14H2v-4M2 14l4.5-4.5" />
+            </svg>
+          </a>
+          <figcaption>
+            <b>{p.code}</b>
+            <span>{p.name}</span>
+            <small>{p.exposure}</small>
+          </figcaption>
+        </figure>
+      ))
+    }
+  </div>
+
+  <dialog id="lightbox" aria-labelledby="lightbox-title">
+    <div>
+      <img alt="" />
+      <p>
+        <span id="lightbox-title"></span>
+        <button type="button">关闭</button>
+      </p>
+    </div>
+  </dialog>
+</section>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: 1.72fr 1fr;
+    gap: 20px;
+  }
+  figure {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    overflow: hidden;
+    transition: border-color 0.15s;
+  }
+  figure:hover {
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  }
+  .featured {
+    grid-row: span 2;
+  }
+  a {
+    position: relative;
+    display: block;
+    flex: 1;
+    min-height: 0;
+    aspect-ratio: 3 / 2;
+    cursor: zoom-in;
+  }
+  a:focus-visible {
+    outline-offset: -4px;
+  }
+  .featured a {
+    aspect-ratio: auto;
+  }
+  a :global(img) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  svg {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    width: 30px;
+    height: 30px;
+    padding: 7px;
+    color: var(--text);
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    border-radius: 8px;
+  }
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+    padding: 12px 18px 14px;
+  }
+  b {
+    font: 500 20px/1.4 var(--display);
+  }
+  small {
+    margin-left: auto;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  dialog {
+    max-width: none;
+    max-height: none;
+    margin: auto;
+    padding: 0;
+    color: var(--text);
+    background: none;
+    border: 0;
+  }
+  dialog::backdrop {
+    background: rgb(10 11 16 / 0.94);
+  }
+  dialog img {
+    display: block;
+    max-width: 94vw;
+    max-height: calc(100dvh - 6rem);
+    border-radius: 6px;
+  }
+  dialog p {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin: 0;
+    padding-top: 12px;
+  }
+  dialog button {
+    min-width: 72px;
+    min-height: 44px;
+    font: inherit;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  @media (max-width: 680px) {
+    .grid {
+      grid-template-columns: 1fr;
+    }
+    .featured {
+      grid-row: auto;
+    }
+    .featured a {
+      aspect-ratio: 4 / 3;
+    }
+  }
+</style>
+
+<style is:global>
+  html:has(#lightbox[open]) {
+    overflow: hidden;
+  }
+</style>
+
+<script>
+  const dialog = document.getElementById('lightbox') as HTMLDialogElement | null;
+  if (dialog) {
+    const img = dialog.querySelector('img')!;
+    const caption = dialog.querySelector('span')!;
+    document.querySelectorAll<HTMLAnchorElement>('a[data-photo]').forEach((link) => {
+      link.addEventListener('click', (e) => {
+        // Ctrl / Shift 等组合键照常在新标签页打开原图
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        const thumb = link.querySelector('img')!;
+        img.removeAttribute('src');
+        img.width = 2000;
+        img.height = Math.round((img.width * thumb.height) / thumb.width);
+        img.alt = thumb.alt;
+        img.src = link.href;
+        caption.textContent = link.dataset.photo!;
+        dialog.showModal();
+      });
+    });
+    dialog.querySelector('button')!.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+  }
+</script>

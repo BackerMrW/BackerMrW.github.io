@@ -1,0 +1,52 @@
+---
+import { modules, site } from '../config/site';
+const items = modules.filter((m) => m.enabled);
+---
+
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label={`${site.name}，返回顶部`}>{site.name}</a>
+    <nav aria-label="页内导航">
+      {items.map((m) => <a href={`#${m.id}`}>{m.nav}</a>)}
+    </nav>
+  </div>
+</header>
+
+<style>
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: linear-gradient(
+      color-mix(in srgb, var(--bg) 95%, transparent),
+      color-mix(in srgb, var(--bg) 78%, transparent) 70%,
+      transparent
+    );
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--nav-height);
+  }
+  .brand {
+    font: 500 18px/1 var(--display);
+    text-decoration: none;
+    padding: 13px 0;
+  }
+  nav {
+    display: flex;
+    gap: clamp(10px, 3vw, 28px);
+    margin-right: -6px;
+  }
+  nav a {
+    padding: 9px 6px;
+    font-size: 15px;
+    color: var(--muted);
+    text-decoration: none;
+    transition: color 0.15s;
+  }
+  nav a:hover {
+    color: var(--accent);
+  }
+</style>

@@ -1,0 +1,147 @@
+// 在真实浏览器里检查首页和 /agn/。默认用 Chrome，本机可设 BROWSER_CHANNEL=msedge
+import assert from 'node:assert/strict';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, join, normalize } from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { chromium } from 'playwright-core';
+
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+let server, base, browser;
+
+before(async () => {
+  server = createServer((req, res) => {
+    let file = join('dist', normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
+    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+    const found = existsSync(file);
+    if (!found) file = 'dist/404.html';
+    res.writeHead(found ? 200 : 404, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-length': statSync(file).size });
+    createReadStream(file).pipe(res);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
+});
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+async function open(path = '/', options = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options });
+  const page = await context.newPage();
+  const errors = [];
+  const requests = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('response', (r) => requests.push(r));
+  await page.goto(base + path, { waitUntil: 'networkidle' });
+  return { context, page, errors, requests };
+}
+const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
+
+describe('首页', { concurrency: 4 }, () => {
+  for (const [width, height] of [[360, 740], [768, 1024], [1440, 900], [844, 390]]) {
+    test(`${width}×${height}：无横向滚动，灯箱关闭按钮在屏幕内`, async () => {
+      const { context, page, errors } = await open('/', { viewport: { width, height } });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      for (const i of [0, 1, 2]) {
+        await page.locator('a[data-photo]').nth(i).click();
+        const button = page.locator('#lightbox button');
+        const box = await button.boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= height && box.x + box.width <= width, JSON.stringify(box));
+        await button.click();
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('手机首次加载不超过 500 KB，且没有第三方请求', async () => {
+    const { context, requests } = await open('/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
+    let total = 0;
+    for (const r of requests) {
+      assert.ok(r.url().startsWith(base), r.url());
+      total += Number(r.headers()['content-length'] ?? 0);
+    }
+    assert.ok(total > 0 && total <= 500 * 1024, `${Math.round(total / 1024)} KB`);
+    await context.close();
+  });
+
+  test('灯箱：Esc 关闭并归还焦点，Ctrl+点击不拦截', async () => {
+    const { context, page } = await open();
+    const link = page.locator('a[data-photo]').first();
+    await link.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), true);
+    assert.match(await page.locator('#lightbox-title').innerText(), /M42 猎户座大星云，总曝光 2 小时 34 分/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), false);
+    assert.equal(await link.evaluate((a) => document.activeElement === a), true);
+    await link.click({ modifiers: ['Control'] });
+    assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), false);
+    await context.close();
+  });
+
+  test('导航跳转后标题不被挡住', async () => {
+    const { context, page } = await open('/', { reducedMotion: 'reduce' });
+    for (const id of ['research', 'photos']) {
+      await page.click(`nav a[href="#${id}"]`);
+      const top = await page.locator(`#${id}-title`).evaluate((h) => h.getBoundingClientRect().top);
+      assert.ok(top >= 64 && top < 260, `${id}: ${top}`);
+    }
+    await context.close();
+  });
+
+  test('星空会动，暂停后静止，刷新后仍暂停', async () => {
+    const { context, page } = await open();
+    const first = await canvasData(page);
+    await page.waitForTimeout(700);
+    assert.notEqual(await canvasData(page), first);
+    await page.click('#sky-toggle');
+    assert.equal(await page.innerText('#sky-toggle'), '播放星空');
+    await page.reload();
+    assert.equal(await page.innerText('#sky-toggle'), '播放星空');
+    const paused = await canvasData(page);
+    await page.waitForTimeout(500);
+    assert.equal(await canvasData(page), paused);
+    await context.close();
+  });
+
+  test('系统减少动态时星空默认静止', async () => {
+    const { context, page } = await open('/', { reducedMotion: 'reduce' });
+    const first = await canvasData(page);
+    await page.waitForTimeout(500);
+    assert.equal(await canvasData(page), first);
+    assert.equal(await page.innerText('#sky-toggle'), '播放星空');
+    await context.close();
+  });
+
+  test('禁用 JS 时内容完整，照片链接直达图片', async () => {
+    const { context, page } = await open('/', { javaScriptEnabled: false });
+    for (const text of ['BackerMrW', '活动星系核与 TeV 耀变体的光变和偏振', 'siril-ipados']) assert.ok(await page.getByText(text).first().isVisible(), text);
+    const response = await page.goto(base + (await page.locator('a[data-photo]').first().getAttribute('href')));
+    assert.match(response.headers()['content-type'], /^image\//);
+    await context.close();
+  });
+});
+
+describe('其他页面', () => {
+  test('/agn/ 标题如实，说明贴图来源，能返回首页', async () => {
+    const { context, page } = await open('/agn/');
+    assert.equal(await page.innerText('h1'), '活动星系核示意');
+    assert.doesNotMatch(await page.content(), /GRMHD/);
+    assert.match(await page.locator('#aboutModal').textContent(), /不是数值模拟[\s\S]*AI 图像模型/);
+    assert.equal(await page.locator('.back-link').getAttribute('href'), '/#research');
+    await context.close();
+  });
+
+  test('不存在的地址显示 404 页', async () => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const response = await page.goto(base + '/nope/');
+    assert.equal(response.status(), 404);
+    assert.ok(await page.getByText('没有这个页面').isVisible());
+    await context.close();
+  });
+});

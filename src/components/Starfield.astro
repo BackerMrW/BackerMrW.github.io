@@ -1,0 +1,27 @@
+---
+// 两层画布：静态星只画一次，光变星单独重绘
+---
+
+<div class="sky" id="sky" aria-hidden="true">
+  <canvas></canvas>
+  <canvas></canvas>
+</div>
+
+<style>
+  .sky,
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .sky {
+    z-index: -2;
+  }
+</style>
+
+<script>
+  import { initSky } from '../scripts/sky';
+  initSky();
+</script>

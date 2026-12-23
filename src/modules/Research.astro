@@ -1,0 +1,126 @@
+---
+import { Picture } from 'astro:assets';
+import { research } from '../config/site';
+import poster from '../assets/agn/poster.jpg';
+
+interface Props {
+  id: string;
+  title: string;
+}
+const { id, title } = Astro.props;
+---
+
+<section class="section" id={id} aria-labelledby={`${id}-title`}>
+  <h2 id={`${id}-title`}>{title}</h2>
+  <div class="card layout">
+    <div class="text">
+      <p class="lead">{research.lead}</p>
+      <p class="note">{research.note}</p>
+      <dl>
+        {
+          research.terms.map((t) => (
+            <div>
+              <dt>{t.term}</dt>
+              <dd>{t.text}</dd>
+            </div>
+          ))
+        }
+      </dl>
+    </div>
+    <a class="agn" href="/agn/">
+      <Picture
+        src={poster}
+        formats={['avif', 'webp']}
+        widths={[480, 720, 1120]}
+        sizes="(max-width: 680px) 100vw, 520px"
+        quality={62}
+        alt="活动星系核示意图：黑洞周围是被引力弯折的吸积盘，外侧有尘埃环，上下各有一道喷流"
+      />
+      <span class="caption">
+        <strong>转动一个活动星系核</strong>
+        正对喷流看是耀变体，从侧面看会被尘埃环挡住。示意动画，不是数值模拟。
+      </span>
+    </a>
+  </div>
+</section>
+
+<style>
+  .layout {
+    display: grid;
+    grid-template-columns: 1.08fr 1fr;
+    overflow: hidden;
+  }
+  .text {
+    padding: clamp(22px, 3.4vw, 40px);
+  }
+  .lead {
+    margin: 0 0 10px;
+    font-size: clamp(19px, 2.3vw, 25px);
+    line-height: 1.6;
+    text-wrap: balance;
+  }
+  .note {
+    margin: 0 0 24px;
+    color: var(--muted);
+  }
+  dl {
+    display: grid;
+    gap: 18px;
+    margin: 0;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+  }
+  dt {
+    font-weight: 600;
+    color: var(--accent);
+  }
+  dd {
+    margin: 4px 0 0;
+    color: var(--muted);
+  }
+  .agn {
+    position: relative;
+    display: block;
+    min-height: 360px;
+    background: #020307;
+    text-decoration: none;
+  }
+  .agn:focus-visible {
+    outline-offset: -4px;
+  }
+  .agn :global(img) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .caption {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 72px 24px 20px;
+    font-size: 14px;
+    line-height: 1.7;
+    color: var(--muted);
+    background: linear-gradient(transparent, rgb(10 11 16 / 0.92) 55%);
+    text-wrap: pretty;
+  }
+  strong {
+    display: block;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .agn:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  @media (max-width: 680px) {
+    .layout {
+      grid-template-columns: 1fr;
+    }
+    .agn {
+      min-height: 300px;
+    }
+  }
+</style>
