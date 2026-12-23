@@ -10,6 +10,10 @@ const [diskTex, skyTex] = await Promise.all([
   getImage({ src: disk, format: 'webp', quality: 82 }),
   getImage({ src: sky, format: 'webp', quality: 82 }),
 ]);
+const html = body
+  .replace('<canvas id="glCanvas"></canvas>', '')
+  .replace('id="previewDiskImg"', `id="previewDiskImg" src="${diskTex.src}"`)
+  .replace('id="previewSkyImg"', `id="previewSkyImg" src="${skyTex.src}"`);
 const title = `活动星系核示意 · ${site.name}`;
 const description = '拖动查看活动星系核的吸积盘、尘埃环和喷流。示意动画，不是数值模拟。';
 ---
@@ -24,10 +28,20 @@ const description = '拖动查看活动星系核的吸积盘、尘埃环和喷�
     <meta name="theme-color" content="#020307" />
     <link rel="canonical" href={new URL('/agn/', Astro.site)} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <noscript>
+      <style is:inline>
+        /* 没有脚本时画面和按钮都不可用，只留标题和说明。选择器带 body 是为了压过后加载的 agn.css */
+        html:root, html body { height: auto; overflow: auto; }
+        body :is(#glCanvas, .toolbar-top-right, .bottom-dock, .fps-badge, .status-row, .type-desc, .metrics-grid, #btnCloseAbout) { display: none; }
+        body .hud-top-left { position: static; max-width: 680px; margin: 16px auto; padding: 0 16px; }
+        body .about-dialog { display: block; position: static; margin: 0 auto 16px; }
+        body .modal-box { max-height: none; }
+      </style>
+    </noscript>
   </head>
   <body>
     <canvas id="glCanvas" data-disk-url={diskTex.src} data-sky-url={skyTex.src}></canvas>
-    <Fragment set:html={body.replace('<canvas id="glCanvas"></canvas>', '')} />
+    <Fragment set:html={html} />
     <script>
       import '../agn/viewer.js';
     </script>

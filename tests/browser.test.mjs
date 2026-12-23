@@ -30,8 +30,9 @@ after(async () => {
   server?.close();
 });
 
-async function open(path = '/', options = {}) {
+async function open(path = '/', { init, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options });
+  if (init) await context.addInitScript(init);
   const page = await context.newPage();
   const errors = [];
   const requests = [];
@@ -43,6 +44,8 @@ async function open(path = '/', options = {}) {
   await page.goto(base + path, { waitUntil: 'networkidle' });
   return { context, page, errors, requests, responses };
 }
+// 只查界面时不真的画，CI 的软件渲染太慢；真实出画面由单独一项测试负责
+const skipDrawing = () => { WebGLRenderingContext.prototype.drawArrays = () => {}; };
 const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
 
 describe('首页', { concurrency: 4 }, () => {
@@ -151,7 +154,7 @@ describe('首页', { concurrency: 4 }, () => {
   });
 });
 
-describe('其他页面', () => {
+describe('其他页面', { concurrency: 4 }, () => {
   test('/agn/ 标题如实，说明贴图来源，能返回首页', async () => {
     const { context, page } = await open('/agn/');
     assert.equal(await page.innerText('h1'), '活动星系核示意');
@@ -162,7 +165,7 @@ describe('其他页面', () => {
   });
 
   test('/agn/ 键盘焦点不进入被遮住或隐藏的控件', async () => {
-    const { context, page } = await open('/agn/', { viewport: { width: 800, height: 300 }, reducedMotion: 'reduce' });
+    const { context, page } = await open('/agn/', { viewport: { width: 800, height: 300 }, reducedMotion: 'reduce', init: skipDrawing });
     const focused = () => page.evaluate(() => document.activeElement.id);
     await page.locator('#btnAbout').focus();
     await page.keyboard.press('Enter');
@@ -189,6 +192,81 @@ describe('其他页面', () => {
     assert.deepEqual(errors, []);
     await page.evaluate(() => document.getElementById('glCanvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
     await page.locator('#webglError').waitFor({ state: 'visible' });
+    await context.close();
+  });
+
+  // 提示出现后，焦点只能停在提示里
+  async function assertNoticeOwnsFocus(page) {
+    await page.locator('#webglError').waitFor({ state: 'visible' });
+    assert.ok(await page.evaluate(() => !!document.activeElement.closest('#webglError')));
+    await page.keyboard.press('h');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest('#webglError')));
+    }
+  }
+
+  for (const [name, init] of [
+    ['不支持 WebGL', () => { HTMLCanvasElement.prototype.getContext = () => null; }],
+    ['着色器编译失败', () => { WebGLRenderingContext.prototype.getShaderParameter = () => false; }],
+  ]) {
+    test(`/agn/ ${name}时显示提示并接管焦点`, async () => {
+      const { context, page, errors } = await open('/agn/', { init });
+      await assertNoticeOwnsFocus(page);
+      assert.deepEqual(errors.filter((e) => !e.startsWith('Shader error')), []);
+      await context.close();
+    });
+  }
+
+  test('/agn/ 说明打开时 WebGL 丢失，提示不被说明盖住', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    await page.click('#btnAbout');
+    await page.evaluate(() => document.getElementById('glCanvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+    await assertNoticeOwnsFocus(page);
+    assert.ok(await page.locator('#aboutModal').isHidden());
+    await context.close();
+  });
+
+  test('/agn/ 手机上收起参数、退出隐藏界面后，焦点回到看得见的按钮', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 360, height: 740 }, init: skipDrawing });
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    await page.keyboard.press('h');
+    assert.equal(await focused(), 'btnExitCinema');
+    await page.keyboard.press('Enter');
+    assert.equal(await focused(), 'btnToggleControlsMobile');
+    await page.keyboard.press('Enter');
+    await page.locator('#btnCloseControls').focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await page.locator('#controlPanel').isHidden());
+    assert.equal(await focused(), 'btnToggleControlsMobile');
+    await page.locator('#btnAboutMobile').focus();
+    await page.keyboard.press('h');
+    await page.keyboard.press('h');
+    assert.equal(await focused(), 'btnAboutMobile');
+    await context.close();
+  });
+
+  test('/agn/ 打开后再开启减少动态，画面停下', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    const angle = () => page.locator('#phiSlider').inputValue();
+    const first = await angle();
+    await page.waitForFunction((v) => document.getElementById('phiSlider').value !== v, first);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForTimeout(1500); // 等视角缓动结束
+    const stopped = await angle();
+    await page.waitForTimeout(1000);
+    assert.equal(await angle(), stopped);
+    assert.equal(await page.locator('#btnAutoOrbit').textContent(), '自动环绕：关');
+    await context.close();
+  });
+
+  test('/agn/ 禁用 JS 时说明和贴图可见，没有失效的按钮', async () => {
+    const { context, page } = await open('/agn/', { javaScriptEnabled: false, viewport: { width: 360, height: 740 } });
+    for (const text of ['这是示意动画', '由 AI 图像模型']) assert.ok(await page.getByText(text).isVisible(), text);
+    assert.ok(await page.locator('.hud-card noscript p').isVisible()); // getByText 不查 noscript 里的文字
+    assert.equal(await page.locator('button:visible, input:visible').count(), 0);
+    await page.locator('#previewSkyImg').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.querySelectorAll('.asset-card img')].every((i) => i.naturalWidth > 0));
     await context.close();
   });
 

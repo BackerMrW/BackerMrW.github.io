@@ -11,6 +11,7 @@
       </div>
       <span id="fpsBadge" title="当前帧率" class="mono fps-badge">-- FPS</span>
     </div>
+    <noscript><p class="about-text">动画需要启用 JavaScript。</p></noscript>
 
     <div class="status-row">
       <span id="agnTypeBadge" class="type-badge type-sy15">中间视角 (Seyfert 1.5)</span>
@@ -228,11 +229,11 @@
     </div>
     <div class="modal-grid">
       <div class="asset-card">
-        <img id="previewDiskImg" alt="AI 生成的吸积盘贴图" style="aspect-ratio: 1 / 1;" />
+        <img id="previewDiskImg" loading="lazy" alt="AI 生成的吸积盘贴图" style="aspect-ratio: 1 / 1;" />
         <div class="asset-title" style="color: #fde68a;">吸积盘贴图</div>
       </div>
       <div class="asset-card">
-        <img id="previewSkyImg" alt="AI 生成的星空贴图" style="aspect-ratio: 16 / 9;" />
+        <img id="previewSkyImg" loading="lazy" alt="AI 生成的星空贴图" style="aspect-ratio: 16 / 9;" />
         <div class="asset-title" style="color: var(--accent-sky);">星空贴图</div>
       </div>
     </div>
@@ -240,11 +241,11 @@
 </dialog>
 
 <!-- WebGL Fallback Notice -->
-<div id="webglError" class="modal-backdrop hidden" role="alert" style="z-index: 50;">
+<div id="webglError" class="modal-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="webglErrorTitle" aria-describedby="webglErrorText" style="z-index: 50;">
   <div class="glass-panel modal-box" style="max-width: 420px; text-align: center;">
-    <h2 style="margin: 0; font-size: 17px; color: var(--accent-amber);">画面无法显示</h2>
-    <p style="font-size: 13px; color: #cbd5e1; margin-top: 10px; line-height: 1.6;">
-      当前浏览器未能创建 WebGL 上下文，请开启硬件加速，或换一个浏览器。<br /><a href="/" style="color: inherit;">返回首页</a>
+    <h2 id="webglErrorTitle" style="margin: 0; font-size: 17px; color: var(--accent-amber);">画面无法显示</h2>
+    <p id="webglErrorText" style="font-size: 13px; color: #cbd5e1; margin-top: 10px; line-height: 1.6;">
+      WebGL 没有正常运行，请开启浏览器的硬件加速，或换一个浏览器。<br /><a href="/" style="color: inherit;">返回首页</a>
     </p>
   </div>
 </div>

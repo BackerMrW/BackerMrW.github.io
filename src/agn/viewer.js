@@ -2,7 +2,7 @@ import vertSrc from './quad.vert.glsl?raw';
 import sceneSrc from './scene.frag.glsl?raw';
 import bloomSrc from './bloom.frag.glsl?raw';
 
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const { diskUrl, skyUrl } = document.getElementById('glCanvas').dataset;
 
 function loadImage(url) {
@@ -13,8 +13,17 @@ function loadImage(url) {
 
 function showFallback() {
   const notice = document.getElementById('webglError');
+  const about = document.getElementById('aboutModal');
+  if (about.open) about.close(); // 原生弹窗在最上层，会盖住提示
+  for (const el of document.body.children) el.inert = el !== notice;
   notice.classList.remove('hidden');
   notice.classList.add('flex-show');
+  notice.querySelector('a').focus();
+}
+
+// 桌面和手机各有一套按钮，焦点只交给当前看得见的那个
+function focusVisible(...els) {
+  els.find((el) => el?.getClientRects().length)?.focus();
 }
 
 function start() {
@@ -66,8 +75,8 @@ function start() {
     texBlend: 1.0,
     speed: 1.0,
     band: 0,
-    paused: reduceMotion,
-    autoOrbit: !reduceMotion,
+    paused: false,
+    autoOrbit: true,
     free3D: true,
     cinemaMode: false,
     simTime: 0.0
@@ -87,6 +96,7 @@ function start() {
   function buildProgram(vsSrc, fsSrc) {
     const vs = compileShader(gl.VERTEX_SHADER, vsSrc);
     const fs = compileShader(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return null;
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
@@ -165,8 +175,6 @@ function start() {
   const skyImgEl  = loadImage(skyUrl);
   setupTexture(0, diskImgEl);
   setupTexture(1, skyImgEl);
-  document.getElementById('previewDiskImg').src = diskImgEl.src;
-  document.getElementById('previewSkyImg').src  = skyImgEl.src;
 
   gl.useProgram(sceneProg);
   gl.uniform1i(uScene.diskTex, 0);
@@ -444,10 +452,12 @@ function start() {
     });
   });
 
-  function toggleControls() { controlPanel.classList.toggle('hidden'); }
-  document.getElementById('btnToggleControls').addEventListener('click', toggleControls);
-  document.getElementById('btnToggleControlsMobile').addEventListener('click', toggleControls);
-  document.getElementById('btnCloseControls').addEventListener('click', () => controlPanel.classList.add('hidden'));
+  const controlsButtons = ['btnToggleControls', 'btnToggleControlsMobile'].map((id) => document.getElementById(id));
+  controlsButtons.forEach((btn) => btn.addEventListener('click', () => controlPanel.classList.toggle('hidden')));
+  document.getElementById('btnCloseControls').addEventListener('click', () => {
+    controlPanel.classList.add('hidden');
+    focusVisible(...controlsButtons);
+  });
 
   function openAbout() { aboutModal.showModal(); }
   function closeAbout() { aboutModal.close(); }
@@ -456,17 +466,20 @@ function start() {
   document.getElementById('btnCloseAbout').addEventListener('click', closeAbout);
   aboutModal.addEventListener('click', (e) => { if (e.target === aboutModal) closeAbout(); });
 
+  let cinemaOpener = null;
   function setCinemaMode(on) {
     state.cinemaMode = on;
+    if (on) cinemaOpener = document.activeElement.closest('.hud-layer') && document.activeElement;
     document.body.classList.toggle('cinema-mode', on);
     document.querySelectorAll('.hud-layer').forEach((el) => { el.inert = on; }); // 看不见的控件不接收焦点
     document.getElementById('btnExitCinema').classList.toggle('hidden', !on);
-    document.getElementById(on ? 'btnExitCinema' : 'btnCinema').focus();
+    if (on) document.getElementById('btnExitCinema').focus();
+    else focusVisible(cinemaOpener, document.getElementById('btnCinema'), ...controlsButtons);
   }
   document.getElementById('btnCinema').addEventListener('click', () => setCinemaMode(true));
   document.getElementById('btnExitCinema').addEventListener('click', () => setCinemaMode(false));
   window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || aboutModal.open) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || aboutModal.open || canvas.inert) return;
     if (e.key === 'h' || e.key === 'H') setCinemaMode(!state.cinemaMode);
   });
 
@@ -619,10 +632,15 @@ function start() {
     if (!gl.isContextLost()) frameId = requestAnimationFrame(render);
   }
 
-  if (reduceMotion) {
+  function applyReducedMotion() {
+    if (!reduceMotion.matches) return;
+    state.paused = true;
+    state.autoOrbit = false;
     document.getElementById('btnPlayPause').textContent = '继续演化';
     document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
   }
+  reduceMotion.addEventListener('change', applyReducedMotion);
+  applyReducedMotion();
   updateTelemetry();
   frameId = requestAnimationFrame(render);
 }
