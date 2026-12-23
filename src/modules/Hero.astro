@@ -51,6 +51,7 @@ const phone = '(max-width: 680px)';
     position: relative;
     height: clamp(540px, 60vw, 820px);
     margin-top: calc(-1 * var(--nav-height));
+    overflow: clip;
   }
   picture,
   img {
@@ -74,6 +75,11 @@ const phone = '(max-width: 680px)';
     gap: 24px;
     height: 100%;
     padding-bottom: 36px;
+    /* 压暗文字正后方的星点 */
+    text-shadow:
+      0 0 3px var(--bg),
+      0 0 10px var(--bg),
+      0 0 24px var(--bg);
   }
   h1 {
     margin: 0;
@@ -83,6 +89,18 @@ const phone = '(max-width: 680px)';
   .identity {
     margin: 10px 0 0;
     font-size: clamp(16px, 1.6vw, 19px);
+  }
+  h1,
+  .credit {
+    position: relative;
+  }
+  h1::before,
+  .credit::before {
+    content: '';
+    position: absolute;
+    inset: -18px -28px;
+    z-index: -1;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--bg) 82%, transparent) 55%, transparent);
   }
   .credit {
     margin: 0;

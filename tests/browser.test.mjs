@@ -20,7 +20,10 @@ before(async () => {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
+  browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL ?? 'chrome',
+    args: ['--enable-unsafe-swiftshader'], // CI 没有显卡，/agn/ 用软件 WebGL
+  });
 });
 after(async () => {
   await browser?.close();
@@ -32,21 +35,30 @@ async function open(path = '/', options = {}) {
   const page = await context.newPage();
   const errors = [];
   const requests = [];
+  const responses = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  page.on('response', (r) => requests.push(r));
+  page.on('request', (r) => requests.push(r.url()));
+  page.on('response', (r) => responses.push(r));
   await page.goto(base + path, { waitUntil: 'networkidle' });
-  return { context, page, errors, requests };
+  return { context, page, errors, requests, responses };
 }
 const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
 
 describe('首页', { concurrency: 4 }, () => {
   for (const [width, height] of [[360, 740], [768, 1024], [1440, 900], [844, 390]]) {
-    test(`${width}×${height}：无横向滚动，灯箱关闭按钮在屏幕内`, async () => {
+    test(`${width}×${height}：无横向滚动，灯箱照片不变形，关闭按钮在屏幕内`, async () => {
       const { context, page, errors } = await open('/', { viewport: { width, height } });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       for (const i of [0, 1, 2]) {
         await page.locator('a[data-photo]').nth(i).click();
+        const image = page.locator('#lightbox img');
+        await image.evaluate((img) => img.decode());
+        const { shown, natural } = await image.evaluate((img) => {
+          const r = img.getBoundingClientRect();
+          return { shown: r.width / r.height, natural: img.naturalWidth / img.naturalHeight };
+        });
+        assert.ok(Math.abs(shown / natural - 1) < 0.01, `显示比例 ${shown}，原图比例 ${natural}`);
         const button = page.locator('#lightbox button');
         const box = await button.boundingBox();
         assert.ok(box.y >= 0 && box.y + box.height <= height && box.x + box.width <= width, JSON.stringify(box));
@@ -58,10 +70,10 @@ describe('首页', { concurrency: 4 }, () => {
   }
 
   test('手机首次加载不超过 500 KB，且没有第三方请求', async () => {
-    const { context, requests } = await open('/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
+    const { context, requests, responses } = await open('/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
     let total = 0;
-    for (const r of requests) {
-      assert.ok(r.url().startsWith(base), r.url());
+    for (const url of requests) assert.ok(url.startsWith('data:') || new URL(url).origin === base, url);
+    for (const r of responses) {
       total += Number(r.headers()['content-length'] ?? 0);
     }
     assert.ok(total > 0 && total <= 500 * 1024, `${Math.round(total / 1024)} KB`);
@@ -117,6 +129,19 @@ describe('首页', { concurrency: 4 }, () => {
     await context.close();
   });
 
+  test('之前选过播放，开启减少动态后仍静止', async () => {
+    const { context, page } = await open();
+    await page.click('#sky-toggle');
+    await page.click('#sky-toggle');
+    assert.equal(await page.innerText('#sky-toggle'), '暂停星空');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    const first = await canvasData(page);
+    await page.waitForTimeout(500);
+    assert.equal(await canvasData(page), first);
+    await context.close();
+  });
+
   test('禁用 JS 时内容完整，照片链接直达图片', async () => {
     const { context, page } = await open('/', { javaScriptEnabled: false });
     for (const text of ['BackerMrW', '活动星系核与 TeV 耀变体的光变和偏振', 'siril-ipados']) assert.ok(await page.getByText(text).first().isVisible(), text);
@@ -133,6 +158,37 @@ describe('其他页面', () => {
     assert.doesNotMatch(await page.content(), /GRMHD/);
     assert.match(await page.locator('#aboutModal').textContent(), /不是数值模拟[\s\S]*AI 图像模型/);
     assert.equal(await page.locator('.back-link').getAttribute('href'), '/#research');
+    await context.close();
+  });
+
+  test('/agn/ 键盘焦点不进入被遮住或隐藏的控件', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 800, height: 300 }, reducedMotion: 'reduce' });
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    await page.locator('#btnAbout').focus();
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest('#aboutModal')), await focused());
+    }
+    await page.keyboard.press('Escape');
+    assert.equal(await focused(), 'btnAbout');
+    await page.locator('#btnCinema').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await focused(), 'btnExitCinema');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await page.evaluate(() => !document.activeElement.closest('.hud-layer')), await focused());
+    }
+    await context.close();
+  });
+
+  test('/agn/ 能画出画面，WebGL 丢失后显示提示', async () => {
+    const { context, page, errors } = await open('/agn/', { viewport: { width: 320, height: 240 } });
+    await page.waitForFunction(() => /\d+ FPS/.test(document.getElementById('fpsBadge').textContent), null, { timeout: 30000 });
+    assert.ok(await page.locator('#webglError').isHidden());
+    assert.deepEqual(errors, []);
+    await page.evaluate(() => document.getElementById('glCanvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+    await page.locator('#webglError').waitFor({ state: 'visible' });
     await context.close();
   });
 

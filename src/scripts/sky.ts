@@ -31,17 +31,18 @@ function mulberry32(seed: number) {
   };
 }
 
-function readPaused(): boolean | null {
+/** 只保存“暂停”。“播放”不保存，这样系统的减少动态设置始终有效 */
+function readPaused(): true | null {
   try {
-    const v = localStorage.getItem(STORAGE_KEY);
-    return v === null ? null : v === '1';
+    return localStorage.getItem(STORAGE_KEY) === '1' ? true : null;
   } catch {
     return null;
   }
 }
 function writePaused(v: boolean) {
   try {
-    localStorage.setItem(STORAGE_KEY, v ? '1' : '0');
+    if (v) localStorage.setItem(STORAGE_KEY, '1');
+    else localStorage.removeItem(STORAGE_KEY);
   } catch {
     /* 隐私模式下存不了就只在本次生效 */
   }
@@ -56,7 +57,7 @@ export function initSky() {
 
   const config: StarfieldConfig = { ...starfield };
   const systemReduce = matchMedia('(prefers-reduced-motion: reduce)');
-  let choice = readPaused();
+  let choice: boolean | null = readPaused();
   const isPaused = () => choice ?? systemReduce.matches;
 
   let stars: Star[] = [];
@@ -141,7 +142,10 @@ export function initSky() {
     writePaused(choice);
     sync();
   });
-  systemReduce.addEventListener('change', sync);
+  systemReduce.addEventListener('change', () => {
+    if (choice === false) choice = null;
+    sync();
+  });
 
   // 手机地址栏收放只改变高度，不必重画
   let timer = 0;

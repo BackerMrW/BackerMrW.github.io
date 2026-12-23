@@ -215,7 +215,7 @@
 </div>
 
 <!-- 说明：近似范围与贴图来源 -->
-<div id="aboutModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+<dialog id="aboutModal" class="about-dialog" aria-labelledby="aboutTitle">
   <div class="glass-panel modal-box">
     <div class="panel-header" style="margin-bottom: 6px;">
       <h2 id="aboutTitle" style="margin: 0; font-size: 16px; color: #fff;">这个画面怎么来的</h2>
@@ -237,12 +237,12 @@
       </div>
     </div>
   </div>
-</div>
+</dialog>
 
 <!-- WebGL Fallback Notice -->
-<div id="webglError" class="modal-backdrop hidden" style="z-index: 50;">
+<div id="webglError" class="modal-backdrop hidden" role="alert" style="z-index: 50;">
   <div class="glass-panel modal-box" style="max-width: 420px; text-align: center;">
-    <h2 style="margin: 0; font-size: 17px; color: var(--accent-amber);">WebGL 初始化受限</h2>
+    <h2 style="margin: 0; font-size: 17px; color: var(--accent-amber);">画面无法显示</h2>
     <p style="font-size: 13px; color: #cbd5e1; margin-top: 10px; line-height: 1.6;">
       当前浏览器未能创建 WebGL 上下文，请开启硬件加速，或换一个浏览器。<br /><a href="/" style="color: inherit;">返回首页</a>
     </p>

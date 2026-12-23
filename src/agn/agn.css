@@ -429,3 +429,5 @@ input[type="range"]::-moz-range-thumb {
 .about-text { font-size: 14px; line-height: 1.7; color: #cbd5e1; }
 .about-text p { margin: 8px 0; }
 :focus-visible { outline: 2px solid var(--accent-amber); outline-offset: 2px; }
+.about-dialog { width: min(680px, 100% - 32px); max-width: none; margin: auto; padding: 0; color: inherit; background: none; border: 0; }
+.about-dialog::backdrop { background: rgba(0, 0, 0, 0.78); }

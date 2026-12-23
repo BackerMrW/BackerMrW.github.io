@@ -33,6 +33,6 @@ npm test         # 检查 dist/，需要先构建；没有 Chrome 时可设 BROW
 
 ## 部署
 
-合并到 `main` 后，GitHub Actions 会构建、测试并发布到 GitHub Pages。
+合并到 `main` 后，GitHub Actions 会构建、测试并发布到 GitHub Pages。仓库 Settings → Pages 的 Source 要保持为 **GitHub Actions**。
 
 `/agn/` 是示意动画，不是数值模拟；其中吸积盘和星空贴图由 AI 图像模型 Nano Banana 生成。

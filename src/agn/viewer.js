@@ -11,16 +11,31 @@ function loadImage(url) {
   return img;
 }
 
+function showFallback() {
+  const notice = document.getElementById('webglError');
+  notice.classList.remove('hidden');
+  notice.classList.add('flex-show');
+}
+
 function start() {
   const canvas = document.getElementById('glCanvas');
   const gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'high-performance' })
           || canvas.getContext('experimental-webgl');
 
   if (!gl) {
-    document.getElementById('webglError').classList.remove('hidden');
-    document.getElementById('webglError').classList.add('flex-show');
+    showFallback();
     return;
   }
+
+  let frameId = 0;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault(); // 允许浏览器稍后恢复上下文
+    cancelAnimationFrame(frameId);
+    frameId = 0;
+    showFallback();
+  });
+  // 贴图、着色器和缓冲都已失效，重新载入最可靠
+  canvas.addEventListener('webglcontextrestored', () => location.reload());
 
   // --- Exact Bardeen-Press-Teukolsky (1972) Prograde ISCO Radius in r_g (M = 1) ---
   function computeISCO(a) {
@@ -86,7 +101,10 @@ function start() {
   const vsSrc = vertSrc;
   const sceneProg = buildProgram(vsSrc, sceneSrc);
   const postProg  = buildProgram(vsSrc, bloomSrc);
-  if (!sceneProg || !postProg) return;
+  if (!sceneProg || !postProg) {
+    showFallback();
+    return;
+  }
 
   // Fullscreen Quad Buffer
   const quadBuf = gl.createBuffer();
@@ -431,8 +449,8 @@ function start() {
   document.getElementById('btnToggleControlsMobile').addEventListener('click', toggleControls);
   document.getElementById('btnCloseControls').addEventListener('click', () => controlPanel.classList.add('hidden'));
 
-  function openAbout() { aboutModal.classList.remove('hidden'); aboutModal.classList.add('flex-show');  document.getElementById('btnCloseAbout').focus(); }
-  function closeAbout() { aboutModal.classList.add('hidden'); aboutModal.classList.remove('flex-show'); }
+  function openAbout() { aboutModal.showModal(); }
+  function closeAbout() { aboutModal.close(); }
   document.getElementById('btnAbout').addEventListener('click', openAbout);
   document.getElementById('btnAboutMobile').addEventListener('click', openAbout);
   document.getElementById('btnCloseAbout').addEventListener('click', closeAbout);
@@ -441,13 +459,14 @@ function start() {
   function setCinemaMode(on) {
     state.cinemaMode = on;
     document.body.classList.toggle('cinema-mode', on);
+    document.querySelectorAll('.hud-layer').forEach((el) => { el.inert = on; }); // 看不见的控件不接收焦点
     document.getElementById('btnExitCinema').classList.toggle('hidden', !on);
+    document.getElementById(on ? 'btnExitCinema' : 'btnCinema').focus();
   }
   document.getElementById('btnCinema').addEventListener('click', () => setCinemaMode(true));
   document.getElementById('btnExitCinema').addEventListener('click', () => setCinemaMode(false));
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeAbout();
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || aboutModal.open) return;
     if (e.key === 'h' || e.key === 'H') setCinemaMode(!state.cinemaMode);
   });
 
@@ -597,7 +616,7 @@ function start() {
       fpsTimer = now;
     }
 
-    requestAnimationFrame(render);
+    if (!gl.isContextLost()) frameId = requestAnimationFrame(render);
   }
 
   if (reduceMotion) {
@@ -605,7 +624,7 @@ function start() {
     document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
   }
   updateTelemetry();
-  requestAnimationFrame(render);
+  frameId = requestAnimationFrame(render);
 }
 
 start();
