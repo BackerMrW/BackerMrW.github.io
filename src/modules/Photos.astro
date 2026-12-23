@@ -141,10 +141,15 @@ const photos = await Promise.all(
   dialog::backdrop {
     background: rgb(10 11 16 / 0.94);
   }
-  dialog img {
-    display: block;
+  dialog > div {
     /* 宽度同时受屏幕宽、屏幕高和原图尺寸限制，高度按比例得出 */
     width: min(94vw, calc((100dvh - 6rem) * var(--ratio)), 2000px);
+    min-width: min(94vw, 300px);
+  }
+  dialog img {
+    display: block;
+    width: min(100%, calc((100dvh - 6rem) * var(--ratio)));
+    margin-inline: auto;
     aspect-ratio: var(--ratio);
     border-radius: 6px;
   }
@@ -197,7 +202,7 @@ const photos = await Promise.all(
         e.preventDefault();
         const thumb = link.querySelector('img')!;
         img.removeAttribute('src');
-        img.style.setProperty('--ratio', String(Number(thumb.getAttribute('width')) / Number(thumb.getAttribute('height'))));
+        dialog.style.setProperty('--ratio', String(Number(thumb.getAttribute('width')) / Number(thumb.getAttribute('height'))));
         img.alt = thumb.alt;
         img.src = link.href;
         caption.textContent = link.dataset.photo!;
