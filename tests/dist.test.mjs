@@ -40,9 +40,14 @@ test('源码和产物里没有本机路径或邮箱', () => {
   }
 });
 
-test('服务端包没有本机路径，也没有本地密钥', () => {
-  // 服务端包里打进了第三方 node_modules 代码（许可证注释、示例字段），不对它套邮箱正则；
-  // 本站自研源码已在上一项按严格正则扫过。
+test('服务端包没有本机路径、本地密钥或未经核准的邮箱字面量', () => {
+  // 服务端包打进了第三方 node_modules 代码，只允许已人工核准的两处第三方保留文本
+  // （MIT 许可证版权头、Better Auth OpenAPI 示例字段），其他任何邮箱命中一律失败。
+  const ALLOWED_VENDOR_EMAIL_LINES = [
+    /Copyright \(c\) 2013 Bibig <bibig@me\./,
+    /example:\s*"user@example\./,
+  ];
+  const EMAIL_GLOBAL = new RegExp(EMAIL.source, 'g');
   const secrets = existsSync('.dev.vars')
     ? readFileSync('.dev.vars', 'utf8')
         .split(/\r?\n/)
@@ -54,6 +59,15 @@ test('服务端包没有本机路径，也没有本地密钥', () => {
     const text = readFileSync(f, 'utf8');
     assert.doesNotMatch(text, LOCAL_PATH, f);
     for (const s of secrets) assert.ok(!text.includes(s), `${f} 含 .dev.vars 中的值`);
+    if (EMAIL.test(text)) {
+      const lines = text.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        if (!EMAIL_GLOBAL.test(lines[i])) continue;
+        EMAIL_GLOBAL.lastIndex = 0;
+        const ok = ALLOWED_VENDOR_EMAIL_LINES.some((re) => re.test(lines[i]));
+        assert.ok(ok, `${f}:${i + 1} 含未经核准的邮箱字面量`);
+      }
+    }
   }
   assert.ok(!server.some((f) => basename(f).startsWith('.dev.vars')), '服务端包里有 .dev.vars');
 });
