@@ -100,6 +100,12 @@ function assertTransition(vt, label) {
       a.endTime <= 200,
       `${label} 动画 ${a.pseudo} 超过 200ms (delay=${a.delay}, duration=${a.duration}, endTime=${a.endTime})`,
     );
+    // 滚动过的页面里照片和表单不能滑动；外框等旧内容快淡完再变
+    if (/group\((gate-photo|form-)/.test(a.pseudo)) assert.equal(a.duration, 0, `${label} ${a.pseudo} 不应移动`);
+    // 只在旧页有的内容（换掉的表单、消失的照片）70ms 内淡完；进首页除外，那是整页淡化
+    if (/old\((gate-photo|form-)/.test(a.pseudo) && vt.anims.some((x) => x.pseudo === '::view-transition-new(gate)'))
+      assert.ok(a.endTime <= 70, `${label} ${a.pseudo} 在 ${a.endTime}ms 才淡完`);
+    if (a.pseudo === '::view-transition-group(gate)') assert.deepEqual([a.delay, a.duration], [30, 100], label);
   }
 }
 
@@ -175,30 +181,22 @@ describe('跨页过渡与时间线', () => {
     let vt = await navigate(page, () => page.click('a:has-text("注册需要邀请")'));
     assertTransition(vt, '登录→注册');
     assert.equal(findAnim(vt, '::view-transition-old(form-login)')?.duration, 70);
-    assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.delay, 50);
-    assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.duration, 150);
+    assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.delay, 60);
+    assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.duration, 140);
     assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 0);
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.delay, 40);
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.duration, 160);
 
     // 注册 → 登录（展开到带照片表单）
     vt = await navigate(page, () => page.click('a:has-text("已有账户，去登录")'));
     assertTransition(vt, '注册→登录');
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.delay, 0);
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.duration, 100);
 
     // 登录 → 找回密码（窄卡片）
     vt = await navigate(page, () => page.click('a:has-text("忘记密码？")'));
     assertTransition(vt, '登录→找回密码');
     assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 70);
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.delay, 40);
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.duration, 160);
 
     // 找回密码 → 登录
     vt = await navigate(page, () => page.click('main a:has-text("登录")'));
     assertTransition(vt, '找回密码→登录');
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.delay, 0);
-    assert.equal(findAnim(vt, '::view-transition-group(gate)')?.duration, 100);
 
     // 登录 → 重发验证邮件
     vt = await navigate(page, () => page.click('a:has-text("重新发送")'));
@@ -228,6 +226,14 @@ describe('跨页过渡与时间线', () => {
     assert.equal(await page.inputValue('#password'), '');
     assert.equal(await focusId(page), 'notice');
 
+    // 再错一次：旧提示立刻消失，新提示仍马上淡入
+    await page.fill('#password', 'wrong-passphrase-001');
+    vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
+    assertTransition(vt, '连续登录失败');
+    assert.equal(findAnim(vt, '::view-transition-old(notice)')?.duration, 0);
+    assert.equal(findAnim(vt, '::view-transition-new(notice)')?.delay, 0);
+    assert.equal(findAnim(vt, '::view-transition-new(notice)')?.duration, 150);
+
     // 登录成功进首页
     await page.fill('#password', password);
     vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
@@ -239,7 +245,22 @@ describe('跨页过渡与时间线', () => {
     vt = await navigate(page, () => page.click('nav button:has-text("退出")'));
     assertTransition(vt, '退出登录');
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, '/auth/login?notice=logged_out');
+    // 提示不能先于卡片出现
+    for (const name of ['gate', 'gate-photo', 'form-login', 'notice'])
+      assert.equal(findAnim(vt, `::view-transition-new(${name})`)?.delay, 60, name);
 
+    await context.close();
+  });
+
+  test('从滚到底的长注册表单回登录：照片在两页都有，不滑动', async () => {
+    const { context, page } = await transitionPage({ width: 360, height: 740 });
+    await page.goto(base + invitePath);
+    await readTransition(page);
+    await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+    const vt = await navigate(page, () => page.click('main a:has-text("登录")'));
+    assertTransition(vt, '注册表单→登录');
+    assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 0);
+    assert.equal(findAnim(vt, '::view-transition-group(gate-photo)')?.delay, 60);
     await context.close();
   });
 
