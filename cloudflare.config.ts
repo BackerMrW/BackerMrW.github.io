@@ -22,6 +22,8 @@ export default {
       SITE_ORIGIN: { type: 'text', value: 'https://backermrw.com' },
       MAILER: { type: 'text', value: 'resend' },
       TEST_HOOKS: { type: 'text', value: '0' },
+      // invite＝只有邀请链接能注册；open＝任何人都能注册
+      REGISTRATION: { type: 'text', value: 'invite' },
       MAIL_FROM: { type: 'secret' },
       RESEND_API_KEY: { type: 'secret' },
       BETTER_AUTH_SECRET: { type: 'secret' },

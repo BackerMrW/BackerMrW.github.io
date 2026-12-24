@@ -119,6 +119,15 @@ export const auditLogs = sqliteTable(
     index('audit_logs_event_at_idx').on(t.event, t.at),
   ],
 );
+/** 邀请；id 只是半截链接，另一半是签名，见 auth/invites.ts */
+export const invites = sqliteTable('invites', {
+  id: id(),
+  createdBy: related('created_by'),
+  expiresAt: expiresAt(),
+  usedAt: time('used_at'),
+  usedBy: related('used_by'),
+  createdAt: time('created_at').notNull(),
+});
 export const rateLimits = sqliteTable(
   'rate_limits',
   {

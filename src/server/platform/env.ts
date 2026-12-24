@@ -12,6 +12,7 @@ export interface AppEnv {
   IP_SALT: string; // ≥ 32 字符
   EMAIL_SALT: string; // ≥ 32 字符
   TEST_HOOKS: '0' | '1'; // 缺省视为 '0'
+  REGISTRATION: 'invite' | 'open'; // 缺省视为 'invite'
 }
 export class ConfigError extends Error {}
 
@@ -45,5 +46,7 @@ export function getEnv(): AppEnv {
   if (e.MAILER === 'resend')
     for (const key of ['MAIL_FROM', 'RESEND_API_KEY'] as const)
       if (!e[key]?.trim()) throw new ConfigError(key);
-  return { ...e, TEST_HOOKS: hooks };
+  const registration = e.REGISTRATION ?? 'invite';
+  if (!['invite', 'open'].includes(registration)) throw new ConfigError('REGISTRATION');
+  return { ...e, TEST_HOOKS: hooks, REGISTRATION: registration };
 }

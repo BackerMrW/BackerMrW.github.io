@@ -80,7 +80,7 @@ export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
     methods: ['GET', 'POST'],
     prerender: false,
     access: 'guest',
-    referrerPolicy: 'same-origin',
+    referrerPolicy: 'strict-origin',
   },
   verify: {
     id: 'verify',
@@ -125,7 +125,7 @@ export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
   admin: {
     id: 'admin',
     path: '/admin',
-    methods: ['GET'],
+    methods: ['GET', 'POST'],
     prerender: false,
     access: 'admin',
     referrerPolicy: 'same-origin',

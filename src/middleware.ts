@@ -48,8 +48,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         }
       : null;
     locals.session = data ? { id: data.session.id, expiresAt: data.session.expiresAt } : null;
-    if (route.access === 'admin' && !allowed)
-      return can(locals.user, 'admin:view') ? denied() : next();
+    // 非管理员无论用什么方法、发什么内容，看到的都是同一个 404
+    const isAdmin = can(locals.user, 'admin:view');
+    if (route.access === 'admin' && (!allowed || (post && !isAdmin)))
+      return isAdmin ? denied() : next();
     const secure = isHttpsOrigin(env.SITE_ORIGIN),
       name = secure ? '__Host-bmw.csrf' : 'bmw.csrf';
     let value = cookies.get(name)?.value;

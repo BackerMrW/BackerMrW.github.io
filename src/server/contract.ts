@@ -58,10 +58,11 @@ export type LoginView = FormBase & {
 };
 
 export type RegisterView = FormBase & (
-  | { mode: 'form'; notice: Notice | null;
+  | { mode: 'form'; invite: string | null; notice: Notice | null;   // invite 非 null 时填入隐藏字段
       result: ActionResult<'nickname' | 'email' | 'password' | 'confirmPassword'> | null;
       links: { login: string } }
   | { mode: 'sent'; links: { resendVerification: string; login: string } }
+  | { mode: 'closed'; notice: Notice; links: { login: string } }    // 邀请制且没有可用的邀请
 );
 
 export type VerifyView = FormBase & (
@@ -99,6 +100,8 @@ export interface AccountView {
 
 export interface AdminView {
   csrfToken: string;
+  notice: Notice | null;
+  invites: readonly { id: string; url: string; expiresAtText: string }[] | null;   // 开放注册时为 null
   stats: { registered: number; verified: number; activeSessions: number; failedLogins24h: number };
   recentUsers: readonly {
     nickname: string;

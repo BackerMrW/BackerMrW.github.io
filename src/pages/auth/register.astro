@@ -18,6 +18,7 @@ const view = out.kind === 'render' ? out.view : null;
 const nav = navFor(Astro.locals, Astro.url.pathname);
 const form = view?.mode === 'form' ? view : null;
 const sent = view?.mode === 'sent' ? view : null;
+const closed = view?.mode === 'closed' ? view : null;
 const notice = form ? pickNotice(form.notice, form.result) : null;
 const errors = form?.result?.fieldErrors ?? {};
 const values = form?.result?.values ?? {};
@@ -41,13 +42,24 @@ const title = view === null ? '没有这个页面' : sent ? '请查收邮件' : 
     )
   }
   {
+    closed && (
+      <section class="card auth" aria-labelledby="page-title">
+        <h1 id="page-title">注册</h1>
+        <NoticeBar notice={closed.notice} />
+        <ul class="links">
+          <li>已有账户？<a href={closed.links.login}>登录</a></li>
+        </ul>
+      </section>
+    )
+  }
+  {
     form && (
       <section class="card auth" aria-labelledby="page-title">
         <h1 id="page-title">注册</h1>
         <p class="lede">注册后需要验证邮箱才能登录。</p>
         <NoticeBar notice={notice} />
         <form class="form" method="post" action={PATHS.register}>
-          <CsrfFields csrfToken={form.csrfToken} next={form.next} />
+          <CsrfFields csrfToken={form.csrfToken} next={form.next} invite={form.invite} />
           <Field
             name="nickname"
             label="昵称"

@@ -20,7 +20,8 @@ function d1(...args) {
 export function sql(query) {
   return JSON.parse(d1('execute', 'DB', '--json', '--command', query)).flatMap((r) => r.results);
 }
-export async function startWorker() {
+/** 多数测试与注册方式无关，默认开放注册；邀请制见 invite.test.mjs */
+export async function startWorker({ registration = 'open' } = {}) {
   const config = JSON.parse(readFileSync(join(root, 'worker.config.json'), 'utf8'));
   if (!config.manifest?.mainModule) throw new Error('Missing Worker bundle');
   if (relative(resolve('.wrangler'), state) !== 'test-state')
@@ -34,7 +35,7 @@ export async function startWorker() {
   await new Promise((done) => server.close(done));
   const base = 'http://127.0.0.1:' + port;
   const path = join(state, 'wrangler.json');
-  const vars = { SITE_ORIGIN: base, MAILER: 'memory', TEST_HOOKS: '1' };
+  const vars = { SITE_ORIGIN: base, MAILER: 'memory', TEST_HOOKS: '1', REGISTRATION: registration };
   for (const key of ['BETTER_AUTH_SECRET', 'CSRF_SECRET', 'IP_SALT', 'EMAIL_SALT'])
     vars[key] = randomBytes(32).toString('hex');
   writeFileSync(

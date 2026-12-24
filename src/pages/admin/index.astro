@@ -2,6 +2,10 @@
 import AppLayout from '../../layouts/AppLayout.astro';
 import NotFoundBody from '../../components/app/NotFoundBody.astro';
 import FeatureSlot from '../../components/app/FeatureSlot.astro';
+import NoticeBar from '../../components/app/NoticeBar.astro';
+import CsrfFields from '../../components/app/CsrfFields.astro';
+import Button from '../../components/app/Button.astro';
+import { PATHS } from '../../config/routes.ts';
 import { adminPage, navFor } from '../../server/pages/index.ts';
 export const prerender = false;
 
@@ -28,6 +32,7 @@ const stats = view
     ) : (
       <div class="panel wide">
         <h1>管理</h1>
+        <NoticeBar notice={view.notice} />
 
         <section class="block-plain" aria-labelledby="admin-overview">
           <h2 id="admin-overview">概览</h2>
@@ -42,6 +47,33 @@ const stats = view
             ))}
           </ul>
         </section>
+
+        {view.invites && (
+          <section class="card block" aria-labelledby="admin-invites">
+            <h2 id="admin-invites">邀请注册</h2>
+            <p class="lede">一条链接只能注册一个账户，7 天内有效。复制后发给对方。</p>
+            <form method="post" action={PATHS.admin}>
+              <CsrfFields csrfToken={view.csrfToken} intent="invite_create" />
+              <Button>生成邀请链接</Button>
+            </form>
+            {view.invites.length > 0 && (
+              <ul class="invites" aria-label="还没用过的邀请链接">
+                {view.invites.map((i) => (
+                  <li>
+                    <code>{i.url}</code>
+                    <form method="post" action={PATHS.admin}>
+                      <CsrfFields csrfToken={view.csrfToken} intent="invite_revoke" invite={i.id} />
+                      <span>{i.expiresAtText}到期</span>
+                      <Button variant="secondary">
+                        作废<span class="visually-hidden">{i.expiresAtText}到期的链接</span>
+                      </Button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
 
         <section class="card block" aria-labelledby="admin-users">
           <h2 id="admin-users">最近用户</h2>
@@ -150,5 +182,32 @@ const stats = view
 <style>
   .block-plain {
     margin-top: 32px;
+  }
+  .invites {
+    margin: 24px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .invites li {
+    padding: 16px 0;
+    border-top: 1px solid var(--line);
+  }
+  .invites li:last-child {
+    padding-bottom: 0;
+  }
+  /* 点一下选中整条链接，方便复制 */
+  .invites code {
+    display: block;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .invites form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-top: 8px;
+    color: var(--muted);
   }
 </style>

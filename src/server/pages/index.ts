@@ -14,10 +14,18 @@ import type {
   Role,
 } from '../contract.ts';
 import { safeNext, withNext, PATHS, matchRoute } from '../../config/routes.ts';
-import { submit, redirect, invalidVerify, invalidReset } from './actions.ts';
+import {
+  submit,
+  redirect,
+  expired,
+  invalidVerify,
+  invalidReset,
+  invalidInvite,
+} from './actions.ts';
 import { noticeFor } from './notices.ts';
 import { getEnv } from '../platform/env.ts';
 import { lookup } from '../auth/tokens.ts';
+import { createInvite, inviteUsable, listInvites, revokeInvite } from '../auth/invites.ts';
 import { stringValue } from '../validation/fields.ts';
 import { formatDate, formatDateTime } from '../format/date.ts';
 import { maskEmail } from '../format/mask.ts';
@@ -69,12 +77,25 @@ export async function registerPage(ctx: PageContext): Promise<PageOutcome<Regist
       mode: 'sent',
       links: { login, resendVerification: PATHS.verify },
     });
+  const env = getEnv(),
+    byInvite = env.REGISTRATION === 'invite',
+    invite = stringValue((form ?? ctx.url.searchParams).get('invite'));
+  const closed = (text: string, status: 200 | FailStatus) =>
+    render<RegisterView>(
+      { ...common, mode: 'closed', notice: alert(text, !!form), links: { login } },
+      status,
+    );
+  if (byInvite && !invite)
+    return closed('目前只接受邀请注册。请打开站长发给你的邀请链接。', form ? 400 : 200);
+  if (byInvite && !(await inviteUsable(env, invite))) return closed(invalidInvite, 400);
   const result = form ? await submit(ctx, 'register') : null;
   if (result && 'kind' in result) return result;
+  if (result?.formError === invalidInvite) return closed(invalidInvite, 400);
   return render<RegisterView>(
     {
       ...common,
       mode: 'form',
+      invite: byInvite ? invite : null,
       notice: result ? alert(result.formError) : null,
       result,
       links: { login },
@@ -182,10 +203,23 @@ export async function accountPage(ctx: PageContext): Promise<PageOutcome<Account
   );
 }
 export async function adminPage(ctx: PageContext): Promise<PageOutcome<AdminView>> {
-  const { user, csrfToken } = ctx.locals;
+  const { user, csrfToken, csrfValid } = ctx.locals,
+    { form, notice } = base(ctx);
   if (!user || !can(user, 'admin:view')) return { kind: 'notFound' };
-  const db = getEnv().DB,
+  const env = getEnv(),
+    db = env.DB,
     now = Date.now();
+  if (form && csrfValid) {
+    const intent = form.get('intent');
+    if (intent === 'invite_create') {
+      await createInvite(env, user.id);
+      return redirect('/admin?notice=invite_created');
+    }
+    if (intent === 'invite_revoke') {
+      await revokeInvite(env, stringValue(form.get('invite')));
+      return redirect('/admin?notice=invite_revoked');
+    }
+  }
   cleanup(db);
   const stats = await db
     .prepare(
@@ -206,8 +240,17 @@ export async function adminPage(ctx: PageContext): Promise<PageOutcome<AdminView
       'SELECT a.at,a.event,a.email_hash,u.name FROM audit_logs a LEFT JOIN users u ON u.id=coalesce(a.target_user_id,a.actor_user_id) ORDER BY a.at DESC,a.id DESC LIMIT 20',
     )
     .all<{ at: number; event: AuditEvent; email_hash: string | null; name: string | null }>();
-  return render<AdminView>({
+  const view: AdminView = {
     csrfToken,
+    notice: form ? alert(expired) : noticeFor('admin', notice),
+    invites:
+      env.REGISTRATION === 'invite'
+        ? (await listInvites(env)).map((i) => ({
+            id: i.id,
+            url: i.url,
+            expiresAtText: formatDateTime(new Date(i.expiresAt)),
+          }))
+        : null,
     stats,
     features: featuresFor('admin', user),
     recentUsers: users.results.map((u) => ({
@@ -223,7 +266,8 @@ export async function adminPage(ctx: PageContext): Promise<PageOutcome<AdminView
       userText: a.name ?? '—',
       note: a.email_hash ? '邮箱摘要 ' + a.email_hash.slice(0, 8) : '',
     })),
-  });
+  };
+  return render(view, form ? (csrfValid ? 400 : 403) : 200);
 }
 export function navFor(locals: App.Locals, pathname: string): NavView {
   const { user, csrfToken } = locals;

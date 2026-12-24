@@ -15,6 +15,10 @@ test('仅返回白名单固定文案', () => {
       password_updated: '密码已更新。其他设备上的登录已失效。',
       verified: '邮箱已验证。',
     },
+    admin: {
+      invite_created: '邀请链接已生成，可以在下面复制。',
+      invite_revoked: '邀请链接已作废。',
+    },
   })) {
     for (const [key, text] of Object.entries(list))
       assert.deepEqual(noticeFor(page, key), { text, tone: 'status', autofocus: false });
