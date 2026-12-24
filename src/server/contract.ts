@@ -54,15 +54,20 @@ interface FormBase {
 export type LoginView = FormBase & {
   notice: Notice | null;
   result: ActionResult<'email' | 'password'> | null;
+  inviteOnly: boolean;                    // 邀请制时注册链接写「注册需要邀请」
   links: { forgot: string; register: string; resendVerification: string };
 };
 
 export type RegisterView = FormBase & (
   | { mode: 'form'; invite: string | null; notice: Notice | null;   // invite 非 null 时填入隐藏字段
+      inviteExpiresAtText: string | null;                           // 「2026年12月31日 20:05」；开放注册为 null
       result: ActionResult<'nickname' | 'email' | 'password' | 'confirmPassword'> | null;
       links: { login: string } }
-  | { mode: 'sent'; links: { resendVerification: string; login: string } }
-  | { mode: 'closed'; notice: Notice; links: { login: string } }    // 邀请制且没有可用的邀请
+  | { mode: 'sent'; inviteOnly: boolean; links: { resendVerification: string; login: string } }
+  // 邀请制且没有可用的邀请；none＝没带邀请，invalid＝用过、过期或不完整。文案在页面里，
+  // autofocus 仅 POST 失败时为 true
+  | { mode: 'closed'; reason: 'none' | 'invalid'; autofocus: boolean;
+      links: { login: string; resendVerification: string } }
 );
 
 export type VerifyView = FormBase & (
@@ -89,9 +94,14 @@ export interface AccountView {
   notice: Notice | null;
   user: {
     nickname: string;
+    initial: string;                      // 昵称第一个字（按字素切分，字母转大写），头像用
     email: string;
-    roleLabel: '成员' | '管理员';
+    isAdmin: boolean;
     createdAtText: string;                // 「2026年12月24日」，Asia/Shanghai
+  };
+  sessions: {
+    total: number;                        // 未过期的登录总数，含当前
+    items: readonly { createdAtText: string; current: boolean }[];   // 当前登录在最前，其余新的在前，最多 5 条
   };
   nicknameForm: { value: string; result: ActionResult<'nickname'> | null };
   passwordForm: { result: ActionResult<'currentPassword' | 'newPassword' | 'confirmNewPassword'> | null };
