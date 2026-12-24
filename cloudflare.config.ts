@@ -4,6 +4,8 @@ export default {
     compatibilityDate: '2026-12-01',
     compatibilityFlags: ['nodejs_compat'],
     entrypoint: '@astrojs/cloudflare/entrypoints/server',
+    // www 由 Cloudflare 的跳转规则 301 到主域名，不绑到 Worker。
+    domains: ['backermrw.com'],
     assets: {
       notFoundHandling: '404-page',
       // 浏览器导航请求（Sec-Fetch-Mode: navigate）未命中静态资源时，assets 层会直接回 404 页、
