@@ -1,6 +1,7 @@
 import vertSrc from './quad.vert.glsl?raw';
 import sceneSrc from './scene.frag.glsl?raw';
 import bloomSrc from './bloom.frag.glsl?raw';
+import { createQuality, easeStep, fitPixels, nativeSize } from './quality.js';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const { diskUrl, skyUrl } = document.getElementById('glCanvas').dataset;
@@ -151,6 +152,7 @@ function start() {
   };
 
   // --- 贴图 ---
+  let texturesLoaded = 0;
   function setupTexture(unit, imgEl) {
     const tex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -165,6 +167,7 @@ function start() {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgEl);
+      texturesLoaded++;
     };
     if (imgEl.complete && imgEl.naturalWidth > 0) upload();
     else imgEl.addEventListener('load', upload);
@@ -186,10 +189,13 @@ function start() {
   // --- Offscreen Framebuffer for Pass 1 -> Pass 2 HDR Optical Bloom ---
   const fbo = gl.createFramebuffer();
   const fboTex = gl.createTexture();
-  let fboW = 1, fboH = 1;
+  let fboW = 0, fboH = 0;
 
+  // 返回是否成功。尺寸太大、显存不够时会失败，由调用方缩小后重试
   function setupFBO(w, h) {
-    fboW = w; fboH = h;
+    if (fboW === w && fboH === h) return true;
+    fboW = fboH = 0;
+    while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()); // 清掉之前的错误，下面只看这一次
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, fboTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -200,36 +206,51 @@ function start() {
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+    const ok = gl.getError() === gl.NO_ERROR && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (ok) {
+      fboW = w;
+      fboH = h;
+    }
+    return ok;
   }
 
-  let renderScale = 0.65;
-  let goodTicks = 0;
-  function tuneScale(fps) {
-    if (document.hidden) return;
-    if (fps < 40 && renderScale > 0.4) {
-      renderScale = Math.max(0.4, renderScale * (fps < 25 ? 0.75 : 0.88));
-      goodTicks = -12; // 降过之后等久一点再尝试升，避免来回跳
-      resizeCanvas();
-    } else if (fps > 56 && renderScale < 1 && ++goodTicks >= 4) {
-      renderScale = Math.min(1, renderScale * 1.1);
-      goodTicks = 0;
-      resizeCanvas();
-    }
+  // --- 清晰度：动的时候按显卡速度画，停稳后补到屏幕原生分辨率 ---
+  const quality = createQuality();
+  const maxSide = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+  let exactSize = null;
+  try {
+    new ResizeObserver(([entry]) => {
+      const box = entry.devicePixelContentBoxSize?.[0];
+      exactSize = box ? [box.inlineSize, box.blockSize] : null;
+    }).observe(canvas, { box: 'device-pixel-content-box' });
+  } catch { /* Safari 不支持，按像素比估算 */ }
+
+  // 每帧现算，窗口大小、浏览器缩放、换显示器、横竖屏都不会漏
+  let failedPixels = Infinity; // 显存放不下的最小尺寸，达到它就缩到一半；更小的窗口不受影响
+  function screenSize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (!w || !h) return null;
+    const native = nativeSize(w, h, dpr, maxSide, exactSize);
+    const size = native[0] * native[1] < failedPixels ? native : fitPixels(native, failedPixels / 2);
+    quality.setScreen(w * h, size[0] * size[1]);
+    return { size, full: nativeSize(w, h, dpr, Infinity, exactSize) };
   }
 
-  function resizeCanvas() {
-    // 每个像素要追踪上百步光线，分辨率决定帧率；这里按实测帧率在 0.4–1 倍间调节
-    const w = Math.max(1, Math.floor(window.innerWidth * renderScale));
-    const h = Math.max(1, Math.floor(window.innerHeight * renderScale));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-      setupFBO(w, h);
-    }
+  function rememberFailure([w, h]) {
+    if (!gl.isContextLost()) failedPixels = Math.min(failedPixels, w * h);
   }
-  window.addEventListener('resize', resizeCanvas);
-  resizeCanvas();
+
+  function setCanvasSize([w, h]) {
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+  }
+
+  // 决定画面内容的所有量，变了才需要重画。angles 是当前视角，或正要转到的视角
+  function viewKey(screen, angles) {
+    return [...angles.map((v) => v.toFixed(6)), ...screen, state.simTime, state.spin, state.doppler, state.torus, state.jet, state.precessDeg,
+      state.sheath, state.nlr, state.bloom, state.texBlend, state.band, texturesLoaded].join();
+  }
 
   // --- UI Elements ---
   const agnTypeBadge = document.getElementById('agnTypeBadge');
@@ -495,10 +516,17 @@ function start() {
     e.target.textContent = state.autoOrbit ? '自动环绕：开' : '自动环绕：关';
   });
 
-  document.getElementById('btnPlayPause').addEventListener('click', (e) => {
-    state.paused = !state.paused;
-    e.target.textContent = state.paused ? '继续演化' : '暂停演化';
-  });
+  let justPaused = false; // 刚点暂停：尽快转完剩下的视角，一停就补清晰画面，不用再等
+  let pausedAt = null;
+  let pausedGoal = null; // 暂停时要停在的画面，之后又有操作就不算刚暂停
+  function setPaused(on) {
+    state.paused = on;
+    justPaused = on;
+    pausedAt = pausedGoal = null;
+    if (on && state.autoOrbit) state.targetPhi = state.phi; // 自动环绕立刻停住，不再滑行
+    document.getElementById('btnPlayPause').textContent = on ? '继续演化' : '暂停演化';
+  }
+  document.getElementById('btnPlayPause').addEventListener('click', () => setPaused(!state.paused));
 
   document.getElementById('btnResetView').addEventListener('click', () => {
     state.targetTheta = 74.0; state.targetPhi = 0.0; state.targetRoll = 0.0; state.targetDist = 42.0;
@@ -523,35 +551,34 @@ function start() {
 
   // --- 2-Pass Render Loop ---
   let lastFrame = performance.now();
-  let fpsFrames = 0;
-  let fpsTimer = lastFrame;
   let lastTelemetry = 0;
+  let view = '';
+  let viewChangedAt = lastFrame;
+  let lastScreen = '';
+  let filledRows = 0; // 静止画面已补到第几行
+  let sharp = false;  // 当前显示的已是补好的静止画面
+  let fpsText = '-- FPS';
+  let described = ''; // 角标提示对应的尺寸
 
-  function render(now) {
-    const dt = Math.min((now - lastFrame) * 0.001, 0.05);
-    lastFrame = now;
+  // 测速从 delay 毫秒后开始，避开换尺寸、切回页面时的停顿
+  let fpsFrames = 0;
+  let fpsTimer = 0;
+  function restartMeasure(now, delay) {
+    fpsFrames = 0;
+    fpsTimer = now + delay;
+  }
+  restartMeasure(lastFrame, 400);
+  document.addEventListener('visibilitychange', () => restartMeasure(performance.now(), 400));
 
-    if (!state.paused) {
-      state.simTime += dt * state.speed;
-      if (state.autoOrbit) {
-        state.targetPhi = (state.targetPhi + dt * 7.5) % 360;
-      }
-    }
+  function describeSize(still, [sw, sh]) {
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight; // 浏览器实际给的尺寸，可能小于要求的
+    const same = w === sw && h === sh;
+    const size = same ? `${w}×${h}，与窗口一致` : `画面 ${w}×${h}，窗口 ${sw}×${sh}`;
+    fpsBadge.title = still ? `画面静止。${size}` : `当前帧率。${same ? '画面 ' : ''}${size}`;
+  }
 
-    const damp = 1.0 - Math.exp(-8.5 * dt);
-    state.theta += (state.targetTheta - state.theta) * damp;
-    state.dist  += (state.targetDist - state.dist) * damp;
-
-    let dPhi = state.targetPhi - state.phi;
-    while (dPhi > 180) dPhi -= 360;
-    while (dPhi < -180) dPhi += 360;
-    state.phi += dPhi * damp;
-
-    let dRoll = state.targetRoll - state.roll;
-    while (dRoll > 180) dRoll -= 360;
-    while (dRoll < -180) dRoll += 360;
-    state.roll += dRoll * damp;
-
+  // 画场景的第 fromRow 行起共 rows 行，存进 FBO
+  function drawScene(fromRow, rows) {
     const thRad = state.theta * Math.PI / 180;
     const phRad = state.phi * Math.PI / 180;
     const cx = state.dist * Math.sin(thRad) * Math.sin(phRad);
@@ -600,43 +627,145 @@ function start() {
     gl.uniform1f(uScene.texBlend, state.texBlend);
     gl.uniform1i(uScene.band, state.band);
 
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, fromRow, fboW, rows);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.SCISSOR_TEST);
+  }
 
+  // 等上一块真正画完再发下一块。不等的话指令会在慢显卡上积压，拖动时要等积压清完才有反应
+  const onePixel = new Uint8Array(4);
+  function waitForGpu() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, onePixel);
+  }
+
+  // 把 FBO 加上光晕画到页面上
+  function drawPost() {
     // --- PASS 2: Multi-Scale Physical Optical Bloom + ACES Tone Mapping ---
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.useProgram(postProg);
     gl.enableVertexAttribArray(postPosLoc);
     gl.vertexAttribPointer(postPosLoc, 2, gl.FLOAT, false, 0, 0);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, fboTex);
-    gl.uniform2f(uPost.texelSize, 1.0 / fboW, 1.0 / fboH);
+    // 光晕半径按窗口算，不随清晰度变；1.25 是原稿调光晕时的像素比
+    gl.uniform2f(uPost.texelSize, 1 / (canvas.clientWidth * 1.25), 1 / (canvas.clientHeight * 1.25));
     gl.uniform1f(uPost.bloomStrength, state.bloom);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  function render(now) {
+    const dt = Math.min((now - lastFrame) * 0.001, 0.05);
+    lastFrame = now;
+
+    if (!state.paused) {
+      state.simTime += dt * state.speed;
+      if (state.autoOrbit) {
+        state.targetPhi = (state.targetPhi + dt * 7.5) % 360;
+      }
+    }
+
+    if (justPaused) pausedAt ??= now;
+    const damp = justPaused && now - pausedAt > 300 ? 1 : 1.0 - Math.exp(-(justPaused ? 30 : 8.5) * dt);
+    state.theta += easeStep(state.targetTheta - state.theta, damp);
+    state.dist  += easeStep(state.targetDist - state.dist, damp);
+
+    let dPhi = state.targetPhi - state.phi;
+    while (dPhi > 180) dPhi -= 360;
+    while (dPhi < -180) dPhi += 360;
+    state.phi += easeStep(dPhi, damp);
+
+    let dRoll = state.targetRoll - state.roll;
+    while (dRoll > 180) dRoll -= 360;
+    while (dRoll < -180) dRoll += 360;
+    state.roll += easeStep(dRoll, damp);
+
+    const next = () => { if (!gl.isContextLost()) frameId = requestAnimationFrame(render); };
+    const target = screenSize();
+    if (!target) return next(); // 画布暂时没有大小
+    const { size: screen, full } = target;
+    if (justPaused) {
+      const goal = viewKey(screen, [state.targetTheta, state.targetPhi, state.targetRoll, state.targetDist]);
+      pausedGoal ??= goal;
+      if (goal !== pausedGoal) justPaused = false;
+    }
+    if (screen.join() !== lastScreen) { // 旧尺寸下的帧率不能用来评价新尺寸
+      lastScreen = screen.join();
+      restartMeasure(now, 400);
+    }
+    const key = viewKey(screen, [state.theta, state.phi, state.roll, state.dist]);
+    const moved = key !== view;
+    if (moved) {
+      view = key;
+      viewChangedAt = now;
+      filledRows = 0;
+      sharp = false;
+    }
+    const still = !moved && (justPaused || now - viewChangedAt > 200);
+
+    if (still && !sharp) {
+      if (filledRows === 0) {
+        fpsBadge.textContent = '静止';
+        updateTelemetry();
+        if (!setupFBO(...screen)) {
+          rememberFailure(screen);
+          return next();
+        }
+      }
+      if (filledRows > 0) waitForGpu();
+      const rows = Math.max(16, Math.ceil(quality.tilePixels(fboW * fboH) / fboW));
+      drawScene(filledRows, rows);
+      filledRows += rows;
+      if (filledRows >= fboH) { // 整张补完才换上
+        setCanvasSize(screen);
+        drawPost();
+        sharp = true;
+        describeSize(true, full);
+      }
+    }
+    if (still) {
+      restartMeasure(now, 200);
+      return next();
+    }
+
+    const size = fitPixels(screen, quality.pixels());
+    if (!setupFBO(...size)) {
+      rememberFailure(size);
+      return next();
+    }
+    setCanvasSize(size); // 改尺寸会清空画布，所以紧接着就画
+    const sizes = [...size, ...full].join();
+    if (fpsBadge.textContent !== fpsText || described !== sizes) {
+      fpsBadge.textContent = fpsText;
+      described = sizes;
+      describeSize(false, full);
+    }
+    drawScene(0, fboH);
+    drawPost();
 
     if (now - lastTelemetry >= 80) {
       updateTelemetry();
       lastTelemetry = now;
     }
 
-    fpsFrames++;
+    if (now < fpsTimer) fpsFrames = 0;
+    else fpsFrames++;
     if (now - fpsTimer >= 450) {
-      const fps = Math.round((fpsFrames * 1000) / (now - fpsTimer));
-      fpsBadge.textContent = `${fps} FPS`;
-        tuneScale(fps);
-      fpsFrames = 0;
-      fpsTimer = now;
+      const fps = (fpsFrames * 1000) / (now - fpsTimer);
+      fpsText = `${Math.round(fps)} FPS`;
+      restartMeasure(now, quality.measure(fps, now) ? 200 : 0);
     }
 
-    if (!gl.isContextLost()) frameId = requestAnimationFrame(render);
+    next();
   }
 
   function applyReducedMotion() {
     if (!reduceMotion.matches) return;
-    state.paused = true;
+    setPaused(true);
     state.autoOrbit = false;
-    document.getElementById('btnPlayPause').textContent = '继续演化';
     document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
   }
   reduceMotion.addEventListener('change', applyReducedMotion);
