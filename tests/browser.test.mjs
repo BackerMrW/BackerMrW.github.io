@@ -543,6 +543,15 @@ describe('其他页面', () => {
     const { context, page, errors } = await open('/agn/', { viewport: { width: 320, height: 240 }, init: () => {
       const { getContext } = HTMLCanvasElement.prototype;
       HTMLCanvasElement.prototype.getContext = function (type, options) { return getContext.call(this, type, type === 'webgl' ? { ...options, preserveDrawingBuffer: true } : options); };
+      // 每帧都当作过了 1/60 秒。否则没有显卡的机器会先降清晰度，尺寸不同就没法对比
+      const raf = window.requestAnimationFrame.bind(window);
+      let now = performance.now();
+      let last = null;
+      window.requestAnimationFrame = (f) => raf((time) => {
+        if (time !== last) now += 1000 / 60; // 同一帧里的几个回调只算一次
+        last = time;
+        f(now);
+      });
       window.cachedFrames = 0; // 只有按存好的光路画时才查 uPhi、传它
       const proto = WebGLRenderingContext.prototype;
       const { getUniformLocation, uniform1f } = proto;
@@ -563,11 +572,10 @@ describe('其他页面', () => {
       while (Math.abs(Number(slider.value) - 60) > 0.05 || !badge.title.startsWith('画面静止') || canvas.width !== 320) await frame();
       window.cachedFrames = 0;
       play.click();
-      // 软件渲染太慢，过一会儿会降清晰度，所以取前几帧
-      while (window.cachedFrames < 3 && canvas.width === 320) await frame();
+      while (window.cachedFrames < 3) await frame();
       const before = window.cachedFrames;
       while (window.cachedFrames === before) await frame();
-      if (canvas.width !== 320) throw new Error(`已经降到 ${canvas.width} 像素宽，没法对比`);
+      if (canvas.width !== 320) throw new Error(`画面只有 ${canvas.width} 像素宽，没法对比`);
       play.click(); // 停在刚画完的这一帧
       const shot = canvas.toDataURL();
       while (!badge.title.startsWith('画面静止')) await frame();
