@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 import { chromium } from 'playwright-core';
+import sharp from 'sharp';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 let server, base, browser;
@@ -280,6 +281,80 @@ describe('其他页面', () => {
       await context.close();
     });
   }
+
+  test('/agn/ 补到一半时拖动，立即放弃这次补画', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: () => {
+      window.strips = []; // 每次画场景的起始行
+      WebGLRenderingContext.prototype.drawArrays = () => {};
+      const scissor = WebGLRenderingContext.prototype.scissor;
+      WebGLRenderingContext.prototype.scissor = function (x, y, w, h) {
+        window.strips.push([y, w]);
+        if (y > 0 && !window.interrupted) { // 第二块刚画完就滚轮缩放
+          window.interrupted = window.strips.length;
+          document.getElementById('glCanvas').dispatchEvent(new WheelEvent('wheel', { deltaY: 300, cancelable: true }));
+        }
+        scissor.call(this, x, y, w, h);
+      };
+    } });
+    await page.evaluate(() => document.getElementById('btnPlayPause').click());
+    await page.waitForFunction(() => window.interrupted && window.strips.length > window.interrupted);
+    const [row, width] = await page.evaluate(() => window.strips[window.interrupted]);
+    assert.equal(row, 0);
+    assert.ok(width < 3200, `${width}`);
+    await waitForSize(page, 3200, 1800);
+    await context.close();
+  });
+
+  test('/agn/ 暂停、补画、改窗口的过程中没有黑帧', async () => {
+    // 场景换成纯色，软件渲染也画得快；光晕和尺寸切换走真实流程
+    const { context, page } = await open('/agn/', { viewport: { width: 1200, height: 700 }, deviceScaleFactor: 2, init: () => {
+      const { shaderSource } = WebGLRenderingContext.prototype;
+      WebGLRenderingContext.prototype.shaderSource = function (shader, source) {
+        shaderSource.call(this, shader, source.includes('uDiskTex') ? 'precision highp float; void main() { gl_FragColor = vec4(0.5, 0.3, 0.2, 0.0); }' : source);
+      };
+    } });
+    const darkest = async () => {
+      const shot = await page.screenshot({ clip: { x: 590, y: 330, width: 8, height: 8 } });
+      return Math.min(...(await sharp(shot).stats()).channels.slice(0, 3).map((c) => c.min));
+    };
+    await page.waitForFunction(() => /\d+ FPS/.test(document.getElementById('fpsBadge').textContent), null, { timeout: 60000 });
+    const click = () => page.evaluate(() => document.getElementById('btnPlayPause').click());
+    for (const step of [click, () => page.setViewportSize({ width: 1300, height: 800 }), click]) {
+      await step();
+      for (let i = 0; i < 5; i++) assert.ok(await darkest() > 40, `第 ${i} 次截图`);
+    }
+    await context.close();
+  });
+
+  test('/agn/ 显存放不下原生尺寸时缩小，并如实标注', async () => {
+    const { context, page, errors } = await open('/agn/', { viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce', init: () => {
+      const proto = WebGLRenderingContext.prototype;
+      proto.drawArrays = () => {};
+      const { texImage2D, checkFramebufferStatus } = proto;
+      let tooBig = false;
+      proto.texImage2D = function (...args) {
+        if (args.length === 9 && args[8] === null) tooBig = args[3] * args[4] > 700_000;
+        return texImage2D.apply(this, args);
+      };
+      proto.checkFramebufferStatus = function (target) { return tooBig ? 0 : checkFramebufferStatus.call(this, target); };
+    } });
+    await page.waitForFunction(() => document.getElementById('fpsBadge').title.startsWith('画面静止'));
+    const [w, h] = await canvasSize(page);
+    assert.ok(w * h <= 700_000 && w * h > 300_000, `${w}×${h}`);
+    assert.equal(await page.locator('#fpsBadge').getAttribute('title'), `画面静止。画面 ${w}×${h}，窗口 1280×720`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('/agn/ 浏览器不给精确尺寸时按像素比估算', async () => {
+    const { context, page, errors } = await open('/agn/', { viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce', init: () => {
+      WebGLRenderingContext.prototype.drawArrays = () => {};
+      Object.defineProperty(ResizeObserverEntry.prototype, 'devicePixelContentBoxSize', { get: () => [] });
+    } });
+    await waitForSize(page, 1200, 900);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
 
   test('/agn/ 静止后不再绘制，拖动会打断补画，松手后补回', async () => {
     const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce', init: skipDrawing });

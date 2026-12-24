@@ -13,7 +13,7 @@ function run({ speed, css, dpr, refresh = 60, noise = 0.04, seconds = 60 }) {
   const changes = [];
   let fps = 0;
   for (let now = 0; now < seconds * 1000; now += 450) {
-    const capable = typeof speed === 'function' ? speed(now) : speed;
+    const capable = typeof speed === 'function' ? speed(now, quality.pixels()) : speed;
     fps = Math.min(refresh, capable / quality.pixels()) * (1 + noise * (random() * 2 - 1));
     if (quality.measure(fps, now)) changes.push(now);
   }
@@ -78,6 +78,32 @@ test('用着用着变慢（发热降频）会降档，恢复后再升回', () =>
   assert.ok(hot.fps >= 28 && hot.share < 0.5, JSON.stringify(hot));
   const cooled = run({ speed: (t) => (t > 10000 && t < 20000 ? 15e6 : 90e6), css, dpr: 1.5 });
   assert.equal(cooled.share, 1);
+});
+
+test('降过档、又被系统限到 30 帧，之后仍能升回原生', () => {
+  const r = run({ speed: (t) => (t < 5000 ? 14e6 : 400e6), refresh: 30, css: [1920, 1080], dpr: 2, seconds: 120 });
+  assert.equal(r.share, 1, JSON.stringify(r));
+});
+
+test('升档总失败时不反复试', () => {
+  // 低档很快，超过 100 万像素就骤降：按低档速度估算的升档一定失败
+  const speed = (now, pixels) => (pixels > 1e6 ? 14e6 : 60e6);
+  const r = run({ speed, css: [1920, 1080], dpr: 2, seconds: 600 });
+  assert.ok(r.fps >= 28, JSON.stringify(r));
+  const late = r.changes.filter((t) => t > 30000);
+  assert.ok(late.length <= 12, `${late}`);
+  const tries = late.filter((t, i) => i === 0 || t - late[i - 1] > 2000);
+  assert.ok(tries.every((t, i) => i === 0 || t - tries[i - 1] >= 55000), `${late}`);
+});
+
+test('任何速度下都不出错，也不低于下限', () => {
+  for (const speed of [1, 1e4, 1e6, 1e9, 1e12]) {
+    for (const refresh of [24, 30, 60, 240]) {
+      const r = run({ speed, refresh, css: [1920, 1080], dpr: 1 });
+      assert.ok(Number.isFinite(r.pixels) && r.pixels >= 1920 * 1080 * 0.16 - 1, JSON.stringify({ speed, refresh, ...r }));
+      if (speed >= 1e9) assert.equal(r.share, 1, `${speed} ${refresh}`);
+    }
+  }
 });
 
 test('4K 屏配弱显卡也能动，不低于下限', () => {

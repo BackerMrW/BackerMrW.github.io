@@ -6,6 +6,7 @@ const LOW_FPS = 28; // 低于它就降
 const HIGH_FPS = 38; // 高于它才升，和 LOW_FPS 拉开，避免来回跳
 const START_PIXELS = 600_000;
 const HOLD_MS = 8000; // 降过之后，隔一阵再考虑升
+const RETRY_MS = 60_000; // 升档失败后隔多久再试，每失败一次加倍
 const DEFAULT_SPEED = 6_000_000; // 还没测过速度时，按较慢的设备估（像素/秒）
 
 // 窗口对应的屏幕物理像素。exact 是浏览器直接给出的像素数（Safari 没有），和估算对得上时用它
@@ -35,7 +36,10 @@ export function createQuality() {
   let lowFps = LOW_FPS;
   let limitedByPixels = false; // 已确认少画像素帧率就会上去
   let trial = null; // 上一次换档，等下一次测速看效果
+  let failedAt = Infinity; // 升到这么多像素时失败过，下次只往中间试
+  let retryMs = RETRY_MS;
   let holdUntil = 0;
+  let retryAt = 0;
   let steady = 0;
 
   const pixels = () => Math.min(limit, Math.max(floor, budget));
@@ -45,10 +49,19 @@ export function createQuality() {
     steady = 0;
     return pixels() !== before;
   };
+  const raise = (next, drawn, fps) => {
+    trial = { drawn, fps };
+    return change(Math.min(next, Math.sqrt(drawn * failedAt)));
+  };
+  const forgetFailure = () => {
+    failedAt = Infinity;
+    retryMs = RETRY_MS;
+  };
 
   return {
     pixels,
     setScreen(cssPixels, nativePixels) {
+      if (nativePixels !== limit) trial = null;
       limit = nativePixels;
       floor = Math.min(cssPixels * 0.16, 450_000); // 普通屏不低于窗口宽高的 0.4 倍；4K 屏允许更低，免得卡死
     },
@@ -68,27 +81,34 @@ export function createQuality() {
           return change(last.drawn);
         }
         limitedByPixels = true;
-      } else if (last && fps < last.fps * 0.93) { // 试着升档，结果变慢，退回
-        limitedByPixels = true;
-        holdUntil = now + HOLD_MS;
-        return change(last.drawn);
+      } else if (last) {
+        if (fps < Math.min(LOW_FPS, last.fps * 0.93)) { // 升档后变慢，退回；下次隔更久、升得更少
+          limitedByPixels = true;
+          failedAt = drawn;
+          retryAt = now + retryMs;
+          retryMs = Math.min(retryMs * 2, 10 * RETRY_MS);
+          return change(last.drawn);
+        }
+        limitedByPixels = false;
+        if (drawn >= failedAt * 0.95) forgetFailure();
       }
 
       if (fps < lowFps && drawn > floor) {
         trial = { down: true, drawn, fps };
         holdUntil = now + HOLD_MS;
+        retryAt = Math.max(retryAt, now + RETRY_MS);
         return change(Math.min(speed / TARGET_FPS, drawn * 0.9));
       }
       if (drawn >= limit) return false;
+      if (now >= retryAt && failedAt < drawn * 1.2) failedAt = Infinity; // 已经贴着上次失败的位置，过了等待期重新探
+      if (failedAt < Infinity && now < retryAt) return false;
       if (fps >= HIGH_FPS) {
         if (now < holdUntil || (limitedByPixels && ++steady < 2)) return false;
-        return change(speed / TARGET_FPS);
+        return raise(speed / TARGET_FPS, drawn, fps);
       }
-      // 帧率正好在 30 上下：可能是系统限帧（如手机省电模式），还有余力，试着升一档
-      if (!limitedByPixels && fps >= lowFps && ++steady >= 2) {
-        trial = { drawn, fps };
-        return change(drawn * 1.5);
-      }
+      // 帧率正好在 30 上下：可能是系统限帧（如手机省电模式），还有余力，试着升一档。
+      // 确认过瓶颈是像素数的，隔久一点再试，设备可能已经降温
+      if (fps >= lowFps && (!limitedByPixels || now >= retryAt) && ++steady >= 2) return raise(drawn * 1.5, drawn, fps);
       return false;
     },
   };
