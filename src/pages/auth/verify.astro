@@ -5,6 +5,7 @@ import NoticeBar from '../../components/app/NoticeBar.astro';
 import Field from '../../components/app/Field.astro';
 import CsrfFields from '../../components/app/CsrfFields.astro';
 import Button from '../../components/app/Button.astro';
+import Gate from '../../components/app/Gate.astro';
 import Steps from '../../components/app/Steps.astro';
 import { pickNotice } from '../../components/app/notice.ts';
 import { verifyPage, navFor } from '../../server/pages/index.ts';
@@ -33,7 +34,7 @@ const title = view === null ? '没有这个页面' : resend ? '重新发送验�
   {view === null && <NotFoundBody />}
   {
     confirm && (
-      <section class="card auth" aria-labelledby="page-title">
+      <Gate page="verify" narrow>
         <h1 id="page-title">验证邮箱</h1>
         <Steps current={2} />
         <p class="lede">点击下方按钮完成验证，之后就可以登录。</p>
@@ -41,12 +42,12 @@ const title = view === null ? '没有这个页面' : resend ? '重新发送验�
           <CsrfFields csrfToken={confirm.csrfToken} next={confirm.next} intent="confirm" token={confirm.token} />
           <Button>完成验证</Button>
         </form>
-      </section>
+      </Gate>
     )
   }
   {
     (invalid || resend) && (
-      <section class="card auth" aria-labelledby="page-title">
+      <Gate page="verify" narrow>
         <h1 id="page-title">{resend ? '重新发送验证邮件' : '验证邮箱'}</h1>
         {resend && <p class="lede">输入注册时用的邮箱。如果它注册过但还没验证，我们会重新发送验证链接。</p>}
         <NoticeBar notice={notice} />
@@ -65,7 +66,7 @@ const title = view === null ? '没有这个页面' : resend ? '重新发送验�
         <ul class="links">
           <li>已经验证过？<a href={resend?.links.login ?? PATHS.login}>登录</a></li>
         </ul>
-      </section>
+      </Gate>
     )
   }
 </AppLayout>
