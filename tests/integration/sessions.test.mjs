@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, member, login, moved, email } from '../helpers/flow.mjs';
+import { setup, member, login, moved, email, password } from '../helpers/flow.mjs';
 import { client, sql } from '../helpers/worker.mjs';
 
 const others = { intent: 'logout_others' };
@@ -39,17 +39,25 @@ test('退出其他登录只影响自己的其他会话', async (t) => {
   assert.equal(limit.duration, 3600000);
 });
 
-test('两处同时退出其他登录：后执行的一处已失效，不能再删先执行的', async (t) => {
+test('提交途中被别处退出：什么都不改，回到登录页', async (t) => {
   const { base, a, b } = await setup(t);
-  await member(a, base);
+  await member(b, base);
   const [{ id }] = sql('SELECT id FROM sessions');
-  await login(b);
-  // 限流计数在鉴权之后、删除之前写入，借它让 a 恰好在这中间失效
-  sql(`CREATE TRIGGER race AFTER INSERT ON rate_limits WHEN NEW.key LIKE 'logout_others:%'
-    BEGIN DELETE FROM sessions WHERE id='${id}'; END`);
-  await moved(a.post('/account', others), '/auth/login?next=%2Faccount');
-  assert.equal((await b.get('/account')).status, 200);
-  assert.equal(sql("SELECT count(*) AS n FROM audit_logs WHERE event='logged_out'")[0].n, 0);
+  // 按用户的限流计数在鉴权之后、执行之前写入，借它让 a 恰好在这中间被 b 退出
+  sql(`CREATE TRIGGER race AFTER INSERT ON rate_limits WHEN NEW.key LIKE '%:user:%'
+    BEGIN DELETE FROM sessions WHERE id<>'${id}'; END`);
+  const newPassword = password + '-new';
+  for (const data of [
+    { intent: 'password', currentPassword: password, newPassword, confirmNewPassword: newPassword },
+    others,
+    { intent: 'nickname', nickname: 'x' }, // 校验失败会重新显示账户页，也不能再列出登录
+  ]) {
+    await login(a); // 密码没变才能登录
+    await moved(a.post('/account', data), '/auth/login?next=%2Faccount');
+    assert.equal((await b.get('/account')).status, 200, data.intent);
+  }
+  const [logs] = sql("SELECT count(*) AS n FROM audit_logs WHERE event IN ('logged_out','password_changed')");
+  assert.equal(logs.n, 0);
 });
 
 test('登录列表排除过期会话，当前登录最早时仍排在前五条之首', async (t) => {

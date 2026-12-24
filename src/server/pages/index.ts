@@ -77,14 +77,16 @@ export async function registerPage(ctx: PageContext): Promise<PageOutcome<Regist
     links = { login, resendVerification: PATHS.verify };
   if (notice === 'sent')
     return render<RegisterView>({ ...common, mode: 'sent', inviteOnly, links });
-  const invite = inviteOnly ? stringValue((form ?? ctx.url.searchParams).get('invite')) : null;
+  // 参数存在但为空，多半是链接没复制完整，算失效
+  const raw = inviteOnly ? (form ?? ctx.url.searchParams).get('invite') : null,
+    invite = raw === null ? null : stringValue(raw);
   const closed = (reason: 'none' | 'invalid') =>
     render<RegisterView>(
       { ...common, mode: 'closed', reason, autofocus: !!form, links },
       reason === 'none' && !form ? 200 : 400,
     );
-  if (inviteOnly && !invite) return closed('none');
-  const expiry = invite ? await inviteExpiry(env, invite) : null;
+  if (inviteOnly && invite === null) return closed('none');
+  const expiry = invite !== null ? await inviteExpiry(env, invite) : null;
   if (inviteOnly && expiry === null) return closed('invalid');
   const result = form ? await submit(ctx, 'register') : null;
   if (result && 'kind' in result) return result;
@@ -195,6 +197,8 @@ ORDER BY is_current DESC,created_at DESC,rowid DESC LIMIT 5`,
     )
     .bind(ctx.locals.session!.id, user.id, Date.now())
     .all<{ created_at: number; is_current: number; total: number }>();
+  // 刚通过鉴权就被别处退出
+  if (!results[0]?.is_current) return redirect(withNext(PATHS.login, PATHS.account));
   return render<AccountView>(
     {
       csrfToken,

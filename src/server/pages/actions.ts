@@ -32,6 +32,10 @@ const fields = {
   nickname: ['nickname'],
   logout_others: [],
 } as const;
+const UPDATE_PASSWORD =
+  "UPDATE accounts SET password=?,updated_at=? WHERE user_id=? AND provider_id='credential'";
+const DELETE_RESET_TOKENS =
+  "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL";
 type Intent = keyof typeof fields;
 type Failure = ActionResult<FieldName>;
 export function redirect(location: string, cookies: string[] = []) {
@@ -117,23 +121,28 @@ export async function submit(
         .bind(id)
         .first<string>('password');
     const update = (id: string, hash: string) =>
-      db
-        .prepare(
-          "UPDATE accounts SET password=?,updated_at=? WHERE user_id=? AND provider_id='credential'",
-        )
-        .bind(hash, Date.now(), id);
+      db.prepare(UPDATE_PASSWORD).bind(hash, Date.now(), id);
+    // 两处同时提交时，先执行的可能已让这次登录失效；失效后这些语句都不生效，否则两边都会退出
+    async function whileLoggedIn(...statements: [query: string, ...values: unknown[]][]) {
+      const alive = 'SELECT 1 FROM sessions WHERE id=? AND expires_at>?',
+        self = [locals.session!.id, Date.now()];
+      const results = await db.batch([
+        ...statements.map(([query, ...values]) =>
+          db.prepare(`${query} AND EXISTS(${alive})`).bind(...values, ...self),
+        ),
+        db.prepare(alive).bind(...self),
+      ]);
+      return results.at(-1)!.results.length > 0;
+    }
+    const deleteOthers = [
+      'DELETE FROM sessions WHERE user_id=? AND id<>?',
+      user,
+      locals.session?.id,
+    ] as [string, ...unknown[]];
+    const loggedOut = () => redirect(withNext('/auth/login', '/account'));
     switch (intent) {
-      case 'logout_others': {
-        // 两处同时提交时，先执行的会让另一处失效；失效的那处不能再删别人，否则两边都会退出
-        const sid = locals.session!.id,
-          alive = 'SELECT 1 FROM sessions WHERE id=? AND expires_at>?';
-        const [, self] = await db.batch([
-          db
-            .prepare(`DELETE FROM sessions WHERE user_id=? AND id<>? AND EXISTS(${alive})`)
-            .bind(user!, sid, sid, Date.now()),
-          db.prepare(alive).bind(sid, Date.now()),
-        ]);
-        if (!self!.results.length) return redirect(withNext('/auth/login', '/account'));
+      case 'logout_others':
+        if (!(await whileLoggedIn(deleteOthers))) return loggedOut();
         await writeAudit(db, {
           event: 'logged_out',
           actorUserId: user,
@@ -141,7 +150,6 @@ export async function submit(
           meta: { scope: 'others' },
         });
         return redirect('/account?notice=others_logged_out');
-      }
       case 'nickname':
         await db
           .prepare('UPDATE users SET name=?,updated_at=? WHERE id=?')
@@ -153,17 +161,13 @@ export async function submit(
         const stored = await credential(user!);
         if (!stored || !(await verifyPassword(stored, currentPassword)))
           return fail(401, '当前密码不正确。', { currentPassword: '当前密码不正确。' });
-        await db.batch([
-          update(user!, await hashPassword(newPassword)),
-          db
-            .prepare('DELETE FROM sessions WHERE user_id=? AND id<>?')
-            .bind(user!, locals.session!.id),
-          db
-            .prepare(
-              "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL",
-            )
-            .bind(user!),
-        ]);
+        const hash = await hashPassword(newPassword);
+        const changed = await whileLoggedIn(
+          [UPDATE_PASSWORD, hash, Date.now(), user],
+          deleteOthers,
+          [DELETE_RESET_TOKENS, user],
+        );
+        if (!changed) return loggedOut();
         await writeAudit(db, { event: 'password_changed', actorUserId: user, ipHash });
         return redirect('/account?notice=password_updated');
       }
@@ -176,11 +180,7 @@ export async function submit(
             .prepare('UPDATE users SET email_verified=1,updated_at=? WHERE id=?')
             .bind(Date.now(), id),
           db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id),
-          db
-            .prepare(
-              "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL",
-            )
-            .bind(id),
+          db.prepare(DELETE_RESET_TOKENS).bind(id),
         ]);
         await writeAudit(db, { event: 'password_reset', targetUserId: id, ipHash });
         const secure = isHttpsOrigin(origin);

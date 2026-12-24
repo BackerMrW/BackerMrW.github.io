@@ -31,7 +31,7 @@ test('邀请制', async (t) => {
   await t.test('没有邀请或邀请是假的，注册不了', async () => {
     await closed(guest.get('/auth/register'), 200, NONE);
     await closed(register(undefined), 400, NONE);
-    for (const fake of ['x', 'A'.repeat(22) + '.' + 'A'.repeat(43)]) {
+    for (const fake of ['', 'x', 'A'.repeat(22) + '.' + 'A'.repeat(43)]) {
       await closed(guest.get('/auth/register?invite=' + fake), 400, BAD);
       await closed(register(fake), 400, BAD);
     }
