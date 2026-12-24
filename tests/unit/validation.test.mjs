@@ -24,6 +24,7 @@ test('文本规范化和码点边界', () => {
   assert.ok(check({ nickname: '😀'.repeat(32) }).ok);
   for (const n of [11, 12, 128, 129])
     assert.equal(check({ password: '😀'.repeat(n) }).ok, n === 12 || n === 128);
+  assert.equal(check({ password: 'short' }).fieldErrors.password, '密码需为 12 到 128 个字符。');
   assert.ok(check({ password: ' ' }, { loginPassword: true }).ok);
   assert.equal(
     summary(check({ password: 'abc', confirmPassword: 'def' }).fieldErrors),

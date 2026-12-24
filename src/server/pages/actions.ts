@@ -18,7 +18,7 @@ import {
   summary,
   codePointLength,
 } from '../validation/fields.ts';
-import { safeNext, withNext } from '../../config/routes.ts';
+import { safeNext, withNext, DEFAULT_AFTER_LOGIN } from '../../config/routes.ts';
 import type { PageContext, FieldName, ActionResult, FailStatus } from '../contract.ts';
 
 const fields = {
@@ -30,7 +30,12 @@ const fields = {
   reset: ['newPassword', 'confirmNewPassword'],
   password: ['currentPassword', 'newPassword', 'confirmNewPassword'],
   nickname: ['nickname'],
+  logout_others: [],
 } as const;
+const UPDATE_PASSWORD =
+  "UPDATE accounts SET password=?,updated_at=? WHERE user_id=? AND provider_id='credential'";
+const DELETE_RESET_TOKENS =
+  "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL";
 type Intent = keyof typeof fields;
 type Failure = ActionResult<FieldName>;
 export function redirect(location: string, cookies: string[] = []) {
@@ -39,10 +44,11 @@ export function redirect(location: string, cookies: string[] = []) {
   return { kind: 'response' as const, response: new Response(null, { status: 303, headers }) };
 }
 export const expired = '页面已过期，请重新提交。';
-export const invalidVerify = '链接已失效或已使用。可以重新发送验证邮件。';
-export const invalidReset = '重置链接已失效或已使用。';
-export const invalidInvite =
-  '邀请链接已失效或已使用。如果你刚用它注册过，请查收验证邮件；否则请向站长要一个新的。';
+export const invalidVerify =
+  '验证链接不能用了。它可能已经用过，或者超过了 24 小时。可以在下面重新发送。';
+export const invalidReset = '重置链接不能用了。它可能已经用过，或者超过了 30 分钟。';
+/** 只用来认出「邀请不可用」，注册页据此换成专门的说明 */
+export const invalidInvite = '邀请链接不能用了。';
 export async function submit(
   ctx: PageContext,
   intent: Intent | null,
@@ -98,7 +104,7 @@ export async function submit(
       });
       return true;
     }
-    const byUser = intent === 'password' || intent === 'nickname';
+    const byUser = intent === 'logout_others' || intent === 'password' || intent === 'nickname';
     if (
       (await (byUser ? blocked('user', user!) : blocked('ip', ipHash))) ||
       (intent === 'login' && (await blocked('email', emailHash)))
@@ -115,12 +121,35 @@ export async function submit(
         .bind(id)
         .first<string>('password');
     const update = (id: string, hash: string) =>
-      db
-        .prepare(
-          "UPDATE accounts SET password=?,updated_at=? WHERE user_id=? AND provider_id='credential'",
-        )
-        .bind(hash, Date.now(), id);
+      db.prepare(UPDATE_PASSWORD).bind(hash, Date.now(), id);
+    // 两处同时提交时，先执行的可能已让这次登录失效；失效后这些语句都不生效，否则两边都会退出
+    async function whileLoggedIn(...statements: [query: string, ...values: unknown[]][]) {
+      const alive = 'SELECT 1 FROM sessions WHERE id=? AND expires_at>?',
+        self = [locals.session!.id, Date.now()];
+      const results = await db.batch([
+        ...statements.map(([query, ...values]) =>
+          db.prepare(`${query} AND EXISTS(${alive})`).bind(...values, ...self),
+        ),
+        db.prepare(alive).bind(...self),
+      ]);
+      return results.at(-1)!.results.length > 0;
+    }
+    const deleteOthers = [
+      'DELETE FROM sessions WHERE user_id=? AND id<>?',
+      user,
+      locals.session?.id,
+    ] as [string, ...unknown[]];
+    const loggedOut = () => redirect(withNext('/auth/login', '/account'));
     switch (intent) {
+      case 'logout_others':
+        if (!(await whileLoggedIn(deleteOthers))) return loggedOut();
+        await writeAudit(db, {
+          event: 'logged_out',
+          actorUserId: user,
+          ipHash,
+          meta: { scope: 'others' },
+        });
+        return redirect('/account?notice=others_logged_out');
       case 'nickname':
         await db
           .prepare('UPDATE users SET name=?,updated_at=? WHERE id=?')
@@ -132,17 +161,13 @@ export async function submit(
         const stored = await credential(user!);
         if (!stored || !(await verifyPassword(stored, currentPassword)))
           return fail(401, '当前密码不正确。', { currentPassword: '当前密码不正确。' });
-        await db.batch([
-          update(user!, await hashPassword(newPassword)),
-          db
-            .prepare('DELETE FROM sessions WHERE user_id=? AND id<>?')
-            .bind(user!, locals.session!.id),
-          db
-            .prepare(
-              "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL",
-            )
-            .bind(user!),
-        ]);
+        const hash = await hashPassword(newPassword);
+        const changed = await whileLoggedIn(
+          [UPDATE_PASSWORD, hash, Date.now(), user],
+          deleteOthers,
+          [DELETE_RESET_TOKENS, user],
+        );
+        if (!changed) return loggedOut();
         await writeAudit(db, { event: 'password_changed', actorUserId: user, ipHash });
         return redirect('/account?notice=password_updated');
       }
@@ -155,11 +180,7 @@ export async function submit(
             .prepare('UPDATE users SET email_verified=1,updated_at=? WHERE id=?')
             .bind(Date.now(), id),
           db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id),
-          db
-            .prepare(
-              "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL",
-            )
-            .bind(id),
+          db.prepare(DELETE_RESET_TOKENS).bind(id),
         ]);
         await writeAudit(db, { event: 'password_reset', targetUserId: id, ipHash });
         const secure = isHttpsOrigin(origin);
@@ -181,7 +202,7 @@ export async function submit(
               stored = await credential(id);
             if (stored && needsRehash(stored)) await update(id, await hashPassword(password)).run();
             await writeAudit(db, { event: 'login_succeeded', actorUserId: id, ipHash });
-            return redirect(next ?? '/account', out.headers.getSetCookie());
+            return redirect(next ?? DEFAULT_AFTER_LOGIN, out.headers.getSetCookie());
           } catch (e) {
             if (!(e instanceof APIError)) throw e;
             if (e.body?.code === 'EMAIL_NOT_VERIFIED') {

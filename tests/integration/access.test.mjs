@@ -15,7 +15,9 @@ test('账户与后台守门', async (t) => {
   await hidden();
   await register(a);
   await verify(a, base);
-  await moved(a.post('/auth/login', { email, password, next: '//evil.test' }), '/account');
+  await moved(a.post('/auth/login', { email, password, next: '//evil.test' }), '/');
   await hidden();
-  for (const p of ['login', 'register', 'forgot']) await moved(a.get('/auth/' + p), '/account');
+  await moved(a.get('/auth/verify'), '/account');
+  await moved(a.get('/auth/login?next=%2Fagn%2F'), '/agn/');
+  for (const p of ['login', 'register', 'forgot']) await moved(a.get('/auth/' + p), '/');
 });

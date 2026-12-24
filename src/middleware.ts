@@ -1,5 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
-import { matchRoute, safeNext, withNext, PATHS } from './config/routes.ts';
+import { matchRoute, safeNext, withNext, PATHS, DEFAULT_AFTER_LOGIN } from './config/routes.ts';
 import { getEnv, isHttpsOrigin } from './server/platform/env.ts';
 import { createAuth } from './server/auth/auth.ts';
 import { newCsrfCookieValue, signCsrf } from './server/security/csrf.ts';
@@ -85,7 +85,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return ctx.redirect(withNext(PATHS.login, safeNext(url.pathname + url.search)), 303);
     if (route.access === 'guest' && locals.user)
       return ctx.redirect(
-        safeNext((locals.form ?? url.searchParams).get('next')) ?? PATHS.account,
+        safeNext((locals.form ?? url.searchParams).get('next')) ?? DEFAULT_AFTER_LOGIN,
         303,
       );
     return next();

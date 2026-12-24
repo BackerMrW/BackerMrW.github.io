@@ -128,14 +128,4 @@ describe('退出（禁用 JS）', () => {
     await context.close();
   });
 
-  test('账户页「退出登录」按钮同样可用', async () => {
-    const extra = await createUser(base, { ip, tag: 'navout2' });
-    const context = await newContext(browser, { ip, cookies: extra.cookies });
-    const page = await context.newPage();
-    await page.goto(base + '/account');
-    await Promise.all([page.waitForNavigation(), page.click('main button:has-text("退出登录")')]);
-    const url = new URL(page.url());
-    assert.equal(url.pathname + url.search, '/auth/login?notice=logged_out');
-    await context.close();
-  });
 });

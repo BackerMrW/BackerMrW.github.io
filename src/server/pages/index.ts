@@ -25,7 +25,7 @@ import {
 import { noticeFor } from './notices.ts';
 import { getEnv } from '../platform/env.ts';
 import { lookup } from '../auth/tokens.ts';
-import { createInvite, inviteUsable, listInvites, revokeInvite } from '../auth/invites.ts';
+import { createInvite, inviteExpiry, listInvites, revokeInvite } from '../auth/invites.ts';
 import { stringValue } from '../validation/fields.ts';
 import { formatDate, formatDateTime } from '../format/date.ts';
 import { maskEmail } from '../format/mask.ts';
@@ -60,6 +60,7 @@ export async function loginPage(ctx: PageContext): Promise<PageOutcome<LoginView
       ...common,
       notice: result ? alert(result.formError) : noticeFor('login', notice),
       result,
+      inviteOnly: getEnv().REGISTRATION === 'invite',
       links: {
         forgot: withNext(PATHS.forgot, common.next),
         register: withNext(PATHS.register, common.next),
@@ -71,31 +72,31 @@ export async function loginPage(ctx: PageContext): Promise<PageOutcome<LoginView
 }
 export async function registerPage(ctx: PageContext): Promise<PageOutcome<RegisterView>> {
   const { common, form, notice, login } = base(ctx);
-  if (notice === 'sent')
-    return render<RegisterView>({
-      ...common,
-      mode: 'sent',
-      links: { login, resendVerification: PATHS.verify },
-    });
   const env = getEnv(),
-    byInvite = env.REGISTRATION === 'invite',
-    invite = stringValue((form ?? ctx.url.searchParams).get('invite'));
-  const closed = (text: string, status: 200 | FailStatus) =>
+    inviteOnly = env.REGISTRATION === 'invite',
+    links = { login, resendVerification: PATHS.verify };
+  if (notice === 'sent')
+    return render<RegisterView>({ ...common, mode: 'sent', inviteOnly, links });
+  // 参数存在但为空，多半是链接没复制完整，算失效
+  const raw = inviteOnly ? (form ?? ctx.url.searchParams).get('invite') : null,
+    invite = raw === null ? null : stringValue(raw);
+  const closed = (reason: 'none' | 'invalid') =>
     render<RegisterView>(
-      { ...common, mode: 'closed', notice: alert(text, !!form), links: { login } },
-      status,
+      { ...common, mode: 'closed', reason, autofocus: !!form, links },
+      reason === 'none' && !form ? 200 : 400,
     );
-  if (byInvite && !invite)
-    return closed('目前只接受邀请注册。请打开站长发给你的邀请链接。', form ? 400 : 200);
-  if (byInvite && !(await inviteUsable(env, invite))) return closed(invalidInvite, 400);
+  if (inviteOnly && invite === null) return closed('none');
+  const expiry = invite !== null ? await inviteExpiry(env, invite) : null;
+  if (inviteOnly && expiry === null) return closed('invalid');
   const result = form ? await submit(ctx, 'register') : null;
   if (result && 'kind' in result) return result;
-  if (result?.formError === invalidInvite) return closed(invalidInvite, 400);
+  if (result?.formError === invalidInvite) return closed('invalid');
   return render<RegisterView>(
     {
       ...common,
       mode: 'form',
-      invite: byInvite ? invite : null,
+      invite,
+      inviteExpiresAtText: expiry === null ? null : formatDateTime(new Date(expiry)),
       notice: result ? alert(result.formError) : null,
       result,
       links: { login },
@@ -179,22 +180,48 @@ export async function accountPage(ctx: PageContext): Promise<PageOutcome<Account
   if (!user) return redirect('/auth/login?next=%2Faccount');
   const intent = form?.get('intent');
   const result = form
-    ? await submit(ctx, intent === 'nickname' || intent === 'password' ? intent : null)
+    ? await submit(
+        ctx,
+        intent === 'nickname' || intent === 'password' || intent === 'logout_others'
+          ? intent
+          : null,
+      )
     : null;
   if (result && 'kind' in result) return result;
+  const env = getEnv();
+  const { results } = await env.DB
+    .prepare(
+      `SELECT created_at,id=? AS is_current,count(*) OVER () AS total
+FROM sessions WHERE user_id=? AND expires_at>?
+ORDER BY is_current DESC,created_at DESC,rowid DESC LIMIT 5`,
+    )
+    .bind(ctx.locals.session!.id, user.id, Date.now())
+    .all<{ created_at: number; is_current: number; total: number }>();
+  // 刚通过鉴权就被别处退出
+  if (!results[0]?.is_current) return redirect(withNext(PATHS.login, PATHS.account));
   return render<AccountView>(
     {
       csrfToken,
       user: {
         nickname: user.nickname,
         email: user.email,
-        roleLabel: roleLabel(user.role),
+        initial:
+          new Intl.Segmenter().segment(user.nickname).containing(0)?.segment.toLocaleUpperCase() ??
+          '',
+        canInvite: env.REGISTRATION === 'invite' && can(user, 'admin:view'),
         createdAtText: formatDate(user.createdAt),
       },
       notice: result ? alert(result.formError) : noticeFor('account', notice),
+      sessions: {
+        total: results[0]?.total ?? 0,
+        items: results.map((row) => ({
+          createdAtText: formatDateTime(new Date(row.created_at)),
+          current: !!row.is_current,
+        })),
+      },
       nicknameForm: {
         value: result?.values.nickname ?? user.nickname,
-        result: intent === 'password' ? null : result,
+        result: intent === 'password' || intent === 'logout_others' ? null : result,
       },
       passwordForm: { result: intent === 'password' ? result : null },
       features: featuresFor('account', user),

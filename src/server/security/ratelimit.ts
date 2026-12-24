@@ -5,6 +5,7 @@ const limits = {
   forgot: { ip: [5, 60], email: [3, 60] },
   reset: { ip: [10, 60] },
   password: { user: [5, 15] },
+  logout_others: { user: [10, 60] },
   nickname: { user: [10, 60] },
 } as const;
 export type Action = keyof typeof limits;

@@ -1,0 +1,23 @@
+---
+// 注册和登录页的外壳：桌面左边照片、右边表单，手机照片收成横条。
+// 图片直接引用预先导出的小图：动态页没有图片服务，<Image> 在这里不会压缩。
+import photo from '../../assets/app/m31-gate.webp';
+---
+
+<div class="card gate">
+  <section class="gate-main" aria-labelledby="page-title">
+    <slot />
+  </section>
+  <aside class="gate-side" aria-label="站点介绍">
+    <img src={photo.src} width={photo.width} height={photo.height} alt="" />
+    <p class="gate-title">登录后可以看到</p>
+    <ul>
+      <li>研究：活动星系核与 TeV 耀变体</li>
+      <li>深空摄影：M31、M33、M42</li>
+      <li>活动星系核示意动画</li>
+      <li>开源项目</li>
+    </ul>
+    <p class="gate-credit">照片：M31 仙女座星系，自己拍的</p>
+    <p class="gate-brief">登录后可以看研究、深空摄影、活动星系核动画和开源项目。</p>
+  </aside>
+</div>
