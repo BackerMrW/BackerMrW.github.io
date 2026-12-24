@@ -729,7 +729,7 @@ function start() {
       set,
     };
   }
-  const rays = createRays(gl, startProgram, { drawQuad, waitForGpu });
+  const rays = createRays(gl, startProgram, { drawQuad, waitForGpu, parallel });
   // 光路只由这些量决定，方位角、时间和其他参数怎么变都不用重算
   const raysKey = ({ theta, dist, roll }, screen) => {
     const turn = Math.round((((roll % 360) + 360) % 360) * 1e6) % 360e6; // 190 度和 -170 度是同一个视角
@@ -846,14 +846,14 @@ function start() {
     lastRaysKey = goalKey;
     const buildRays = steady && !preview && !!rays?.usable(screen) && !rays.ready(goalKey);
     if (still) {
-      if (sharp && buildRays) rays.build(goalKey, goal, screen, 12); // 趁静止先存好，点播放就能直接用
+      if (sharp && buildRays) rays.build(goalKey, goal, screen, 12, true); // 趁静止先存好，点播放就能直接用
       restartMeasure(now, 200);
       return next();
     }
 
     const useRays = !preview && !!rays?.usable(screen) && rays.ready(raysKey(state, screen));
-    if (buildRays) rays.build(goalKey, goal, screen, 12);
-    if (buildRays || useRays !== usedRays) restartMeasure(now, 200); // 刚换画法或同时在存光路，这时的帧率不算数
+    const built = buildRays && rays.build(goalKey, goal, screen, 12);
+    if (built || useRays !== usedRays) restartMeasure(now, 200); // 刚换画法或同时在存光路，这时的帧率不算数
     usedRays = useRays;
     const control = useRays ? rayQuality : quality;
     const size = fitPixels(useRays ? rays.limit(screen) : screen, control.pixels());

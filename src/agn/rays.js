@@ -12,7 +12,8 @@ const START_ROWS_PIXELS = 60_000;
 
 // 设备不支持时返回 null，调用方继续用逐帧全算的老办法
 // startProgram(用途) 在后台编译，返回 { settled(), ok(), use(视角, 尺寸), set(参数) }
-export function createRays(gl, startProgram, { drawQuad, waitForGpu }) {
+// parallel：浏览器能不能告诉我们编译完了没有。不能的话，查询结果会卡住页面，只在画面静止时做
+export function createRays(gl, startProgram, { drawQuad, waitForGpu, parallel }) {
   const buffers = gl.getExtension('WEBGL_draw_buffers');
   if (!buffers || !gl.getExtension('OES_texture_float') || !gl.getExtension('WEBGL_color_buffer_float')) return null;
   if (gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) < 8 || gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) < 9 || gl.getParameter(buffers.MAX_DRAW_BUFFERS_WEBGL) < 3) return null;
@@ -73,9 +74,18 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu }) {
   const rays = createTarget(RAY_UNITS, gl.FLOAT);
   const volume = createTarget(VOLUME_UNITS, half.HALF_FLOAT_OES);
 
+  const limit = (screen) => fitPixels(screen, MAX_PIXELS);
+
+  // 不用了就把显存还回去，留给逐帧全算的老办法
+  function release() {
+    rays.resize([1, 1]);
+    volume.resize([1, 1]);
+    builtKey = buildingKey = '';
+  }
+
   // 编译放到第一张画面之后，不拖慢打开速度
-  function prepared() {
-    if (failed) return false;
+  function prepared(still) {
+    if (failed || (!programs && !parallel && !still)) return false;
     programs ??= ['RAYS', 'VOLUME', 'COMPOSE'].map(startProgram);
     if (!programs.every((p) => p.settled())) return false;
     if (programs.every((p) => p.ok())) return true;
@@ -85,23 +95,25 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu }) {
 
   return {
     // 这台设备、这个窗口能不能用
-    usable: ([w, h]) => !failed && Math.min(w * h, MAX_PIXELS) < failedPixels,
+    usable(screen) {
+      const [w, h] = limit(screen);
+      return !failed && w * h < failedPixels;
+    },
     ready: (key) => key === builtKey,
-    limit: (screen) => fitPixels(screen, MAX_PIXELS),
+    limit,
 
-    // 追一小块 view 这个视角的光路，约 ms 毫秒的量。key 变了就从头来
-    build(key, view, screen, ms) {
-      if (!prepared()) return;
+    // 追一小块 view 这个视角的光路，约 ms 毫秒的量。key 变了就从头来。返回这次有没有真的画
+    build(key, view, screen, ms, still = false) {
+      if (!prepared(still)) return false;
       if (key !== buildingKey) {
         buildingKey = key;
         builtKey = '';
         row = 0;
-        const size = fitPixels(screen, MAX_PIXELS);
+        const size = limit(screen);
         if (!rays.resize(size)) {
           if (!gl.isContextLost()) failedPixels = Math.min(failedPixels, size[0] * size[1]);
-          rays.resize([1, 1]); // 释放占着的显存
-          buildingKey = '';
-          return;
+          release();
+          return false;
         }
       }
       const [w, h] = rays.size();
@@ -119,6 +131,7 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu }) {
       if (row > 0) speed = (rows * w) / Math.max(performance.now() - start, 0.5); // 第一块常包含编译耗时，不算
       row += rows;
       if (row >= h) builtKey = key;
+      return true;
     },
 
     // 用存好的光路画一帧到 target（已设为 size 大小）。返回是否成功
@@ -126,6 +139,7 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu }) {
       const pixels = size[0] * size[1];
       if (!volume.resize(fitPixels(size, Math.min(pixels / 4, Math.max(60_000, pixels / 40))))) {
         failed = !gl.isContextLost();
+        release();
         return false;
       }
       programs[1].use(view, volume.size());

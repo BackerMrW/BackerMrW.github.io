@@ -27,13 +27,14 @@ uniform sampler2D uDiskTex;
 uniform sampler2D uSkyTex;
 
 #ifdef COMPOSE
+// 贴图采样默认是低精度，这些存的是数值不是颜色，必须用高精度
 uniform float uPhi; // 相机方位角。光路是在 0 度时记下的，整体绕转轴转过去就是现在的
-uniform sampler2D uRays0; // 第 1 次穿过盘面：半径、方位角、朝向我们的速度分量；w 是射向天空的极角，-1 表示落进视界
-uniform sampler2D uRays1; // 第 2 次；w 是射向天空的方位角
-uniform sampler2D uRays2; // 第 3 次；w 的整数部分是光子环左右位置（0–255），小数部分是亮度
-uniform sampler2D uVolume0; // 第一次碰到盘面之前的气体的光；a 是这段尘埃的透过率
-uniform sampler2D uVolume1; // 第一次和第二次之间的；a 是全程尘埃的透过率
-uniform sampler2D uVolume2; // 第二次之后的；a 为 1 表示这条光线落进了视界
+uniform highp sampler2D uRays0; // 第 1 次穿过盘面：半径、方位角、朝向我们的速度分量；w 是射向天空的极角，-1 表示落进视界
+uniform highp sampler2D uRays1; // 第 2 次；w 是射向天空的方位角
+uniform highp sampler2D uRays2; // 第 3 次；w 的整数部分是光子环左右位置（0–255），小数部分是亮度
+uniform highp sampler2D uVolume0; // 第一次碰到盘面之前的气体的光；a 是这段尘埃的透过率
+uniform highp sampler2D uVolume1; // 第一次和第二次之间的；a 是到第二次为止的透过率
+uniform highp sampler2D uVolume2; // 第二次之后的；a 是全程透过率，-1 表示这条光线落进了视界
 uniform vec2 uVolumeSize;
 #endif
 
@@ -370,17 +371,17 @@ void main() {
     vec2 corner = vec2(i == 1 || i == 3 ? 1.0 : 0.0, i > 1 ? 1.0 : 0.0);
     vec2 at = (floor(p) + 0.5 + corner) / uVolumeSize;
     vec2 near = mix(1.0 - f, f, corner);
+    vec4 m = texture2D(uVolume1, at);
     vec4 b = texture2D(uVolume2, at);
-    float w = near.x * near.y * ((b.a > 0.5) == hitHorizon ? 1.0 : 1e-4) + 1e-6;
+    float w = near.x * near.y * ((b.a < 0.0) == hitHorizon ? 1.0 : 1e-4) + 1e-6;
     front += w * texture2D(uVolume0, at);
-    middle += w * texture2D(uVolume1, at);
-    back += w * b;
+    middle += w * m;
+    back += w * vec4(b.rgb, b.a < 0.0 ? m.a : b.a);
     total += w;
   }
   front /= total;
   middle /= total;
   back /= total;
-  float dust = middle.a;
 
   float rHorizon = 1.0 + sqrt(max(1.0 - uSpin * uSpin, 0.001));
   float rDiskIn = max(uIsco, rHorizon + 0.16);
@@ -395,16 +396,16 @@ void main() {
   light += transmittance * middle.rgb;
   if (rays1.x > 0.0) {
     vec4 disk = diskEmission(rays1.x, rays1.y - uPhi, rays1.z, rDiskIn, rDiskOut);
-    light += transmittance * dust * disk.rgb;
+    light += transmittance * middle.a * disk.rgb;
     transmittance *= 1.0 - disk.a * 0.84;
   }
   light += transmittance * back.rgb;
-  if (rays2.x > 0.0) {
+  if (rays2.x > 0.0) { // 第三次紧贴黑洞绕行，和第二次之间碰不到外围的尘埃，透过率相同
     vec4 disk = diskEmission(rays2.x, rays2.y - uPhi, rays2.z, rDiskIn, rDiskOut);
-    light += transmittance * dust * disk.rgb;
+    light += transmittance * middle.a * disk.rgb;
     transmittance *= 1.0 - disk.a * 0.84;
   }
-  if (!hitHorizon) light += transmittance * dust * (sampleBackground(rays0.w, rays1.w - uPhi) + photonRing(fract(rays2.w), floor(rays2.w) / 255.0));
+  if (!hitHorizon) light += transmittance * back.a * (sampleBackground(rays0.w, rays1.w - uPhi) + photonRing(fract(rays2.w), floor(rays2.w) / 255.0));
   gl_FragColor = encodeHDR(light);
 }
 #else
@@ -434,7 +435,7 @@ void main() {
 #ifdef VOLUME
   // 分段记下光和尘埃的透过率，盘面的遮挡留给拼合时按原生分辨率算
   vec4 front = vec4(0.0);
-  vec3 middle = vec3(0.0);
+  vec4 middle = vec4(0.0);
 #endif
 
   float maxEscapeR = max(145.0, length(uCamPos) + 30.0);
@@ -493,7 +494,7 @@ void main() {
 #elif defined(VOLUME)
       if (hit.x > 0.0) {
         if (hitCount == 0) front = vec4(accumLight, transmittance);
-        else if (hitCount == 1) middle = accumLight - front.rgb;
+        else if (hitCount == 1) middle = vec4(accumLight - front.rgb, transmittance);
         hitCount++;
       }
 #else
@@ -546,10 +547,10 @@ void main() {
 
 #ifdef VOLUME
   if (hitCount == 0) front = vec4(accumLight, transmittance);
-  if (hitCount < 2) middle = accumLight - front.rgb;
+  if (hitCount < 2) middle = vec4(accumLight - front.rgb, transmittance);
   gl_FragData[0] = front;
-  gl_FragData[1] = vec4(middle, transmittance);
-  gl_FragData[2] = vec4(accumLight - front.rgb - middle, hitHorizon ? 1.0 : 0.0);
+  gl_FragData[1] = middle;
+  gl_FragData[2] = vec4(accumLight - front.rgb - middle.rgb, hitHorizon ? -1.0 : transmittance);
 #else
   float skyTheta = acos(clamp(rayDir.y, -1.0, 1.0));
   float skyPhi = atan(rayDir.z, rayDir.x);
