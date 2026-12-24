@@ -343,8 +343,37 @@ describe('其他页面', () => {
     assert.ok(w * h <= 700_000 && w * h > 300_000, `${w}×${h}`);
     assert.equal(await page.locator('#fpsBadge').getAttribute('title'), `画面静止。画面 ${w}×${h}，窗口 1280×720`);
     assert.deepEqual(errors, []);
+    await page.setViewportSize({ width: 960, height: 700 }); // 缩到放得下的尺寸，恢复原生
+    await waitForSize(page, 960, 700);
     await context.close();
   });
+
+  // 按 30 Hz 的固定节奏推进时间，不受机器快慢影响，只数从点暂停到补完用了多久
+  for (const [name, beforePause] of [['首次测速前', 3], ['已测速', 60]]) {
+    test(`/agn/ 4K ${name}选预设后立即暂停，一秒内转到位并补清`, async () => {
+      const { context, page } = await open('/agn/', { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2, init: () => {
+        WebGLRenderingContext.prototype.drawArrays = () => {};
+        let callback = null;
+        window.requestAnimationFrame = (f) => { callback = f; return 1; };
+        let now = performance.now();
+        window.step = () => { const f = callback; callback = null; now += 1000 / 30; f?.(now); };
+      } });
+      const result = await page.evaluate((beforePause) => {
+        for (let i = 0; i < beforePause; i++) window.step();
+        document.querySelector('.preset-btn[data-theta="6"]').click();
+        window.step();
+        document.getElementById('btnPlayPause').click();
+        const canvas = document.getElementById('glCanvas');
+        let frames = 0;
+        while (canvas.width !== 3840 && frames < 300) { window.step(); frames++; }
+        const target = document.querySelector('.preset-btn.active').dataset.theta;
+        return { frames, theta: Number(document.getElementById('thetaSlider').value), target: Number(target) };
+      }, beforePause);
+      assert.ok(result.frames <= 30, JSON.stringify(result));
+      assert.ok(Math.abs(result.theta - result.target) < 0.1, JSON.stringify(result));
+      await context.close();
+    });
+  }
 
   test('/agn/ 浏览器不给精确尺寸时按像素比估算', async () => {
     const { context, page, errors } = await open('/agn/', { viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce', init: () => {

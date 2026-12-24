@@ -96,6 +96,34 @@ test('升档总失败时不反复试', () => {
   assert.ok(tries.every((t, i) => i === 0 || t - tries[i - 1] >= 55000), `${late}`);
 });
 
+test('升档后只差一点到 28 帧，也按失败处理，间隔逐次加倍', () => {
+  const css = [1280, 720];
+  const total = 1280 * 720 * 4;
+  for (const [low, high] of [[30, 27.95], [30, 27], [40, 27.95], [32, 27.5]]) {
+    const quality = createQuality();
+    quality.setScreen(css[0] * css[1], total);
+    const drops = [];
+    for (let now = 0; now < 1200_000; now += 450) {
+      const before = quality.pixels();
+      quality.measure(before === total ? high : low, now);
+      if (quality.pixels() < before) drops.push(now);
+    }
+    const gaps = drops.slice(1).map((t, i) => t - drops[i]);
+    assert.ok(drops.length >= 2 && drops.length <= 7, `${low}→${high}：${drops}`);
+    assert.ok(gaps.slice(1).every((gap, i) => gap >= Math.min(gaps[i] * 1.5, 590_000)), `${low}→${high}：${gaps}`);
+  }
+});
+
+test('刚升到原生时偶然卡一下，几秒后就恢复', () => {
+  const r = run({ speed: (t) => (t > 4000 && t < 4400 ? 20e6 : 200e6), css: [2040, 1000], dpr: 1.25 });
+  assert.equal(r.share, 1);
+  assert.ok(r.changes.at(-1) < 16000, `${r.changes}`);
+});
+
+test('补画静止画面：没测过速度时 16 帧内补完', () => {
+  assert.ok(createQuality().tilePixels(3840 * 2160) * 16 >= 3840 * 2160);
+});
+
 test('任何速度下都不出错，也不低于下限', () => {
   for (const speed of [1, 1e4, 1e6, 1e9, 1e12]) {
     for (const refresh of [24, 30, 60, 240]) {

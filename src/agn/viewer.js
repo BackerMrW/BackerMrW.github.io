@@ -227,17 +227,18 @@ function start() {
   } catch { /* Safari 不支持，按像素比估算 */ }
 
   // 每帧现算，窗口大小、浏览器缩放、换显示器、横竖屏都不会漏
-  let maxPixels = Infinity; // 显存放不下时调小
+  let failedPixels = Infinity; // 显存放不下的最小尺寸，达到它就缩到一半；更小的窗口不受影响
   function screenSize() {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
     if (!w || !h) return null;
-    const size = fitPixels(nativeSize(w, h, dpr, maxSide, exactSize), maxPixels);
+    const native = nativeSize(w, h, dpr, maxSide, exactSize);
+    const size = native[0] * native[1] < failedPixels ? native : fitPixels(native, failedPixels / 2);
     quality.setScreen(w * h, size[0] * size[1]);
     return { size, full: nativeSize(w, h, dpr, Infinity, exactSize) };
   }
 
-  function shrinkLimit([w, h]) {
-    if (!gl.isContextLost()) maxPixels = Math.max(1, (w * h) / 2);
+  function rememberFailure([w, h]) {
+    if (!gl.isContextLost()) failedPixels = Math.min(failedPixels, w * h);
   }
 
   function setCanvasSize([w, h]) {
@@ -245,10 +246,9 @@ function start() {
     if (canvas.height !== h) canvas.height = h;
   }
 
-  // 决定画面内容的所有量，变了才需要重画
-  function viewKey(screen) {
-    const angles = [state.theta, state.phi, state.roll, state.dist].map((v) => v.toFixed(6)); // 只滤掉浮点误差
-    return [...angles, ...screen, state.simTime, state.spin, state.doppler, state.torus, state.jet, state.precessDeg,
+  // 决定画面内容的所有量，变了才需要重画。angles 是当前视角，或正要转到的视角
+  function viewKey(screen, angles) {
+    return [...angles.map((v) => v.toFixed(6)), ...screen, state.simTime, state.spin, state.doppler, state.torus, state.jet, state.precessDeg,
       state.sheath, state.nlr, state.bloom, state.texBlend, state.band, texturesLoaded].join();
   }
 
@@ -516,10 +516,12 @@ function start() {
     e.target.textContent = state.autoOrbit ? '自动环绕：开' : '自动环绕：关';
   });
 
-  let justPaused = false; // 刚点暂停，不用等停稳，马上补清晰画面
+  let justPaused = false; // 刚点暂停：尽快转完剩下的视角，一停就补清晰画面，不用再等
+  let pausedGoal = null; // 暂停时要停在的画面，之后又有操作就不算刚暂停
   function setPaused(on) {
     state.paused = on;
     justPaused = on;
+    pausedGoal = null;
     if (on && state.autoOrbit) state.targetPhi = state.phi; // 自动环绕立刻停住，不再滑行
     document.getElementById('btnPlayPause').textContent = on ? '继续演化' : '暂停演化';
   }
@@ -551,9 +553,11 @@ function start() {
   let lastTelemetry = 0;
   let view = '';
   let viewChangedAt = lastFrame;
+  let lastScreen = '';
   let filledRows = 0; // 静止画面已补到第几行
   let sharp = false;  // 当前显示的已是补好的静止画面
   let fpsText = '-- FPS';
+  let described = ''; // 角标提示对应的尺寸
 
   // 测速从 delay 毫秒后开始，避开换尺寸、切回页面时的停顿
   let fpsFrames = 0;
@@ -656,7 +660,7 @@ function start() {
       }
     }
 
-    const damp = 1.0 - Math.exp(-8.5 * dt);
+    const damp = 1.0 - Math.exp(-(justPaused ? 30 : 8.5) * dt);
     state.theta += easeStep(state.targetTheta - state.theta, damp);
     state.dist  += easeStep(state.targetDist - state.dist, damp);
 
@@ -674,26 +678,35 @@ function start() {
     const target = screenSize();
     if (!target) return next(); // 画布暂时没有大小
     const { size: screen, full } = target;
-    const key = viewKey(screen);
-    if (key !== view) {
+    if (justPaused) {
+      const goal = viewKey(screen, [state.targetTheta, state.targetPhi, state.targetRoll, state.targetDist]);
+      pausedGoal ??= goal;
+      if (goal !== pausedGoal) justPaused = false;
+    }
+    if (screen.join() !== lastScreen) { // 旧尺寸下的帧率不能用来评价新尺寸
+      lastScreen = screen.join();
+      restartMeasure(now, 200);
+    }
+    const key = viewKey(screen, [state.theta, state.phi, state.roll, state.dist]);
+    const moved = key !== view;
+    if (moved) {
       view = key;
       viewChangedAt = now;
-      justPaused = false;
       filledRows = 0;
       sharp = false;
     }
-    const still = justPaused || now - viewChangedAt > 200;
+    const still = !moved && (justPaused || now - viewChangedAt > 200);
 
     if (still && !sharp) {
       if (filledRows === 0) {
         fpsBadge.textContent = '静止';
         updateTelemetry();
         if (!setupFBO(...screen)) {
-          shrinkLimit(screen);
+          rememberFailure(screen);
           return next();
         }
       }
-      const rows = Math.max(16, Math.ceil(quality.tilePixels() / fboW));
+      const rows = Math.max(16, Math.ceil(quality.tilePixels(fboW * fboH) / fboW));
       drawScene(filledRows, rows);
       filledRows += rows;
       if (filledRows >= fboH) { // 整张补完才换上
@@ -710,12 +723,14 @@ function start() {
 
     const size = fitPixels(screen, quality.pixels());
     if (!setupFBO(...size)) {
-      shrinkLimit(size);
+      rememberFailure(size);
       return next();
     }
     setCanvasSize(size); // 改尺寸会清空画布，所以紧接着就画
-    if (fpsBadge.textContent !== fpsText) {
+    const sizes = [...size, ...full].join();
+    if (fpsBadge.textContent !== fpsText || described !== sizes) {
       fpsBadge.textContent = fpsText;
+      described = sizes;
       describeSize(false, full);
     }
     drawScene(0, fboH);
