@@ -181,15 +181,41 @@ body.cinema-mode .hud-layer * { pointer-events: none !important; }
 .tool-btn:active { transform: scale(0.97); }
 .tool-btn svg { width: 14px; height: 14px; }
 
-/* Cinema Exit Pill (visible only in cinema mode) */
-#btnExitCinema {
+/* 隐藏界面后只剩这两个按钮 */
+#cinemaBar {
   position: fixed;
   top: 12px;
   right: 12px;
   z-index: 30;
+  display: flex;
+  gap: 7px;
   opacity: 0.7;
 }
-#btnExitCinema:hover { opacity: 1; }
+#cinemaBar:hover, #cinemaBar:focus-within { opacity: 1; }
+
+/* 播放 / 暂停 */
+.play-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.play-btn svg { width: 14px; height: 14px; }
+.play-btn .icon-pause, .playing .play-btn .icon-play { display: none; }
+.playing .play-btn .icon-pause { display: block; }
+.play-main {
+  min-width: 92px;
+  min-height: 36px;
+  padding: 7px 16px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  background: #e9b872;
+  color: #1c1405;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.play-main:hover { background: #f3cd94; }
+.play-main:disabled { opacity: 0.5; cursor: default; }
+.playing .play-main { background: transparent; border-color: rgba(233, 184, 114, 0.5); color: #e9b872; }
+.playing .play-main:hover { background: rgba(233, 184, 114, 0.12); }
 
 /* Control Drawer */
 .control-panel {
@@ -353,8 +379,7 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 8px 12px;
   margin-bottom: 9px;
 }
 .preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -419,9 +444,23 @@ input[type="range"]::-moz-range-thumb {
 @media (max-width: 680px) {
   .toolbar-top-right { display: none; }
   .mobile-actions { display: flex; }
+  .mobile-actions .preset-btn { min-width: 60px; min-height: 44px; }
+  .play-main { flex: 1; min-height: 44px; }
+  #cinemaBar .tool-btn { min-height: 44px; }
   .angle-sliders { grid-template-columns: 1fr; gap: 8px; }
   .modal-grid { grid-template-columns: 1fr; }
   .control-panel { width: calc(100vw - 24px); max-height: 55vh; top: 12px; }
+}
+
+/* 矮手机：压紧底栏，让出黑洞 */
+@media (max-width: 680px) and (max-height: 640px) {
+  .dock-inner { padding: 8px 12px; }
+  .dock-top-row { margin-bottom: 5px; }
+  .angle-sliders { gap: 2px; }
+  .angle-label-row { margin-bottom: 0; }
+}
+@media (max-width: 680px) and (max-height: 560px) {
+  .angle-sliders { display: none; } /* 直接拖动画面也能转 */
 }
 
 .back-link { color: var(--text-main); text-decoration: none; font-size: 18px; line-height: 1; padding: 6px 8px; margin: -6px 0 -6px -8px; border-radius: 8px; }

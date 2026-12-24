@@ -49,6 +49,15 @@ async function open(path = '/', { init, ...options } = {}) {
 }
 // 只查界面时不真的画，CI 的软件渲染太慢；真实出画面由单独一项测试负责
 const skipDrawing = () => { WebGLRenderingContext.prototype.drawArrays = () => {}; };
+// 同上，但装成慢显卡，播放和拖动时会降清晰度
+const slowGpu = () => {
+  WebGLRenderingContext.prototype.drawArrays = () => {};
+  WebGLRenderingContext.prototype.readPixels = () => { const end = performance.now() + 20; while (performance.now() < end); };
+};
+const clickPlay = async (page) => {
+  await page.waitForFunction(() => !document.getElementById('btnPlay').disabled, null, { timeout: 90000 });
+  await page.evaluate(() => document.getElementById('btnPlay').click());
+};
 const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
 
 describe('首页', { concurrency: 4 }, () => {
@@ -184,7 +193,7 @@ describe('其他页面', () => {
     assert.equal(await focused(), 'btnAbout');
     await page.locator('#btnCinema').focus();
     await page.keyboard.press('Enter');
-    assert.equal(await focused(), 'btnExitCinema');
+    assert.equal(await focused(), 'btnPlayCinema');
     for (let i = 0; i < 4; i++) {
       await page.keyboard.press('Tab');
       assert.ok(await page.evaluate(() => !document.activeElement.closest('.hud-layer')), await focused());
@@ -194,6 +203,7 @@ describe('其他页面', () => {
 
   test('/agn/ 能画出画面，WebGL 丢失后显示提示', async () => {
     const { context, page, errors } = await open('/agn/', { viewport: { width: 320, height: 240 } });
+    await clickPlay(page);
     await page.waitForFunction(() => /\d+ FPS/.test(document.getElementById('fpsBadge').textContent), null, { timeout: 90000 });
     assert.ok(await page.locator('#webglError').isHidden());
     assert.deepEqual(errors, []);
@@ -238,6 +248,8 @@ describe('其他页面', () => {
     const { context, page } = await open('/agn/', { viewport: { width: 360, height: 740 }, init: skipDrawing });
     const focused = () => page.evaluate(() => document.activeElement.id);
     await page.keyboard.press('h');
+    assert.equal(await focused(), 'btnPlayCinema');
+    await page.keyboard.press('Tab');
     assert.equal(await focused(), 'btnExitCinema');
     await page.keyboard.press('Enter');
     assert.equal(await focused(), 'btnToggleControlsMobile');
@@ -255,6 +267,7 @@ describe('其他页面', () => {
 
   test('/agn/ 打开后再开启减少动态，画面停下', async () => {
     const { context, page } = await open('/agn/', { init: skipDrawing });
+    await clickPlay(page);
     const angle = () => page.locator('#phiSlider').inputValue();
     const first = await angle();
     await page.waitForFunction((v) => document.getElementById('phiSlider').value !== v, first);
@@ -263,14 +276,14 @@ describe('其他页面', () => {
     const stopped = await angle();
     await page.waitForTimeout(1000);
     assert.equal(await angle(), stopped);
-    assert.equal(await page.locator('#btnAutoOrbit').textContent(), '自动环绕：关');
+    assert.equal(await page.locator('#btnAutoOrbit').textContent(), '播放时环绕：关');
     await context.close();
   });
 
   const canvasSize = (page) => page.evaluate(() => { const c = document.getElementById('glCanvas'); return [c.width, c.height]; });
   const waitForSize = (page, w, h) => page.waitForFunction(([w, h]) => {
     const c = document.getElementById('glCanvas');
-    return document.getElementById('fpsBadge').textContent === '静止' && Math.abs(c.width - w) <= 1 && Math.abs(c.height - h) <= 1;
+    return document.getElementById('fpsBadge').textContent.startsWith('静止') && Math.abs(c.width - w) <= 1 && Math.abs(c.height - h) <= 1;
   }, [w, h]);
 
   for (const [dpr, width, height] of [[1, 1280, 720], [1.25, 801, 603], [2, 1440, 900], [3, 390, 844]]) {
@@ -288,6 +301,7 @@ describe('其他页面', () => {
     const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: () => {
       window.strips = []; // 每次画场景的起始行
       WebGLRenderingContext.prototype.drawArrays = () => {};
+      WebGLRenderingContext.prototype.readPixels = () => { const end = performance.now() + 20; while (performance.now() < end); };
       const scissor = WebGLRenderingContext.prototype.scissor;
       WebGLRenderingContext.prototype.scissor = function (x, y, w, h) {
         window.strips.push([y, w]);
@@ -298,7 +312,6 @@ describe('其他页面', () => {
         scissor.call(this, x, y, w, h);
       };
     } });
-    await page.evaluate(() => document.getElementById('btnPlayPause').click());
     await page.waitForFunction(() => window.interrupted && window.strips.length > window.interrupted);
     const [row, width] = await page.evaluate(() => window.strips[window.interrupted]);
     assert.equal(row, 0);
@@ -319,8 +332,8 @@ describe('其他页面', () => {
       const shot = await page.screenshot({ clip: { x: 590, y: 330, width: 8, height: 8 } });
       return Math.min(...(await sharp(shot).stats()).channels.slice(0, 3).map((c) => c.min));
     };
-    await page.waitForFunction(() => /\d+ FPS/.test(document.getElementById('fpsBadge').textContent), null, { timeout: 60000 });
-    const click = () => page.evaluate(() => document.getElementById('btnPlayPause').click());
+    await clickPlay(page);
+    const click = () => page.evaluate(() => document.getElementById('btnPlay').click());
     for (const step of [click, () => page.setViewportSize({ width: 1300, height: 800 }), click]) {
       await step();
       for (let i = 0; i < 5; i++) assert.ok(await darkest() > 40, `第 ${i} 次截图`);
@@ -355,24 +368,178 @@ describe('其他页面', () => {
     test(`/agn/ 4K ${name}选预设后立即暂停，一秒内转到位并补清`, async () => {
       const { context, page } = await open('/agn/', { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2, init: () => {
         WebGLRenderingContext.prototype.drawArrays = () => {};
+        WebGLRenderingContext.prototype.readPixels = () => { const end = performance.now() + 20; while (performance.now() < end); };
         let callback = null;
         window.requestAnimationFrame = (f) => { callback = f; return 1; };
         let now = performance.now();
         window.step = () => { const f = callback; callback = null; now += 1000 / 30; f?.(now); };
       } });
       const result = await page.evaluate((beforePause) => {
+        const play = document.getElementById('btnPlay');
+        for (let i = 0; play.disabled && i < 300; i++) window.step();
+        if (play.disabled) throw new Error(document.getElementById('webglError').className + ' ' + document.getElementById('fpsBadge').textContent);
+        play.click();
         for (let i = 0; i < beforePause; i++) window.step();
         document.querySelector('.preset-btn[data-theta="6"]').click();
         window.step();
-        document.getElementById('btnPlayPause').click();
+        play.click();
         const canvas = document.getElementById('glCanvas');
+        const badge = document.getElementById('fpsBadge');
         let frames = 0;
-        while (canvas.width !== 3840 && frames < 300) { window.step(); frames++; }
+        while (!(canvas.width === 3840 && badge.title.startsWith('画面静止')) && frames < 300) { window.step(); frames++; }
         const target = document.querySelector('.preset-btn.active').dataset.theta;
         return { frames, theta: Number(document.getElementById('thetaSlider').value), target: Number(target) };
       }, beforePause);
       assert.ok(result.frames <= 30, JSON.stringify(result));
       assert.ok(Math.abs(result.theta - result.target) < 0.1, JSON.stringify(result));
+      await context.close();
+    });
+  }
+
+  // 记下每次把画面画到页面上时的画布宽度
+  const recordFrames = () => {
+    window.shown = [];
+    const proto = WebGLRenderingContext.prototype;
+    let toScreen = true;
+    const { bindFramebuffer } = proto;
+    proto.bindFramebuffer = function (target, fb) { toScreen = !fb; return bindFramebuffer.call(this, target, fb); };
+    proto.drawArrays = function () { if (toScreen) window.shown.push(this.canvas.width); };
+    proto.readPixels = () => { const end = performance.now() + 20; while (performance.now() < end); };
+  };
+
+  test('/agn/ 进来就是清晰的静止画面，不点播放不动，点了才转', async () => {
+    const { context, page, errors } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: recordFrames });
+    await waitForSize(page, 3200, 1800);
+    await page.waitForTimeout(800);
+    assert.deepEqual(await page.evaluate(() => window.shown), [3200]); // 只画过一次，而且是清晰的
+    assert.equal(await page.locator('#fpsBadge').textContent(), '静止 · 点播放转动');
+    assert.equal(await page.locator('#phiSlider').inputValue(), '0');
+    assert.equal(await page.locator('#btnPlay').innerText(), '播放');
+    await page.click('#btnPlay');
+    assert.equal(await page.locator('#btnPlay').innerText(), '暂停');
+    await page.waitForFunction(() => Number(document.getElementById('phiSlider').value) > 1 && /^\d+ FPS · 流畅优先$/.test(document.getElementById('fpsBadge').textContent));
+    await page.click('#btnPlay');
+    await waitForSize(page, 3200, 1800);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  for (const [name, delay] of [['晚到', 4000], ['加载失败', null]]) {
+    test(`/agn/ 贴图${name}：先用替代画面，全程不变糊`, async () => {
+      const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
+      await context.addInitScript(recordFrames);
+      await context.addInitScript(() => {
+        const { uniform1f, getUniformLocation } = WebGLRenderingContext.prototype;
+        let blend;
+        WebGLRenderingContext.prototype.getUniformLocation = function (p, n) { const l = getUniformLocation.call(this, p, n); if (n === 'uTexBlend') blend = l; return l; };
+        WebGLRenderingContext.prototype.uniform1f = function (l, v) { if (l === blend) window.blend = v; return uniform1f.call(this, l, v); };
+      });
+      const page = await context.newPage();
+      await page.route(/\.webp/, async (route) => {
+        if (delay === null) return route.abort();
+        await new Promise((r) => setTimeout(r, delay));
+        await route.continue().catch(() => {});
+      });
+      await page.goto(base + '/agn/', { waitUntil: 'commit' });
+      await page.waitForFunction(() => window.shown?.length > 0);
+      assert.equal(await page.evaluate(() => window.blend), 0); // 程序生成的吸积盘
+      assert.ok(await page.locator('#btnPlay').isEnabled());
+      if (delay !== null) await page.waitForFunction(() => window.blend === 1 && window.shown.length > 1);
+      await page.waitForTimeout(300);
+      assert.ok((await page.evaluate(() => window.shown)).every((w) => w === 1600));
+      await context.close();
+    });
+  }
+
+  test('/agn/ 空格播放和暂停，鼠标点过别的按钮后也一样，键盘焦点在按钮上时不抢', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    const label = () => page.locator('#btnPlay').innerText();
+    await page.waitForFunction(() => !document.getElementById('btnPlay').disabled);
+    await page.click('.preset-btn[data-theta="34"]');
+    await page.keyboard.press('Space');
+    assert.equal(await label(), '暂停');
+    await page.locator('#thetaSlider').focus();
+    await page.keyboard.press('Space');
+    assert.equal(await label(), '播放');
+    await page.locator('#btnPlay').focus();
+    await page.keyboard.press('Space'); // 只切换一次
+    assert.equal(await label(), '暂停');
+    await page.locator('#btnAutoOrbit').focus();
+    await page.keyboard.press('Space');
+    assert.equal(await label(), '暂停');
+    assert.equal(await page.locator('#btnAutoOrbit').textContent(), '播放时环绕：关');
+    await page.keyboard.press('h');
+    assert.equal(await page.locator('#btnPlayCinema').innerText(), '暂停');
+    await page.keyboard.press('Space');
+    assert.equal(await page.locator('#btnPlayCinema').innerText(), '播放');
+    await context.close();
+  });
+
+  test('/agn/ 鼠标收起参数后，焦点留在“参数”按钮上', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    await page.click('#btnToggleControls');
+    await page.click('#btnCloseControls');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'btnToggleControls');
+    await context.close();
+  });
+
+  test('/agn/ 第一张画到一半切走再回来，仍然只出清晰画面', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: `(${recordFrames})(); (() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      let n = 0, stalled = false;
+      const { scissor } = WebGLRenderingContext.prototype;
+      WebGLRenderingContext.prototype.scissor = function (...a) { n++; return scissor.apply(this, a); };
+      window.requestAnimationFrame = (f) => { // 画完两块后停 1.6 秒，像切到了别的标签页
+        if (n < 2 || stalled) return raf(f);
+        stalled = true;
+        setTimeout(() => raf(f), 1600);
+        return 0;
+      };
+    })()` });
+    await waitForSize(page, 3200, 1800);
+    assert.deepEqual(await page.evaluate(() => window.shown), [3200]);
+    await context.close();
+  });
+
+  test('/agn/ 显卡特别慢时，先给一张低清画面，再补清', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: `(${recordFrames})(); WebGLRenderingContext.prototype.readPixels = () => { const end = performance.now() + (window.shown.length ? 5 : 250); while (performance.now() < end); };` });
+    await waitForSize(page, 3200, 1800);
+    const shown = await page.evaluate(() => window.shown);
+    assert.equal(shown.length, 2, `${shown}`);
+    assert.ok(shown[0] < 3200 && shown[1] === 3200, `${shown}`);
+    await context.close();
+  });
+
+  test('/agn/ 显存怎么都不够时显示提示，不一直载入', async () => {
+    const { context, page } = await open('/agn/', { init: () => {
+      WebGLRenderingContext.prototype.drawArrays = () => {};
+      WebGLRenderingContext.prototype.checkFramebufferStatus = () => 0;
+    } });
+    await assertNoticeOwnsFocus(page);
+    await context.close();
+  });
+
+  test('/agn/ 静止时拖动不关环绕，播放中拖动才关', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    await page.waitForFunction(() => !document.getElementById('btnPlay').disabled);
+    const drag = async () => { await page.mouse.move(700, 300); await page.mouse.down(); await page.mouse.move(760, 320, { steps: 3 }); await page.mouse.up(); };
+    await drag();
+    assert.equal(await page.locator('#btnAutoOrbit').innerText(), '播放时环绕：开');
+    await page.click('#btnPlay');
+    await drag();
+    assert.equal(await page.locator('#btnAutoOrbit').textContent(), '播放时环绕：关');
+    await context.close();
+  });
+
+  for (const [width, height] of [[320, 460], [320, 568], [375, 547], [360, 740], [390, 844]]) {
+    test(`/agn/ ${width}×${height}：播放按钮够大、看得见，不挡黑洞`, async () => {
+      const { context, page } = await open('/agn/', { viewport: { width, height }, init: skipDrawing });
+      const box = await page.locator('#btnPlay').boundingBox();
+      assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height, JSON.stringify(box));
+      if (height > 640) assert.ok(box.y > height * 0.62, JSON.stringify(box)); // 光环下沿约在屏幕中心下方 12% 处
+      else assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2).id), 'glCanvas'); // 至少不盖住黑洞中心
+      await page.keyboard.press('h');
+      assert.ok((await page.locator('#btnPlayCinema').boundingBox()).height >= 44);
       await context.close();
     });
   }
@@ -388,7 +555,7 @@ describe('其他页面', () => {
   });
 
   test('/agn/ 静止后不再绘制，拖动会打断补画，松手后补回', async () => {
-    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce', init: skipDrawing });
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: slowGpu });
     await waitForSize(page, 3200, 1800);
     await page.evaluate(() => { window.draws = 0; WebGLRenderingContext.prototype.drawArrays = () => { window.draws++; }; });
     await page.waitForTimeout(400);
@@ -397,7 +564,7 @@ describe('其他页面', () => {
     await page.mouse.down();
     await page.mouse.move(900, 420, { steps: 5 });
     await page.waitForFunction(() => window.draws > 0 && document.getElementById('glCanvas').width < 3200);
-    assert.notEqual(await page.locator('#fpsBadge').textContent(), '静止');
+    assert.match(await page.locator('#fpsBadge').textContent(), /流畅优先$/);
     const [w, h] = await canvasSize(page);
     assert.ok(Math.abs(w / h - 16 / 9) < 0.01, `${w}×${h}`);
     await page.mouse.up();

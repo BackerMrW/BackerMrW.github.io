@@ -28,6 +28,9 @@ function focusVisible(...els) {
 }
 
 function start() {
+  const startedAt = performance.now();
+  const diskImgEl = loadImage(diskUrl);
+  const skyImgEl = loadImage(skyUrl);
   const canvas = document.getElementById('glCanvas');
   const gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'high-performance' })
           || canvas.getContext('experimental-webgl');
@@ -76,7 +79,7 @@ function start() {
     texBlend: 1.0,
     speed: 1.0,
     band: 0,
-    paused: false,
+    paused: true, // 进来先看清晰的静止画面，点播放才转
     autoOrbit: true,
     free3D: true,
     cinemaMode: false,
@@ -153,6 +156,8 @@ function start() {
 
   // --- 贴图 ---
   let texturesLoaded = 0;
+  let texturesSettled = 0; // 包括加载失败的
+  let diskLoaded = false;
   function setupTexture(unit, imgEl) {
     const tex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -164,18 +169,26 @@ function start() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
     const upload = () => {
+      while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()); // 清掉之前的错误，下面只看这一次
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgEl);
+      if (gl.getError() !== gl.NO_ERROR) return; // 显存不够，当作没有贴图
       texturesLoaded++;
+      if (imgEl === diskImgEl) diskLoaded = true;
     };
-    if (imgEl.complete && imgEl.naturalWidth > 0) upload();
-    else imgEl.addEventListener('load', upload);
+    const settle = () => {
+      if (imgEl.naturalWidth > 0) upload();
+      texturesSettled++;
+    };
+    if (imgEl.complete) settle();
+    else {
+      imgEl.addEventListener('load', settle);
+      imgEl.addEventListener('error', settle);
+    }
     return tex;
   }
 
-  const diskImgEl = loadImage(diskUrl);
-  const skyImgEl  = loadImage(skyUrl);
   setupTexture(0, diskImgEl);
   setupTexture(1, skyImgEl);
 
@@ -227,6 +240,7 @@ function start() {
   } catch { /* Safari 不支持，按像素比估算 */ }
 
   // 每帧现算，窗口大小、浏览器缩放、换显示器、横竖屏都不会漏
+  let gaveUp = false;
   let failedPixels = Infinity; // 显存放不下的最小尺寸，达到它就缩到一半；更小的窗口不受影响
   function screenSize() {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
@@ -238,7 +252,12 @@ function start() {
   }
 
   function rememberFailure([w, h]) {
-    if (!gl.isContextLost()) failedPixels = Math.min(failedPixels, w * h);
+    if (gl.isContextLost()) return;
+    failedPixels = Math.min(failedPixels, w * h);
+    if (failedPixels < 10_000) { // 这么小都放不下，画不出来了
+      gaveUp = true;
+      showFallback();
+    }
   }
 
   function setCanvasSize([w, h]) {
@@ -249,7 +268,7 @@ function start() {
   // 决定画面内容的所有量，变了才需要重画。angles 是当前视角，或正要转到的视角
   function viewKey(screen, angles) {
     return [...angles.map((v) => v.toFixed(6)), ...screen, state.simTime, state.spin, state.doppler, state.torus, state.jet, state.precessDeg,
-      state.sheath, state.nlr, state.bloom, state.texBlend, state.band, texturesLoaded].join();
+      state.sheath, state.nlr, state.bloom, state.texBlend, state.band].join();
   }
 
   // --- UI Elements ---
@@ -366,8 +385,7 @@ function start() {
       isDragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
-      state.autoOrbit = false;
-      document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
+      if (!state.paused) setAutoOrbit(false);
     } else if (pointers.size === 2) {
       isDragging = false;
       const pts = Array.from(pointers.values());
@@ -437,8 +455,7 @@ function start() {
   thetaSlider.addEventListener('input', (e) => { state.targetTheta = parseFloat(e.target.value); clearActivePreset(); });
   phiSlider.addEventListener('input', (e) => {
     state.targetPhi = parseFloat(e.target.value);
-    state.autoOrbit = false;
-    document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
+    if (!state.paused) setAutoOrbit(false);
   });
   rollSlider.addEventListener('input', (e) => { state.targetRoll = parseFloat(e.target.value); });
 
@@ -493,8 +510,8 @@ function start() {
     if (on) cinemaOpener = document.activeElement.closest('.hud-layer') && document.activeElement;
     document.body.classList.toggle('cinema-mode', on);
     document.querySelectorAll('.hud-layer').forEach((el) => { el.inert = on; }); // 看不见的控件不接收焦点
-    document.getElementById('btnExitCinema').classList.toggle('hidden', !on);
-    if (on) document.getElementById('btnExitCinema').focus();
+    document.getElementById('cinemaBar').classList.toggle('hidden', !on);
+    if (on) document.querySelector('#cinemaBar button:enabled').focus();
     else focusVisible(cinemaOpener, document.getElementById('btnCinema'), ...controlsButtons);
   }
   document.getElementById('btnCinema').addEventListener('click', () => setCinemaMode(true));
@@ -502,6 +519,15 @@ function start() {
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || aboutModal.open || canvas.inert) return;
     if (e.key === 'h' || e.key === 'H') setCinemaMode(!state.cinemaMode);
+    if (e.key === ' ' && playable && !document.activeElement.closest('button, a')) { // 焦点在按钮上时，空格本来就会按下它
+      e.preventDefault();
+      if (!e.repeat) setPaused(!state.paused);
+    }
+  });
+  // 鼠标点过的按钮不留焦点，否则接着按空格会再点一次它，而不是播放
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (e.detail > 0 && btn === document.activeElement) btn.blur();
   });
 
   document.getElementById('btnFree3D').addEventListener('click', (e) => {
@@ -511,28 +537,40 @@ function start() {
     if (!state.free3D) state.targetRoll = 0;
   });
 
-  document.getElementById('btnAutoOrbit').addEventListener('click', (e) => {
-    state.autoOrbit = !state.autoOrbit;
-    e.target.textContent = state.autoOrbit ? '自动环绕：开' : '自动环绕：关';
-  });
+  function setAutoOrbit(on) {
+    state.autoOrbit = on;
+    document.getElementById('btnAutoOrbit').textContent = `播放时环绕：${on ? '开' : '关'}`;
+  }
+  document.getElementById('btnAutoOrbit').addEventListener('click', () => setAutoOrbit(!state.autoOrbit));
 
-  let justPaused = false; // 刚点暂停：尽快转完剩下的视角，一停就补清晰画面，不用再等
+  let justPaused = true; // 刚进来或刚点暂停：尽快转完剩下的视角，一停就补清晰画面，不用再等
   let pausedAt = null;
   let pausedGoal = null; // 暂停时要停在的画面，之后又有操作就不算刚暂停
   function setPaused(on) {
     state.paused = on;
+    if (!on) quality.resume();
     justPaused = on;
     pausedAt = pausedGoal = null;
     if (on && state.autoOrbit) state.targetPhi = state.phi; // 自动环绕立刻停住，不再滑行
-    document.getElementById('btnPlayPause').textContent = on ? '继续演化' : '暂停演化';
+    showPlayState();
   }
-  document.getElementById('btnPlayPause').addEventListener('click', () => setPaused(!state.paused));
+
+  const playButtons = document.querySelectorAll('[data-play]');
+  let playable = false; // 有画面了才能点播放
+  function showPlayState() {
+    document.body.classList.toggle('playing', !state.paused);
+    for (const btn of playButtons) {
+      btn.disabled = !playable;
+      btn.querySelector('span').textContent = playable ? (state.paused ? '播放' : '暂停') : '载入中…';
+    }
+  }
+  for (const btn of playButtons) btn.addEventListener('click', () => setPaused(!state.paused));
 
   document.getElementById('btnResetView').addEventListener('click', () => {
     state.targetTheta = 74.0; state.targetPhi = 0.0; state.targetRoll = 0.0; state.targetDist = 42.0;
     state.spin = 0.95; state.doppler = 1.0; state.torus = 0.75; state.jet = 0.95;
     state.precessDeg = 10.0; state.sheath = 0.85; state.nlr = 0.80; state.bloom = 0.85;
-    state.texBlend = 1.0; state.speed = 1.0; state.band = 0; state.autoOrbit = true;
+    state.texBlend = 1.0; state.speed = 1.0; state.band = 0; setAutoOrbit(!reduceMotion.matches);
     spinSlider.value = '0.95'; spinLabel.textContent = '0.95';
     dopplerSlider.value = '1'; dopplerLabel.textContent = '100%';
     torusSlider.value = '0.75'; torusLabel.textContent = '75%';
@@ -544,7 +582,6 @@ function start() {
     texBlendSlider.value = '1'; texBlendLabel.textContent = '100%';
     speedSlider.value = '1.0'; speedLabel.textContent = '1.0×';
     distSlider.value = '42'; distLabel.innerHTML = '42.0 r<sub>g</sub>';
-    document.getElementById('btnAutoOrbit').textContent = '自动环绕：开';
     document.querySelectorAll('.band-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
     document.querySelectorAll('.preset-btn[data-theta]').forEach((b, i) => b.classList.toggle('active', i === 2));
   });
@@ -557,15 +594,20 @@ function start() {
   let lastScreen = '';
   let filledRows = 0; // 静止画面已补到第几行
   let sharp = false;  // 当前显示的已是补好的静止画面
-  let fpsText = '-- FPS';
+  let firstFillMs = 0; // 第一张清晰画面已经画了多久
+  let drawnTextures = 0;
+  let fpsText = ''; // 还没测出来时是空的
+  const stillText = () => (state.paused ? '静止 · 点播放转动' : '静止');
   let described = ''; // 角标提示对应的尺寸
 
   // 测速从 delay 毫秒后开始，避开换尺寸、切回页面时的停顿
   let fpsFrames = 0;
+  let probeNext = false; // 下一帧单独计时
   let fpsTimer = 0;
   function restartMeasure(now, delay) {
     fpsFrames = 0;
     fpsTimer = now + delay;
+    probeNext = false;
   }
   restartMeasure(lastFrame, 400);
   document.addEventListener('visibilitychange', () => restartMeasure(performance.now(), 400));
@@ -624,7 +666,7 @@ function start() {
     gl.uniform1f(uScene.tanPrecess, Math.tan(precRad));
     gl.uniform1f(uScene.sheath, state.sheath);
     gl.uniform1f(uScene.nlr, state.nlr);
-    gl.uniform1f(uScene.texBlend, state.texBlend);
+    gl.uniform1f(uScene.texBlend, diskLoaded ? state.texBlend : 0); // 贴图没到时用程序生成的吸积盘
     gl.uniform1i(uScene.band, state.band);
 
     gl.enable(gl.SCISSOR_TEST);
@@ -633,7 +675,7 @@ function start() {
     gl.disable(gl.SCISSOR_TEST);
   }
 
-  // 等上一块真正画完再发下一块。不等的话指令会在慢显卡上积压，拖动时要等积压清完才有反应
+  // 等这一块真正画完，才能测出速度。不等的话指令会在慢显卡上积压，拖动时要等积压清完才有反应
   const onePixel = new Uint8Array(4);
   function waitForGpu() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -657,9 +699,17 @@ function start() {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  function allowPlay() {
+    if (playable) return;
+    playable = true;
+    showPlayState();
+  }
+
   function render(now) {
     const dt = Math.min((now - lastFrame) * 0.001, 0.05);
     lastFrame = now;
+    const next = () => { if (!gl.isContextLost() && !gaveUp) frameId = requestAnimationFrame(render); };
+    if (!playable && texturesSettled < 2 && now - startedAt < 2000) return next(); // 等贴图，免得画完又重画
 
     if (!state.paused) {
       state.simTime += dt * state.speed;
@@ -683,7 +733,6 @@ function start() {
     while (dRoll < -180) dRoll += 360;
     state.roll += easeStep(dRoll, damp);
 
-    const next = () => { if (!gl.isContextLost()) frameId = requestAnimationFrame(render); };
     const target = screenSize();
     if (!target) return next(); // 画布暂时没有大小
     const { size: screen, full } = target;
@@ -696,34 +745,49 @@ function start() {
       lastScreen = screen.join();
       restartMeasure(now, 400);
     }
+    if (texturesLoaded !== drawnTextures) { // 贴图晚到：保留现在的画面，重新补一张再换上
+      drawnTextures = texturesLoaded;
+      filledRows = 0;
+      sharp = false;
+    }
     const key = viewKey(screen, [state.theta, state.phi, state.roll, state.dist]);
-    const moved = key !== view;
+    const moved = key !== view && view !== '';
+    if (view === '') view = key; // 第一张画面直接画清晰的
+    const preview = !playable && firstFillMs > 1000; // 显卡太慢，先给一张低清的，只画一次
+    if (preview) filledRows = 0;
     if (moved) {
       view = key;
       viewChangedAt = now;
       filledRows = 0;
       sharp = false;
     }
-    const still = !moved && (justPaused || now - viewChangedAt > 200);
+    const still = !moved && !preview && (justPaused || now - viewChangedAt > 200);
 
     if (still && !sharp) {
       if (filledRows === 0) {
-        fpsBadge.textContent = '静止';
+        if (playable) fpsBadge.textContent = stillText();
         updateTelemetry();
         if (!setupFBO(...screen)) {
           rememberFailure(screen);
           return next();
         }
       }
-      if (filledRows > 0) waitForGpu();
-      const rows = Math.max(16, Math.ceil(quality.tilePixels(fboW * fboH) / fboW));
+      const rows = Math.min(fboH - filledRows, Math.max(16, Math.ceil(quality.tilePixels(fboW * fboH) / fboW)));
+      const drawStart = performance.now();
       drawScene(filledRows, rows);
+      waitForGpu();
+      const ms = performance.now() - drawStart;
+      quality.learn(rows * fboW, ms);
+      if (filledRows > 0) firstFillMs += ms; // 只算真正在画的时间；第一块可能含编译耗时，不算
       filledRows += rows;
       if (filledRows >= fboH) { // 整张补完才换上
         setCanvasSize(screen);
         drawPost();
         sharp = true;
+        described = '';
+        fpsBadge.textContent = stillText();
         describeSize(true, full);
+        allowPlay();
       }
     }
     if (still) {
@@ -738,13 +802,27 @@ function start() {
     }
     setCanvasSize(size); // 改尺寸会清空画布，所以紧接着就画
     const sizes = [...size, ...full].join();
-    if (fpsBadge.textContent !== fpsText || described !== sizes) {
-      fpsBadge.textContent = fpsText;
+    const label = [fpsText, size[0] * size[1] < full[0] * full[1] && '流畅优先'].filter(Boolean).join(' · ') || '-- FPS';
+    if (fpsBadge.textContent !== label || described !== sizes) {
+      fpsBadge.textContent = label;
       described = sizes;
       describeSize(false, full);
     }
+    const probing = probeNext && !preview;
+    if (probing) waitForGpu(); // 先清空之前的活，只量这一帧
+    const drawStart = performance.now();
     drawScene(0, fboH);
+    if (probing) {
+      waitForGpu();
+      probeNext = false;
+      if (quality.probe(performance.now() - drawStart, now)) restartMeasure(now, 200);
+    }
     drawPost();
+    allowPlay();
+    if (preview) { // 不是播放，不参与测速
+      restartMeasure(now, 200);
+      return next();
+    }
 
     if (now - lastTelemetry >= 80) {
       updateTelemetry();
@@ -756,7 +834,8 @@ function start() {
     if (now - fpsTimer >= 450) {
       const fps = (fpsFrames * 1000) / (now - fpsTimer);
       fpsText = `${Math.round(fps)} FPS`;
-      restartMeasure(now, quality.measure(fps, now) ? 200 : 0);
+      restartMeasure(now, 0);
+      probeNext = quality.measure(fps, now);
     }
 
     next();
@@ -765,8 +844,7 @@ function start() {
   function applyReducedMotion() {
     if (!reduceMotion.matches) return;
     setPaused(true);
-    state.autoOrbit = false;
-    document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
+    setAutoOrbit(false);
   }
   reduceMotion.addEventListener('change', applyReducedMotion);
   applyReducedMotion();
