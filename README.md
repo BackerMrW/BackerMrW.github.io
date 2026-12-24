@@ -33,7 +33,7 @@ npm test         # 检查 dist/，需要先构建；没有 Chrome 时可设 BROW
 
 ## 登录门槛
 
-首页要登录才能看，由 `src/worker.ts` 检查；`/agn/` 是公开的。
+首页和 `/agn/` 要登录才能看，由 `src/worker.ts` 检查。
 
 ## 部署
 

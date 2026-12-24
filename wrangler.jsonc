@@ -10,7 +10,7 @@
     "directory": "./.cloudflare/output/v1/workers/default/assets",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/", "/auth/*", "/account", "/account/*", "/admin", "/admin/*", "/api/*"]
+    "run_worker_first": ["/", "/agn/", "/auth/*", "/account", "/account/*", "/admin", "/admin/*", "/api/*"]
   },
   "d1_databases": [
     {
