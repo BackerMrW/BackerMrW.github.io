@@ -27,7 +27,7 @@ const values = view?.result?.values ?? {};
     view === null ? (
       <NotFoundBody />
     ) : (
-      <Gate>
+      <Gate page="login">
         <h1 id="page-title">登录</h1>
         <p class="lede">{view.next === null ? '用注册时的邮箱和密码登录。' : '登录后会回到你刚才打开的页面。'}</p>
         <NoticeBar notice={notice} />

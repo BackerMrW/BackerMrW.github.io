@@ -12,6 +12,10 @@ html {
   html {
     scroll-behavior: smooth;
   }
+  /* 换页时淡入淡出；不支持的浏览器直接切换。/agn/ 不引用这个文件 */
+  @view-transition {
+    navigation: auto;
+  }
 }
 body {
   margin: 0;
@@ -24,6 +28,10 @@ a {
 p,
 dd {
   text-wrap: pretty;
+}
+::view-transition-group(*) {
+  animation-duration: 0.2s;
+  animation-timing-function: ease-out;
 }
 :focus-visible {
   outline: 2px solid var(--accent);

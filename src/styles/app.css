@@ -18,11 +18,6 @@
   margin: 0 0 24px;
   color: var(--muted);
 }
-.auth {
-  width: min(440px, 100%);
-  margin: clamp(32px, 8vh, 72px) auto 0;
-  padding: clamp(20px, 5vw, 32px);
-}
 .panel {
   width: min(720px, 100%);
   margin: clamp(32px, 8vh, 72px) auto 0;
@@ -144,7 +139,7 @@
   outline-offset: 4px;
   border-radius: 10px;
 }
-:is(.auth, .gate-main) .btn-primary {
+.gate-main .btn-primary {
   width: 100%;
 }
 .actions {
@@ -197,31 +192,53 @@
   margin-bottom: 0;
 }
 
-/* ---------- 注册和登录页外壳 ---------- */
+/* ---------- 登录相关页的卡片 ---------- */
 .gate {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: min(920px, 100%);
   margin: clamp(16px, 5vh, 48px) auto 0;
   overflow: hidden;
+  view-transition-name: gate;
+}
+.gate.narrow {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(440px, 100%);
 }
 .gate-main {
-  align-self: center;
   min-width: 0;
   padding: 32px 36px;
+  view-transition-class: still;
 }
 /* 源码里表单在前，读屏先读到表单；视觉上照片在左 */
 .gate-side {
   position: relative;
   order: -1;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
   min-height: 560px;
-  padding: 32px;
-  isolation: isolate;
+  margin: 0;
+  overflow: hidden;
+  /* 转场时照片单独成层，不受卡片圆角裁切 */
+  border-radius: var(--radius) 0 0 var(--radius);
+  view-transition-name: gate-photo;
+  view-transition-class: still;
 }
-.gate-side img,
+/* 照片固定 560px 高、靠上，表单变长也不缩放；底部淡入卡片底色 */
+.gate-side img {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  height: 560px;
+  object-fit: cover;
+  object-position: top;
+  mask-image: linear-gradient(#000 70%, transparent);
+}
+.gate-side figcaption {
+  position: absolute;
+  top: 512px;
+  left: 32px;
+  color: var(--muted);
+  font-size: 13px;
+}
 .entry img {
   position: absolute;
   inset: 0;
@@ -230,42 +247,11 @@
   height: 100%;
   object-fit: cover;
 }
-.gate-side img {
-  object-position: 50% 100%;
-}
-.gate-side::after,
 .entry::after {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
-}
-.gate-side::after {
-  background: linear-gradient(transparent 42%, color-mix(in srgb, var(--bg) 88%, transparent) 72%, var(--bg));
-}
-.gate-side p {
-  margin: 0;
-}
-.gate-side .gate-title {
-  font-size: 18px;
-  font-weight: 600;
-}
-.gate-side ul {
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--muted);
-  font-size: 15px;
-}
-.gate-side .gate-credit {
-  margin-top: 16px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.gate-side .gate-brief {
-  display: none;
-  font-size: 14px;
-  line-height: 1.6;
 }
 @media (max-width: 760px) {
   .gate {
@@ -275,21 +261,53 @@
     padding: 24px;
   }
   .gate-side {
-    min-height: 150px;
-    padding: 16px;
+    min-height: 120px;
+    border-radius: var(--radius) var(--radius) 0 0;
   }
   .gate-side img {
+    height: 100%;
     object-position: 50% 54%;
   }
-  .gate-side::after {
-    background: linear-gradient(transparent 20%, color-mix(in srgb, var(--bg) 85%, transparent));
-  }
-  .gate-side :is(.gate-title, ul, .gate-credit) {
+  .gate-side figcaption {
     display: none;
   }
-  .gate-side .gate-brief {
-    display: block;
-  }
+}
+
+/* ---------- 换页 ---------- */
+/* 两边都有的照片和同一张表单（如登录失败）立刻到位，否则错位的文字会重影 */
+::view-transition-old(.still),
+::view-transition-new(.still) {
+  animation-duration: 0s;
+}
+/* 只在一边有的（换了表单、照片消失）：旧的先淡出，新的略晚一点淡入 */
+::view-transition-old(.still):only-child,
+::view-transition-old(*):only-child {
+  animation-duration: 0.07s;
+}
+::view-transition-new(.still):only-child,
+::view-transition-new(*):only-child {
+  animation-duration: 0.15s;
+  animation-delay: 0.05s;
+}
+::view-transition-new(notice):only-child {
+  animation-delay: 0s;
+}
+/* 卡片外框变小时，等旧内容基本淡完再收；换到带照片的表单页是变大，先展开再出内容 */
+::view-transition-group(gate) {
+  animation-duration: 0.16s;
+  animation-delay: 0.04s;
+}
+:root:has(.gate:not(.narrow) .form)::view-transition-group(gate) {
+  animation-duration: 0.1s;
+  animation-delay: 0s;
+}
+/* 随宽高拉伸，不留空隙 */
+::view-transition-old(gate),
+::view-transition-new(gate) {
+  height: 100%;
+}
+.gate .notice {
+  view-transition-name: notice;
 }
 
 /* ---------- 注册进度 ---------- */
@@ -470,12 +488,10 @@
   .gate {
     margin-top: 0;
   }
-  .auth,
   .panel {
     margin-top: 16px;
   }
   .gate-main,
-  .auth,
   .block {
     padding: 20px 16px;
   }

@@ -5,6 +5,7 @@ import NoticeBar from '../../components/app/NoticeBar.astro';
 import Field from '../../components/app/Field.astro';
 import CsrfFields from '../../components/app/CsrfFields.astro';
 import Button from '../../components/app/Button.astro';
+import Gate from '../../components/app/Gate.astro';
 import { pickNotice } from '../../components/app/notice.ts';
 import { resetPage, navFor } from '../../server/pages/index.ts';
 import { PATHS } from '../../config/routes.ts';
@@ -26,7 +27,7 @@ const errors = form?.result?.fieldErrors ?? {};
   {view === null && <NotFoundBody />}
   {
     form && (
-      <section class="card auth" aria-labelledby="page-title">
+      <Gate page="reset" narrow>
         <h1 id="page-title">设置新密码</h1>
         <p class="lede">保存后，所有登录都会退出，需要用新密码重新登录。</p>
         <NoticeBar notice={notice} />
@@ -53,12 +54,12 @@ const errors = form?.result?.fieldErrors ?? {};
           />
           <Button>保存新密码</Button>
         </form>
-      </section>
+      </Gate>
     )
   }
   {
     invalid && (
-      <section class="card auth" aria-labelledby="page-title">
+      <Gate page="reset" narrow>
         <h1 id="page-title">设置新密码</h1>
         <NoticeBar notice={notice} />
         {/* 找回密码页只对未登录的人开放，已登录的直接去账户页改 */}
@@ -67,7 +68,7 @@ const errors = form?.result?.fieldErrors ?? {};
         ) : (
           <a class="btn btn-primary" href={invalid.links.forgot}>重新发送重置链接</a>
         )}
-      </section>
+      </Gate>
     )
   }
 </AppLayout>

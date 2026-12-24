@@ -5,6 +5,7 @@ import NoticeBar from '../../components/app/NoticeBar.astro';
 import Field from '../../components/app/Field.astro';
 import CsrfFields from '../../components/app/CsrfFields.astro';
 import Button from '../../components/app/Button.astro';
+import Gate from '../../components/app/Gate.astro';
 import { pickNotice } from '../../components/app/notice.ts';
 import { forgotPage, navFor } from '../../server/pages/index.ts';
 import { PATHS } from '../../config/routes.ts';
@@ -24,7 +25,7 @@ const notice = view ? pickNotice(view.notice, view.result) : null;
     view === null ? (
       <NotFoundBody />
     ) : (
-      <section class="card auth" aria-labelledby="page-title">
+      <Gate page="forgot" narrow>
         <h1 id="page-title">找回密码</h1>
         <p class="lede">输入注册时用的邮箱。如果它已经注册，我们会发送重置链接，30 分钟内有效。</p>
         <NoticeBar notice={notice} />
@@ -43,7 +44,7 @@ const notice = view ? pickNotice(view.notice, view.result) : null;
         <ul class="links">
           <li>想起来了？<a href={view.links.login}>登录</a></li>
         </ul>
-      </section>
+      </Gate>
     )
   }
 </AppLayout>

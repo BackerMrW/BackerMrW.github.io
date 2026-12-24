@@ -41,7 +41,7 @@ const byInvite = form !== null && form.invite !== null;
   {view === null && <NotFoundBody />}
   {
     sent && (
-      <Gate>
+      <Gate page="register">
         <h1 id="page-title">{title}</h1>
         <Steps current={2} />
         <div id="notice" tabindex="-1" role="status">
@@ -63,7 +63,7 @@ const byInvite = form !== null && form.invite !== null;
   }
   {
     closed && (
-      <Gate>
+      <Gate page="register">
         <h1 id="page-title">{title}</h1>
         <p id="notice" class="lede" tabindex="-1" role={closed.autofocus ? 'alert' : undefined} autofocus={closed.autofocus || undefined}>
           {closed.reason === 'invalid'
@@ -87,7 +87,7 @@ const byInvite = form !== null && form.invite !== null;
   }
   {
     form && (
-      <Gate>
+      <Gate page="register">
         <h1 id="page-title">{title}</h1>
         <Steps current={1} />
         <p class="lede">
