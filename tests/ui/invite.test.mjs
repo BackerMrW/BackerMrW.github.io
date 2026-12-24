@@ -28,7 +28,7 @@ const click = (page, name) =>
 const layout = (page) =>
   page.evaluate(() => ({
     wide: document.documentElement.scrollWidth > innerWidth,
-    small: [...document.querySelectorAll('main button')].filter((b) => {
+    small: [...document.querySelectorAll('main :is(button, a)')].filter((b) => {
       const r = b.getBoundingClientRect();
       return r.width < 44 || r.height < 44;
     }).length,
@@ -47,17 +47,20 @@ test('生成链接，用它注册，链接随即失效', async () => {
   const context = await newContext(browser, { ip, width: 360, height: 740 });
   const page = await context.newPage();
   await page.goto(base + '/auth/register');
-  assert.match(await page.innerText('#notice'), /目前只接受邀请注册/);
+  assert.equal(await page.innerText('h1'), '目前凭邀请注册');
+  assert.deepEqual(await layout(page), { wide: false, small: 0 });
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/closed.png' });
   await page.goto(link);
+  assert.match(await page.innerText('main'), /邀请有效，北京时间 \d{4}年\d+月\d+日 \d\d:\d\d 前可用/);
   await page.fill('#nickname', '受邀的人');
   await page.fill('#email', testEmail('guest'));
   await page.fill('#password', password);
   await page.fill('#confirmPassword', password);
-  await click(page, '注册');
+  await click(page, '创建账户');
   assert.equal(new URL(page.url()).search, '?notice=sent');
   await page.goto(link);
-  assert.match(await page.innerText('#notice'), /邀请链接已失效或已使用/);
+  assert.equal(await page.innerText('h1'), '邀请链接不能用了');
+  assert.deepEqual(await layout(page), { wide: false, small: 0 });
 
   await admin.reload();
   assert.equal(await admin.locator('.invites').count(), 0);

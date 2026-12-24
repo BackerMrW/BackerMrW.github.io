@@ -26,7 +26,7 @@ const notice = view ? pickNotice(view.notice, view.result) : null;
     ) : (
       <section class="card auth" aria-labelledby="page-title">
         <h1 id="page-title">找回密码</h1>
-        <p class="lede">输入邮箱，我们会发送一次性重置链接。</p>
+        <p class="lede">输入注册时用的邮箱。如果它已经注册，我们会发送重置链接，30 分钟内有效。</p>
         <NoticeBar notice={notice} />
         <form class="form" method="post" action={PATHS.forgot}>
           <CsrfFields csrfToken={view.csrfToken} next={view.next} />

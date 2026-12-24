@@ -65,6 +65,7 @@ describe('每个输入都有可见的 <label for>', () => {
   });
   test('/account', async () => {
     const { context, page } = await open('/account', member.cookies);
+    await page.click('summary'); // 修改密码默认折叠；原生 <details>，禁用 JS 也能展开
     await assertLabels(page, '/account');
     await context.close();
   });
@@ -113,7 +114,7 @@ describe('POST 失败重渲染（禁用 JS）', () => {
     await page.fill('#email', email);
     await page.fill('#password', 'aaaaaaaaaaaa-1');
     await page.fill('#confirmPassword', 'bbbbbbbbbbbb-2');
-    const [res] = await Promise.all([page.waitForNavigation(), page.click('button[type="submit"]:has-text("注册")')]);
+    const [res] = await Promise.all([page.waitForNavigation(), page.click('button[type="submit"]:has-text("创建账户")')]);
     assert.equal(res.status(), 400);
     const fields = await page.evaluate(() =>
       Object.fromEntries(
@@ -140,12 +141,15 @@ describe('POST 失败重渲染（禁用 JS）', () => {
 
   test('账户改密：当前密码错 401，焦点在 #notice，另一表单保持初始态', async () => {
     const { context, page } = await open('/account', member.cookies);
+    assert.equal(await page.isVisible('#currentPassword'), false);
+    await page.click('summary');
     await page.fill('#currentPassword', 'not-the-password-0');
     await page.fill('#newPassword', 'another-passphrase-9');
     await page.fill('#confirmNewPassword', 'another-passphrase-9');
-    const [res] = await Promise.all([page.waitForNavigation(), page.click('button[type="submit"]:has-text("更新密码")')]);
+    const [res] = await Promise.all([page.waitForNavigation(), page.click('button[type="submit"]:has-text("保存新密码")')]);
     assert.equal(res.status(), 401);
     assert.deepEqual(await focusState(page), { active: 'notice', autofocus: 1 });
+    assert.equal(await page.isVisible('#currentPassword'), true); // 出错时展开
     assert.equal(await page.getAttribute('#currentPassword', 'aria-invalid'), 'true');
     assert.equal(await page.getAttribute('#nickname', 'aria-invalid'), null);
     assert.deepEqual(await passwordValues(page), [[null, ''], [null, ''], [null, '']]);

@@ -12,9 +12,11 @@ interface Props {
   value?: string | undefined;
   minlength?: number;
   maxlength?: number;
+  /** 整张卡片只有这一个输入框时，标签兼作卡片标题 */
+  heading?: boolean;
 }
 
-const { name, label, type, autocomplete, hint, error, value, minlength, maxlength } = Astro.props;
+const { name, label, type, autocomplete, hint, error, value, minlength, maxlength, heading = false } = Astro.props;
 const hintId = hint ? `${name}-hint` : undefined;
 const errorId = error ? `${name}-error` : undefined;
 const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
@@ -23,7 +25,7 @@ const shown = type === 'password' ? undefined : value || undefined;
 ---
 
 <div class="field">
-  <label for={name}>{label}</label>
+  {heading ? <h2><label for={name}>{label}</label></h2> : <label for={name}>{label}</label>}
   {hint && <p id={hintId} class="field-hint">{hint}</p>}
   <input
     id={name}

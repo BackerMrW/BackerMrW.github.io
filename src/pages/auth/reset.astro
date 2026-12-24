@@ -28,7 +28,7 @@ const errors = form?.result?.fieldErrors ?? {};
     form && (
       <section class="card auth" aria-labelledby="page-title">
         <h1 id="page-title">设置新密码</h1>
-        <p class="lede">设置后，所有设备上的登录都会失效。</p>
+        <p class="lede">保存后，所有登录都会退出，需要用新密码重新登录。</p>
         <NoticeBar notice={notice} />
         <form class="form" method="post" action={PATHS.reset}>
           <CsrfFields csrfToken={form.csrfToken} token={form.token} />
@@ -37,7 +37,7 @@ const errors = form?.result?.fieldErrors ?? {};
             label="新密码"
             type="password"
             autocomplete="new-password"
-            hint="12 到 128 位。"
+            hint="12 到 128 个字符，可以用一句好记的话。"
             minlength={12}
             maxlength={128}
             error={errors.newPassword}
@@ -61,9 +61,7 @@ const errors = form?.result?.fieldErrors ?? {};
       <section class="card auth" aria-labelledby="page-title">
         <h1 id="page-title">设置新密码</h1>
         <NoticeBar notice={notice} />
-        <ul class="links">
-          <li><a href={invalid.links.forgot}>重新发送重置链接</a></li>
-        </ul>
+        <a class="btn btn-primary" href={invalid.links.forgot}>重新发送重置链接</a>
       </section>
     )
   }

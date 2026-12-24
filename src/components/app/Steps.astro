@@ -1,0 +1,17 @@
+---
+interface Props {
+  current: 1 | 2;
+}
+const { current } = Astro.props;
+---
+
+<ol class="steps" aria-label="注册进度">
+  {
+    ['填写资料', '验证邮箱'].map((label, i) => (
+      <li class={i + 1 < current ? 'done' : undefined} aria-current={i + 1 === current ? 'step' : undefined}>
+        {label}
+        {i + 1 < current && <span class="visually-hidden">（已完成）</span>}
+      </li>
+    ))
+  }
+</ol>

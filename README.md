@@ -21,6 +21,7 @@ npm test         # 检查 dist/，需要先构建；没有 Chrome 时可设 BROW
 | 星空的数量、亮度、冷暖、光变 | `src/config/starfield.ts` |
 | 颜色、字体、圆角、宽度 | `src/styles/tokens.css` |
 | 照片 | `src/content/photos/`，一张一个文件，图片放 `src/assets/photos/` |
+| 注册和登录页的照片、账户页的两张入口图 | `src/assets/app/`，要先自己压成小图 |
 | 开源项目 | `src/content/projects/`，一个一个文件 |
 
 照片先导出成长边 2400 像素、不带元数据的 JPEG 再放进来，原片不要提交。

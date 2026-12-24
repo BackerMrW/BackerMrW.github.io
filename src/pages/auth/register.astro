@@ -1,6 +1,8 @@
 ---
 import AppLayout from '../../layouts/AppLayout.astro';
 import NotFoundBody from '../../components/app/NotFoundBody.astro';
+import Gate from '../../components/app/Gate.astro';
+import Steps from '../../components/app/Steps.astro';
 import NoticeBar from '../../components/app/NoticeBar.astro';
 import Field from '../../components/app/Field.astro';
 import CsrfFields from '../../components/app/CsrfFields.astro';
@@ -22,41 +24,77 @@ const closed = view?.mode === 'closed' ? view : null;
 const notice = form ? pickNotice(form.notice, form.result) : null;
 const errors = form?.result?.fieldErrors ?? {};
 const values = form?.result?.values ?? {};
-const title = view === null ? '没有这个页面' : sent ? '请查收邮件' : '注册';
+const title =
+  view === null
+    ? '没有这个页面'
+    : form
+      ? '创建账户'
+      : sent
+        ? '还差一步：验证邮箱'
+        : closed?.reason === 'invalid'
+          ? '邀请链接不能用了'
+          : '目前凭邀请注册';
+const byInvite = form !== null && form.invite !== null;
 ---
 
 <AppLayout title={title} nav={nav}>
   {view === null && <NotFoundBody />}
   {
     sent && (
-      <section class="card auth" aria-labelledby="page-title">
-        <h1 id="page-title">请查收邮件</h1>
-        <div id="notice" class="notice" tabindex="-1" role="status">
-          如果这个邮箱可以注册，我们已发送一封验证邮件，链接 24 小时内有效。没收到的话，请检查垃圾邮件，或稍后重新发送。
+      <Gate>
+        <h1 id="page-title">{title}</h1>
+        <Steps current={2} />
+        <div id="notice" tabindex="-1" role="status">
+          <p>请到邮箱里查收邮件，打开里面的链接，点「完成验证」，再回来登录。链接 24 小时内有效。</p>
+          <p class="note">如果这个邮箱以前注册并验证过，收到的会是登录和找回密码的链接。</p>
         </div>
+        <h2 class="minor">没收到？</h2>
+        <ul class="tips">
+          <li>先看看垃圾邮件。</li>
+          <li>等几分钟，再重新发送。</li>
+          <li>{sent.inviteOnly ? '邮箱填错了，需要重新要一条邀请链接。' : '邮箱填错了，重新注册一次就好。'}</li>
+        </ul>
         <ul class="links">
           <li><a href={sent.links.resendVerification}>重新发送验证邮件</a></li>
           <li><a href={sent.links.login}>返回登录</a></li>
         </ul>
-      </section>
+      </Gate>
     )
   }
   {
     closed && (
-      <section class="card auth" aria-labelledby="page-title">
-        <h1 id="page-title">注册</h1>
-        <NoticeBar notice={closed.notice} />
-        <ul class="links">
-          <li>已有账户？<a href={closed.links.login}>登录</a></li>
-        </ul>
-      </section>
+      <Gate>
+        <h1 id="page-title">{title}</h1>
+        <p id="notice" class="lede" tabindex="-1" role={closed.autofocus ? 'alert' : undefined} autofocus={closed.autofocus || undefined}>
+          {closed.reason === 'invalid'
+            ? '它可能已经用过、超过了 7 天，或者没有复制完整。'
+            : '如果你认识 BackerMrW，可以直接要一条邀请链接。链接 7 天内有效，只能注册一个账户。'}
+        </p>
+        {closed.reason === 'invalid' && (
+          <ul class="tips">
+            <li>刚用它注册过：请查收邮件。</li>
+            <li>还没注册：先核对链接是否完整，不行再要一条新的。</li>
+          </ul>
+        )}
+        <a class="btn btn-primary" href={closed.links.login}>已有账户，去登录</a>
+        {closed.reason === 'invalid' && (
+          <ul class="links">
+            <li><a href={closed.links.resendVerification}>重新发送验证邮件</a></li>
+          </ul>
+        )}
+      </Gate>
     )
   }
   {
     form && (
-      <section class="card auth" aria-labelledby="page-title">
-        <h1 id="page-title">注册</h1>
-        <p class="lede">注册后需要验证邮箱才能登录。</p>
+      <Gate>
+        <h1 id="page-title">{title}</h1>
+        <Steps current={1} />
+        <p class="lede">
+          {byInvite
+            ? `邀请有效，北京时间 ${form.inviteExpiresAtText} 前可用。提交后这条邀请就用掉了。`
+            : '注册后需要验证邮箱才能登录。'}
+        </p>
         <NoticeBar notice={notice} />
         <form class="form" method="post" action={PATHS.register}>
           <CsrfFields csrfToken={form.csrfToken} next={form.next} invite={form.invite} />
@@ -65,7 +103,7 @@ const title = view === null ? '没有这个页面' : sent ? '请查收邮件' : 
             label="昵称"
             type="text"
             autocomplete="nickname"
-            hint="2 到 32 个字，可以和别人重名。"
+            hint="2 到 32 个字，以后可以改。"
             minlength={2}
             maxlength={32}
             value={values.nickname}
@@ -76,7 +114,7 @@ const title = view === null ? '没有这个页面' : sent ? '请查收邮件' : 
             label="邮箱"
             type="email"
             autocomplete="email"
-            hint="用于登录和接收验证邮件。"
+            hint={`用于登录和接收验证邮件。注册后不能改${byInvite ? '，填错需要重新要邀请' : ''}。`}
             value={values.email}
             error={errors.email}
           />
@@ -85,7 +123,7 @@ const title = view === null ? '没有这个页面' : sent ? '请查收邮件' : 
             label="密码"
             type="password"
             autocomplete="new-password"
-            hint="12 到 128 位。"
+            hint="12 到 128 个字符，可以用一句好记的话。"
             minlength={12}
             maxlength={128}
             error={errors.password}
@@ -99,12 +137,12 @@ const title = view === null ? '没有这个页面' : sent ? '请查收邮件' : 
             maxlength={128}
             error={errors.confirmPassword}
           />
-          <Button>注册</Button>
+          <Button>创建账户</Button>
         </form>
         <ul class="links">
           <li>已有账户？<a href={form.links.login}>登录</a></li>
         </ul>
-      </section>
+      </Gate>
     )
   }
 </AppLayout>

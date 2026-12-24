@@ -5,6 +5,7 @@ import NoticeBar from '../../components/app/NoticeBar.astro';
 import Field from '../../components/app/Field.astro';
 import CsrfFields from '../../components/app/CsrfFields.astro';
 import Button from '../../components/app/Button.astro';
+import Gate from '../../components/app/Gate.astro';
 import { pickNotice } from '../../components/app/notice.ts';
 import { loginPage, navFor } from '../../server/pages/index.ts';
 import { PATHS } from '../../config/routes.ts';
@@ -26,9 +27,9 @@ const values = view?.result?.values ?? {};
     view === null ? (
       <NotFoundBody />
     ) : (
-      <section class="card auth" aria-labelledby="page-title">
+      <Gate>
         <h1 id="page-title">登录</h1>
-        <p class="lede">用邮箱和密码登录。</p>
+        <p class="lede">{view.next === null ? '用注册时的邮箱和密码登录。' : '登录后会回到你刚才打开的页面。'}</p>
         <NoticeBar notice={notice} />
         <form class="form" method="post" action={PATHS.login}>
           <CsrfFields csrfToken={view.csrfToken} next={view.next} />
@@ -38,10 +39,10 @@ const values = view?.result?.values ?? {};
         </form>
         <ul class="links">
           <li><a href={view.links.forgot}>忘记密码？</a></li>
-          <li>还没有账户？<a href={view.links.register}>注册</a></li>
-          <li><a href={view.links.resendVerification}>需要重新发送验证邮件？</a></li>
+          <li>还没有账户？<a href={view.links.register}>{view.inviteOnly ? '注册需要邀请' : '注册'}</a></li>
+          <li>没收到验证邮件？<a href={view.links.resendVerification}>重新发送</a></li>
         </ul>
-      </section>
+      </Gate>
     )
   }
 </AppLayout>
