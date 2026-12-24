@@ -20,6 +20,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  "vars": { "SITE_ORIGIN": "https://backermrw.com", "MAILER": "resend", "TEST_HOOKS": "0" },
+  "vars": { "SITE_ORIGIN": "https://backermrw.com", "MAILER": "resend", "TEST_HOOKS": "0", "REGISTRATION": "invite" },
   "observability": { "enabled": true }
 }

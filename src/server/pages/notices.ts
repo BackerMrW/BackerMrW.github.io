@@ -12,6 +12,10 @@ const messages = {
     password_updated: '密码已更新。其他设备上的登录已失效。',
     verified: '邮箱已验证。',
   },
+  admin: {
+    invite_created: '邀请链接已生成，可以在下面复制。',
+    invite_revoked: '邀请链接已作废。',
+  },
 };
 export function noticeFor(page: keyof typeof messages, key: string | null): Notice | null {
   const list: Record<string, string> = messages[page];

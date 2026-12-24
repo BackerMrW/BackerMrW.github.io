@@ -35,6 +35,10 @@ npm test         # 检查 dist/，需要先构建；没有 Chrome 时可设 BROW
 
 首页和 `/agn/` 要登录才能看，由 `src/worker.ts` 检查。
 
+## 注册
+
+现在只接受邀请：管理员在 `/admin` 生成链接，一条只能注册一个账户，7 天内有效。要改成任何人都能注册，把 `cloudflare.config.ts` 和 `wrangler.jsonc` 里的 `REGISTRATION` 改成 `open`。
+
 ## 部署
 
 合并到 `main` 后，GitHub Actions 会构建、测试并发布到 GitHub Pages。仓库 Settings → Pages 的 Source 要保持为 **GitHub Actions**。

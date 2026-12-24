@@ -34,6 +34,7 @@ export function cleanup(db: D1Database) {
       db.prepare('DELETE FROM audit_logs WHERE at<?').bind(now - 180 * day),
       db.prepare('DELETE FROM rate_limits WHERE expires_at<?').bind(now),
       db.prepare('DELETE FROM auth_tokens WHERE expires_at<?').bind(now - day),
+      db.prepare('DELETE FROM invites WHERE used_at IS NULL AND expires_at<?').bind(now - day),
     ]),
   );
 }

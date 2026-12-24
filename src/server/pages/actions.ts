@@ -2,6 +2,7 @@ import { APIError } from 'better-auth/api';
 import { createAuth } from '../auth/auth.ts';
 import { hashPassword, verifyPassword, needsRehash } from '../auth/password.ts';
 import { issue, lookup } from '../auth/tokens.ts';
+import { claimInvite, linkInvite, releaseInvite } from '../auth/invites.ts';
 import { getEnv, runInBackground, isHttpsOrigin } from '../platform/env.ts';
 import { createMailer, type MailMessage } from '../mail/mailer.ts';
 import { alreadyRegisteredMail, verifyEmailMail, resetPasswordMail } from '../mail/templates.ts';
@@ -37,9 +38,11 @@ export function redirect(location: string, cookies: string[] = []) {
   for (const c of cookies) headers.append('Set-Cookie', c);
   return { kind: 'response' as const, response: new Response(null, { status: 303, headers }) };
 }
-const expired = '页面已过期，请重新提交。';
+export const expired = '页面已过期，请重新提交。';
 export const invalidVerify = '链接已失效或已使用。可以重新发送验证邮件。';
 export const invalidReset = '重置链接已失效或已使用。';
+export const invalidInvite =
+  '邀请链接已失效或已使用。如果你刚用它注册过，请查收验证邮件；否则请向站长要一个新的。';
 export async function submit(
   ctx: PageContext,
   intent: Intent | null,
@@ -219,11 +222,16 @@ export async function submit(
       );
     }
     if (intent === 'register') {
+      // 邮箱是否已注册都会用掉邀请，否则拿着链接就能试出谁注册过
+      const byInvite = env.REGISTRATION === 'invite';
+      const invite = byInvite ? await claimInvite(env, form.get('invite')) : null;
+      if (byInvite && !invite) return fail(400, invalidInvite);
       if (row) await hashPassword(password);
       else {
         try {
           await createAuth(env).api.signUpEmail({ body: { email, password, name: nickname } });
         } catch (error) {
+          if (invite) await releaseInvite(env, invite);
           if (error instanceof APIError && error.body?.code === 'INVALID_EMAIL')
             return fail(400, summary({ email }), { email: '请输入有效的邮箱地址。' });
           throw error;
@@ -232,6 +240,7 @@ export async function submit(
       const existing = !!row;
       row ??= await find();
       if (!row) throw new Error('Registration');
+      if (invite) await linkInvite(env, invite, row.id);
       await writeAudit(db, {
         event: existing ? 'register_existing' : 'user_registered',
         targetUserId: row.id,
