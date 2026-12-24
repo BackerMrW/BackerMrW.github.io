@@ -11,7 +11,7 @@ import {
   changed,
   moved,
 } from '../helpers/flow.mjs';
-import { sql } from '../helpers/worker.mjs';
+import { sql, client } from '../helpers/worker.mjs';
 test('账户全流程与吊销', async (t) => {
   const { base, a, b } = await setup(t);
   await register(a);
@@ -31,10 +31,15 @@ test('账户全流程与吊销', async (t) => {
     '/account?notice=nickname_updated',
   );
   assert.match(await (await a.get('/account')).text(), /新昵称/);
+  const guest = client(base);
+  await moved(guest.post('/auth/forgot', { email }), '/auth/forgot?notice=sent');
+  const staleReset = await sent(base);
+  assert.equal((await a.get(staleReset.link)).status, 200);
   await moved(
     a.post('/account', { intent: 'password', currentPassword: password, ...changed }),
     '/account?notice=password_updated',
   );
+  assert.equal((await a.get(staleReset.link)).status, 400);
   assert.equal((await a.get('/account')).status, 200);
   await moved(b.get('/account'), '/auth/login?next=%2Faccount');
   await moved(a.post('/auth/logout'), '/auth/login?notice=logged_out');

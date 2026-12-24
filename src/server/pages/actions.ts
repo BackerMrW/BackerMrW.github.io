@@ -134,6 +134,11 @@ export async function submit(
           db
             .prepare('DELETE FROM sessions WHERE user_id=? AND id<>?')
             .bind(user!, locals.session!.id),
+          db
+            .prepare(
+              "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL",
+            )
+            .bind(user!),
         ]);
         await writeAudit(db, { event: 'password_changed', actorUserId: user, ipHash });
         return redirect('/account?notice=password_updated');
