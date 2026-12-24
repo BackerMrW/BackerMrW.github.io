@@ -8,7 +8,7 @@ const items = modules.filter((m) => m.enabled);
     <a class="brand" href="#top" aria-label={`${site.name}，返回顶部`}>{site.name}</a>
     <nav aria-label="页内导航">
       {items.map((m) => <a href={`#${m.id}`}>{m.nav}</a>)}
-      <a class="login" href="/auth/login">登录</a>
+      <a class="login" href="/account">账户</a>
     </nav>
   </div>
 </header>

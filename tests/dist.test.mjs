@@ -105,11 +105,11 @@ test('首页脚本压缩后不超过 15 KB', () => {
   assert.ok(size > 0 && size <= 15 * 1024, `${size} 字节`);
 });
 
-test('首页导航末尾有「登录」，脚本集合与基线一致', () => {
+test('首页导航末尾有「账户」，脚本集合与基线一致', () => {
   const html = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
-  const login = [...html.matchAll(/<a\b[^>]*\bhref="\/auth\/login"[^>]*>([\s\S]*?)<\/a>/g)];
-  assert.equal(login.length, 1, '首页应恰好有一个 /auth/login 链接');
-  assert.equal(login[0][1].trim(), '登录');
+  const account = [...html.matchAll(/<a\b[^>]*\bhref="\/account"[^>]*>([\s\S]*?)<\/a>/g)];
+  assert.equal(account.length, 1, '首页应恰好有一个 /account 链接');
+  assert.equal(account[0][1].trim(), '账户');
   const unhash = (src) => basename(src).replace(/\.[\w-]+(\.\w+)$/, '$1');
   const externalScripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((m) => unhash(m[1])).sort();
   const inlineScriptHashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => sha256(m[1])).sort();

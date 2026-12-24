@@ -31,6 +31,10 @@ npm test         # 检查 dist/，需要先构建；没有 Chrome 时可设 BROW
 2. 在 `src/pages/index.astro` 的 `registry` 登记。
 3. 在 `src/config/site.ts` 的 `modules` 加一行，导航会自动更新。
 
+## 登录门槛
+
+首页要登录才能看，由 `src/worker.ts` 检查；`/agn/` 是公开的。
+
 ## 部署
 
 合并到 `main` 后，GitHub Actions 会构建、测试并发布到 GitHub Pages。仓库 Settings → Pages 的 Source 要保持为 **GitHub Actions**。

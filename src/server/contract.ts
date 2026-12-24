@@ -119,6 +119,6 @@ export interface AdminView {
 export interface NavView {
   state: 'guest' | 'member' | 'admin';
   items: readonly { href: string; label: string; current: boolean }[];
-  // guest：[{ '/', '返回首页' }]；member：[{ '/account', '账户' }]；admin：[{ '/account', '账户' }, { '/admin', '管理' }]
+  // guest：[]；member：[{ '/', '首页' }, { '/account', '账户' }]；admin：member 的两项 + { '/admin', '管理' }
   logout: { action: '/auth/logout'; csrfToken: string } | null;   // guest 为 null
 }
