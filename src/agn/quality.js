@@ -8,8 +8,10 @@ const START_PIXELS = 330_000; // 还没测过速度时，先保流畅
 const DEFAULT_SPEED = 6_000_000; // 同上，补画时按较慢的设备估（像素/秒）
 const SETTLE_MS = 3000; // 换档后先稳一阵，差得不多就不再降
 const PROVE_MS = 15_000; // 升档后撑过这么久才算成功
-const RETRY_MS = 60_000; // 升档失败后隔多久再试，每失败一次加倍
+const RETRY_MS = 10_000; // 升档失败后隔多久再试，每失败一次加倍，最长 MAX_RETRY_MS
+const MAX_RETRY_MS = 600_000;
 const PROBE_MS = 4000; // 帧率低但降清晰度没用时，隔多久再量一次
+const CHECK_MS = 30_000; // 帧率合适、显卡也在忙时，隔多久再看有没有余力
 
 // 窗口对应的屏幕物理像素。exact 是浏览器直接给出的像素数（Safari 没有），和估算对得上时用它
 export function nativeSize(cssWidth, cssHeight, dpr, maxSide = Infinity, exact = null) {
@@ -40,7 +42,8 @@ export function createQuality() {
   let stripPixels = 0;
   let stripMs = 0;
   let tooShort = false;
-  let probeAt = 0;
+  let probeAt = 0; // 帧率低时，下次计时的时间
+  let checkAt = 0; // 帧率合适时，下次计时的时间
   let settledAt = 0;
   let raisedAt = null; // 上次升档的时间，还没撑过 PROVE_MS
   let raiseAt = 0;
@@ -57,15 +60,23 @@ export function createQuality() {
     else if (raisedAt !== null) { // 刚升上来就撑不住，隔久一点再试
       raisedAt = null;
       raiseAt = now + retryMs;
-      retryMs = Math.min(retryMs * 2, 10 * RETRY_MS);
+      retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
     }
     return true;
   };
 
+  // 之前升档失败，可能只是当时有别的程序占着显卡
+  const forgetFailures = () => {
+    raisedAt = null;
+    raiseAt = 0;
+    retryMs = RETRY_MS;
+  };
+
   return {
     pixels,
+    resume: forgetFailures, // 用户重新点播放
     setScreen(cssPixels, nativePixels) {
-      if (nativePixels !== limit) raisedAt = null;
+      if (nativePixels !== limit) forgetFailures();
       limit = nativePixels;
       floor = Math.min(cssPixels * 0.1, 200_000); // 约为窗口宽高的 0.32 倍；大屏允许更低。核显发热时会慢三四成，再高就保不住帧率
     },
@@ -90,19 +101,23 @@ export function createQuality() {
         retryMs = RETRY_MS;
       }
       if (fps < LOW_FPS) return now >= probeAt && (now >= settledAt || fps < LOW_FPS * 0.85);
-      return fps >= HIGH_FPS && drawn < limit && now >= raiseAt;
+      return drawn < limit && now >= raiseAt && (fps >= HIGH_FPS || now >= checkAt);
     },
     // ms：显卡画当前这么多像素实际用了多久。返回是否换档
     probe(ms, now) {
       const drawn = pixels();
       const room = 1000 / TARGET_FPS / Math.max(ms, 0.5); // 按目标帧率，像素数还能变成几倍
+      const busy = (ms * fps) / 1000 > 0.75; // 每帧大部分时间显卡都在忙，帧率由像素数决定
       if (fps < LOW_FPS) {
-        if ((ms * fps) / 1000 > 0.75) { // 每帧大部分时间显卡都在忙，慢在像素数
+        if (busy) {
           if (drawn > floor) return change((drawn * fps) / TARGET_FPS, now);
           probeAt = now + PROBE_MS; // 已经最低了
           return false;
         }
         probeAt = now + PROBE_MS; // 显卡有空闲，慢在别处（如系统限帧），降清晰度没用
+      } else if (fps < HIGH_FPS) { // 可能刚好合适，也可能是 50 帧的屏幕限住了
+        checkAt = now + (busy ? CHECK_MS : PROBE_MS);
+        if (busy) return false;
       }
       if (room < 1.1 || drawn >= limit || now < raiseAt) return false;
       return change(drawn * room * 0.95, now);

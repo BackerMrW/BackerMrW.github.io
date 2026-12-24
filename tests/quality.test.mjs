@@ -63,7 +63,7 @@ test('强显卡几秒内升到原生并保持', () => {
 });
 
 test('核显平均 43 帧以上，稳定后不来回换档', () => {
-  for (const speed of [9e6, 10e6, 12e6, 14e6]) for (const noise of [0, 0.04, 0.08]) for (const refresh of [60, 165]) {
+  for (const speed of [9e6, 10e6, 12e6, 14e6]) for (const noise of [0, 0.04, 0.08]) for (const refresh of [50, 60, 165]) {
     for (const learned of [0, speed * 0.9, speed * 1.1]) {
       const r = run({ ...PC, speed, noise, refresh, learned });
       const name = `${speed} ${noise} ${refresh} ${learned}`;
@@ -86,7 +86,7 @@ test('按补画时估出的速度起步，强显卡直接是原生', () => {
 });
 
 test('估低了速度，也会升上去', () => {
-  for (const refresh of [30, 60, 165]) assert.equal(run({ ...PC, speed: 200e6, refresh, learned: 20e6 }).share, 1, `${refresh}`);
+  for (const refresh of [30, 48, 50, 60, 165]) assert.equal(run({ ...PC, speed: 200e6, refresh, learned: 20e6 }).share, 1, `${refresh}`);
 });
 
 test('刚开始播放时显卡一路变慢，头 3 秒最多换一次档', () => {
@@ -102,7 +102,7 @@ test('核显速度慢慢变化时，不来回换档', () => {
 });
 
 test('系统限帧时强显卡到原生，之后一次都不变糊', () => {
-  for (const refresh of [20, 24, 30]) {
+  for (const refresh of [20, 24, 30, 40, 45, 48, 50]) {
     const r = run({ ...PC, speed: 200e6, refresh, seconds: 1200 });
     assert.equal(r.share, 1);
     assert.ok(r.changes.at(-1) < 15000, `${refresh}：${r.changes}`);
@@ -139,6 +139,23 @@ test('偶然卡一下不变糊', () => {
     const r = run({ ...PC, speed: 200e6, learned: 200e6, refresh: (t) => (t >= from && t <= to ? 6 : 60) });
     assert.deepEqual(r.changes, []);
   }
+});
+
+test('刚升档就碰上别的程序占用显卡，过后十几秒内恢复清晰；重新播放则立刻重试', () => {
+  const speed = (t) => (t > 5000 && t < 7000 ? 15e6 : 200e6);
+  const r = run({ ...PC, speed, learned: 20e6 });
+  assert.equal(r.share, 1, `${r.changes}`);
+  assert.ok(r.log.find(([t, , drawn]) => t > 7000 && drawn === 2550 * 1250)[0] < 22_000, `${r.changes}`);
+
+  const quality = createQuality();
+  quality.setScreen(1000 * 500, 2e6);
+  quality.measure(60, 0);
+  quality.probe(5, 0); // 升档
+  quality.measure(20, 500);
+  quality.probe(48, 500); // 失败
+  assert.equal(quality.measure(60, 1000), false);
+  quality.resume();
+  assert.equal(quality.measure(60, 1500), true);
 });
 
 test('补画静止画面：没测过速度时 16 次内补完', () => {

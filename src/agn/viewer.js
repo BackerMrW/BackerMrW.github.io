@@ -548,6 +548,7 @@ function start() {
   let pausedGoal = null; // 暂停时要停在的画面，之后又有操作就不算刚暂停
   function setPaused(on) {
     state.paused = on;
+    if (!on) quality.resume();
     justPaused = on;
     pausedAt = pausedGoal = null;
     if (on && state.autoOrbit) state.targetPhi = state.phi; // 自动环绕立刻停住，不再滑行
