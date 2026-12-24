@@ -32,7 +32,7 @@ const description = '拖动查看活动星系核的吸积盘、尘埃环和喷�
       <style is:inline>
         /* 没有脚本时画面和按钮都不可用，只留标题和说明。选择器带 body 是为了压过后加载的 agn.css */
         html:root, html body { height: auto; overflow: auto; }
-        body :is(#glCanvas, .toolbar-top-right, .bottom-dock, .fps-badge, .status-row, .type-desc, .metrics-grid, #btnCloseAbout) { display: none; }
+        body :is(#glCanvas, .toolbar-top-right, .bottom-dock, .fps-badge, .status-row, .type-desc, .metrics-grid, #btnCloseAbout, #aboutSharpness) { display: none; }
         body .hud-top-left { position: static; max-width: 680px; margin: 16px auto; padding: 0 16px; }
         body .about-dialog { display: block; position: static; margin: 0 auto 16px; }
         body .modal-box { max-height: none; }

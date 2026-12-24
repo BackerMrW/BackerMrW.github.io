@@ -264,6 +264,41 @@ describe('其他页面', () => {
     await context.close();
   });
 
+  const canvasSize = (page) => page.evaluate(() => { const c = document.getElementById('glCanvas'); return [c.width, c.height]; });
+  const waitForSize = (page, w, h) => page.waitForFunction(([w, h]) => {
+    const c = document.getElementById('glCanvas');
+    return document.getElementById('fpsBadge').textContent === '静止' && Math.abs(c.width - w) <= 1 && Math.abs(c.height - h) <= 1;
+  }, [w, h]);
+
+  for (const [dpr, width, height] of [[1, 1280, 720], [1.25, 801, 603], [2, 1440, 900], [3, 390, 844]]) {
+    test(`/agn/ 像素比 ${dpr}：停稳后等于屏幕分辨率，改窗口后跟着变`, async () => {
+      const { context, page } = await open('/agn/', { viewport: { width, height }, deviceScaleFactor: dpr, reducedMotion: 'reduce', init: skipDrawing });
+      await waitForSize(page, width * dpr, height * dpr);
+      assert.match(await page.locator('#fpsBadge').getAttribute('title'), /^画面静止。\d+×\d+，与窗口一致$/);
+      await page.setViewportSize({ width: height, height: width }); // 横竖屏切换
+      await waitForSize(page, height * dpr, width * dpr);
+      await context.close();
+    });
+  }
+
+  test('/agn/ 静止后不再绘制，拖动会打断补画，松手后补回', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce', init: skipDrawing });
+    await waitForSize(page, 3200, 1800);
+    await page.evaluate(() => { window.draws = 0; WebGLRenderingContext.prototype.drawArrays = () => { window.draws++; }; });
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.draws), 0);
+    await page.mouse.move(800, 400);
+    await page.mouse.down();
+    await page.mouse.move(900, 420, { steps: 5 });
+    await page.waitForFunction(() => window.draws > 0 && document.getElementById('glCanvas').width < 3200);
+    assert.notEqual(await page.locator('#fpsBadge').textContent(), '静止');
+    const [w, h] = await canvasSize(page);
+    assert.ok(Math.abs(w / h - 16 / 9) < 0.01, `${w}×${h}`);
+    await page.mouse.up();
+    await waitForSize(page, 3200, 1800);
+    await context.close();
+  });
+
   test('/agn/ 禁用 JS 时说明和贴图可见，没有失效的按钮', async () => {
     const { context, page } = await open('/agn/', { javaScriptEnabled: false, viewport: { width: 360, height: 740 } });
     for (const text of ['这是示意动画', '由 AI 图像模型']) assert.ok(await page.getByText(text).isVisible(), text);

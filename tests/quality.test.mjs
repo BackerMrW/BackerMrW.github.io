@@ -1,0 +1,88 @@
+// 用模拟显卡检查 /agn/ 的清晰度调节
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createQuality, easeStep, fitPixels, nativeSize } from '../src/agn/quality.js';
+
+// speed：显卡每秒能画的像素；refresh：屏幕或系统的帧率上限；noise：帧率抖动
+function run({ speed, css, dpr, refresh = 60, noise = 0.04, seconds = 60 }) {
+  const native = nativeSize(...css, dpr);
+  const quality = createQuality();
+  quality.setScreen(css[0] * css[1], native[0] * native[1]);
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const changes = [];
+  let fps = 0;
+  for (let now = 0; now < seconds * 1000; now += 450) {
+    const capable = typeof speed === 'function' ? speed(now) : speed;
+    fps = Math.min(refresh, capable / quality.pixels()) * (1 + noise * (random() * 2 - 1));
+    if (quality.measure(fps, now)) changes.push(now);
+  }
+  return { share: quality.pixels() / (native[0] * native[1]), pixels: quality.pixels(), fps, changes };
+}
+
+test('原生尺寸按像素比计算，不超过显卡上限，优先用浏览器给的精确值', () => {
+  assert.deepEqual(nativeSize(2040, 1000, 1.25), [2550, 1250]);
+  assert.deepEqual(nativeSize(390, 844, 3), [1170, 2532]);
+  assert.deepEqual(nativeSize(3840, 2160, 2, 4096), [4096, 2304]);
+  assert.deepEqual(nativeSize(801, 601, 1.5, Infinity, [1201, 901]), [1201, 901]);
+  assert.deepEqual(nativeSize(800, 600, 2, Infinity, [800, 600]), [1600, 1200]); // 过期的精确值不用
+  assert.deepEqual(fitPixels([2550, 1250], 1e9), [2550, 1250]);
+  const [w, h] = fitPixels([2550, 1250], 450_000);
+  assert.ok(Math.abs(w / h - 2.04) < 0.01 && Math.abs(w * h - 450_000) < 2000);
+});
+
+test('视角缓动一秒内真正停住，目标在取整边界上也一样', () => {
+  for (const target of [22.485, 22.484999999, 22.485000001, -0.005]) {
+    let value = target - 0.9;
+    const damp = 1 - Math.exp(-8.5 / 60);
+    for (let i = 0; i < 60; i++) value += easeStep(target - value, damp);
+    const stopped = value.toFixed(6);
+    for (let i = 0; i < 600; i++) {
+      value += easeStep(target - value, damp);
+      assert.equal(value.toFixed(6), stopped);
+    }
+    assert.ok(Math.abs(value - target) < 1e-9);
+  }
+});
+
+test('强显卡几秒内升到原生并保持', () => {
+  for (const refresh of [60, 165]) {
+    const r = run({ speed: 200e6, css: [2040, 1000], dpr: 1.25, refresh });
+    assert.equal(r.share, 1);
+    assert.ok(r.changes.at(-1) < 3000, `${r.changes}`);
+  }
+});
+
+test('核显保住约 30 帧，比线上版清楚，稳定后不来回跳', () => {
+  for (const noise of [0, 0.04, 0.08]) {
+    const r = run({ speed: 14e6, css: [2040, 1000], dpr: 1.25, noise });
+    assert.ok(r.fps >= 28, `${r.fps}`);
+    assert.ok(r.pixels > 816 * 400, `${r.pixels}`);
+    assert.ok(r.changes.filter((t) => t > 30000).length <= 1, `${r.changes}`);
+  }
+});
+
+test('系统限制 30 帧时照样升到原生', () => {
+  const r = run({ speed: 200e6, css: [390, 844], dpr: 3, refresh: 30 });
+  assert.equal(r.share, 1);
+});
+
+test('瓶颈不在显卡时不白白降清晰度', () => {
+  const r = run({ speed: 200e6, css: [1280, 720], dpr: 1, refresh: 20 });
+  assert.ok(r.pixels >= 600_000, `${r.pixels}`);
+});
+
+test('用着用着变慢（发热降频）会降档，恢复后再升回', () => {
+  const css = [1280, 720];
+  const hot = run({ speed: (t) => (t < 20000 ? 60e6 : 15e6), css, dpr: 1.5 });
+  assert.ok(hot.fps >= 28 && hot.share < 0.5, JSON.stringify(hot));
+  const cooled = run({ speed: (t) => (t > 10000 && t < 20000 ? 15e6 : 90e6), css, dpr: 1.5 });
+  assert.equal(cooled.share, 1);
+});
+
+test('4K 屏配弱显卡也能动，不低于下限', () => {
+  const r = run({ speed: 14e6, css: [3840, 2160], dpr: 1 });
+  assert.ok(r.fps >= 28 && r.pixels >= 400_000, JSON.stringify(r));
+  const slow = run({ speed: 1e6, css: [1280, 720], dpr: 2 });
+  assert.equal(slow.pixels, 1280 * 720 * 0.16);
+});
