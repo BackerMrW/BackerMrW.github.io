@@ -1,0 +1,11 @@
+# 复制为 .dev.vars 后填写。密钥用 `openssl rand -hex 32` 生成。
+# astro dev 用 http://localhost:4321；wrangler dev 用 http://localhost:8787
+SITE_ORIGIN=http://localhost:4321
+MAILER=console
+MAIL_FROM=
+RESEND_API_KEY=
+BETTER_AUTH_SECRET=
+CSRF_SECRET=
+IP_SALT=
+EMAIL_SALT=
+TEST_HOOKS=0

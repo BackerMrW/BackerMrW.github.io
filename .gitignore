@@ -2,6 +2,9 @@ node_modules/
 dist/
 .astro/
 .env*
+.wrangler/
+.cloudflare/
+.dev.vars
 .DS_Store
 # 天文原片只留在本机
 *.fit
