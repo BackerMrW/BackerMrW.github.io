@@ -26,6 +26,9 @@ const description = '拖动查看活动星系核的吸积盘、尘埃环和喷�
     <meta name="theme-color" content="#020307" />
     <link rel="canonical" href={new URL('/agn/', Astro.site)} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {/* 贴图和脚本同时下载，第一张画面就能用上 */}
+    <link rel="preload" as="image" href={diskTex.src} />
+    <link rel="preload" as="image" href={sky.src} />
     <noscript>
       <style is:inline>
         /* 没有脚本时画面和按钮都不可用，只留标题和说明。选择器带 body 是为了压过后加载的 agn.css */

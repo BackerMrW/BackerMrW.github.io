@@ -4,10 +4,12 @@ import { test } from 'node:test';
 import { createQuality, easeStep, fitPixels, nativeSize } from '../src/agn/quality.js';
 
 // speed：显卡每秒能画的像素；refresh：屏幕或系统的帧率上限；noise：帧率抖动
-function run({ speed, css, dpr, refresh = 60, noise = 0.04, seconds = 60 }) {
+// learned：补静止画面时估出的速度
+function run({ speed, css, dpr, refresh = 60, noise = 0.04, seconds = 60, learned = 0 }) {
   const native = nativeSize(...css, dpr);
   const quality = createQuality();
   quality.setScreen(css[0] * css[1], native[0] * native[1]);
+  if (learned) for (let i = 0; i < 5; i++) quality.learn(learned * 0.03, 30);
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const changes = [];
@@ -53,13 +55,40 @@ test('强显卡几秒内升到原生并保持', () => {
   }
 });
 
-test('核显保住约 30 帧，比线上版清楚，稳定后不来回跳', () => {
+test('核显保住 40 帧以上，稳定后不来回跳', () => {
   for (const noise of [0, 0.04, 0.08]) {
     const r = run({ speed: 14e6, css: [2040, 1000], dpr: 1.25, noise });
-    assert.ok(r.fps >= 28, `${r.fps}`);
-    assert.ok(r.pixels > 816 * 400, `${r.pixels}`);
+    assert.ok(14e6 / r.pixels >= 40, `${r.pixels}`);
+    const hot = run({ speed: 8.7e6, css: [2040, 1000], dpr: 1.25, noise, learned: 10e6 }); // 发热时
+    assert.ok(8.7e6 / hot.pixels >= 40, `${hot.pixels}`);
     assert.ok(r.changes.filter((t) => t > 30000).length <= 1, `${r.changes}`);
   }
+});
+
+test('按补画时估出的速度起步：3 秒内最多换一次档，强显卡直接是原生', () => {
+  for (const [speed, refresh] of [[14e6, 60], [14e6, 165], [60e6, 60], [200e6, 60], [200e6, 165]]) {
+    for (const error of [0.9, 1, 1.15]) {
+      const r = run({ speed, refresh, learned: speed * error, css: [2040, 1000], dpr: 1.25 });
+      assert.ok(r.changes.filter((t) => t < 3000).length <= 1, `${speed} ${refresh} ${error}：${r.changes}`);
+      assert.ok(Math.min(refresh, speed / r.pixels) >= 38, `${speed} ${refresh} ${error}：${r.pixels}`);
+      if (speed === 200e6) assert.equal(r.changes.length, 0);
+    }
+  }
+});
+
+test('核显速度慢慢变化时，不来回换档', () => {
+  // 刷新率 165：帧率没有 60 的上限，升档条件更容易碰到
+  const r = run({ speed: (t) => 11.5e6 + 2.5e6 * Math.sin(t / 20000), refresh: 165, learned: 11.5e6, css: [2040, 1000], dpr: 1.25, seconds: 300 });
+  assert.ok(r.changes.length <= 15, `${r.changes.length}：${r.changes}`);
+});
+
+test('估低了速度，也会升上去', () => {
+  for (const refresh of [30, 60, 165]) assert.equal(run({ speed: 200e6, refresh, learned: 20e6, css: [2040, 1000], dpr: 1.25 }).share, 1, `${refresh}`);
+});
+
+test('核显被系统限到 30 帧，解除后不乱跳', () => {
+  const r = run({ speed: 14e6, refresh: 30, css: [2040, 1000], dpr: 1.25, seconds: 600 });
+  assert.ok(r.fps >= 25 && r.changes.filter((t) => t > 30000).length <= 12, JSON.stringify(r));
 });
 
 test('系统限制 30 帧时照样升到原生', () => {
@@ -69,15 +98,15 @@ test('系统限制 30 帧时照样升到原生', () => {
 
 test('瓶颈不在显卡时不白白降清晰度', () => {
   const r = run({ speed: 200e6, css: [1280, 720], dpr: 1, refresh: 20 });
-  assert.ok(r.pixels >= 600_000, `${r.pixels}`);
+  assert.equal(r.share, 1);
 });
 
 test('用着用着变慢（发热降频）会降档，恢复后再升回', () => {
   const css = [1280, 720];
   const hot = run({ speed: (t) => (t < 20000 ? 60e6 : 15e6), css, dpr: 1.5 });
-  assert.ok(hot.fps >= 28 && hot.share < 0.5, JSON.stringify(hot));
+  assert.ok(hot.fps >= 38 && hot.share < 0.5, JSON.stringify(hot));
   const cooled = run({ speed: (t) => (t > 10000 && t < 20000 ? 15e6 : 90e6), css, dpr: 1.5 });
-  assert.equal(cooled.share, 1);
+  assert.ok(cooled.share > 0.8, JSON.stringify(cooled)); // 原生约 43 帧，停在略低一点、50 帧左右也对
 });
 
 test('降过档、又被系统限到 30 帧，之后仍能升回原生', () => {
@@ -89,17 +118,17 @@ test('升档总失败时不反复试', () => {
   // 低档很快，超过 100 万像素就骤降：按低档速度估算的升档一定失败
   const speed = (now, pixels) => (pixels > 1e6 ? 14e6 : 60e6);
   const r = run({ speed, css: [1920, 1080], dpr: 2, seconds: 600 });
-  assert.ok(r.fps >= 28, JSON.stringify(r));
+  assert.ok(r.fps >= 40, JSON.stringify(r));
   const late = r.changes.filter((t) => t > 30000);
   assert.ok(late.length <= 12, `${late}`);
   const tries = late.filter((t, i) => i === 0 || t - late[i - 1] > 2000);
   assert.ok(tries.every((t, i) => i === 0 || t - tries[i - 1] >= 55000), `${late}`);
 });
 
-test('升档后只差一点到 28 帧，也按失败处理，间隔逐次加倍', () => {
+test('升档后只差一点到 40 帧，也按失败处理，间隔逐次加倍', () => {
   const css = [1280, 720];
   const total = 1280 * 720 * 4;
-  for (const [low, high] of [[30, 27.95], [30, 27], [40, 27.95], [32, 27.5]]) {
+  for (const [low, high] of [[56, 39.95], [56, 38.5], [30, 27]]) {
     const quality = createQuality();
     quality.setScreen(css[0] * css[1], total);
     const drops = [];
@@ -134,7 +163,7 @@ test('任何速度下都不出错，也不低于下限', () => {
   for (const speed of [1, 1e4, 1e6, 1e9, 1e12]) {
     for (const refresh of [24, 30, 60, 240]) {
       const r = run({ speed, refresh, css: [1920, 1080], dpr: 1 });
-      assert.ok(Number.isFinite(r.pixels) && r.pixels >= 1920 * 1080 * 0.16 - 1, JSON.stringify({ speed, refresh, ...r }));
+      assert.ok(Number.isFinite(r.pixels) && r.pixels >= 200_000 - 1, JSON.stringify({ speed, refresh, ...r }));
       if (speed >= 1e9) assert.equal(r.share, 1, `${speed} ${refresh}`);
     }
   }
@@ -142,7 +171,7 @@ test('任何速度下都不出错，也不低于下限', () => {
 
 test('4K 屏配弱显卡也能动，不低于下限', () => {
   const r = run({ speed: 14e6, css: [3840, 2160], dpr: 1 });
-  assert.ok(r.fps >= 28 && r.pixels >= 400_000, JSON.stringify(r));
+  assert.ok(r.fps >= 38 && r.pixels >= 200_000, JSON.stringify(r));
   const slow = run({ speed: 1e6, css: [1280, 720], dpr: 2 });
-  assert.equal(slow.pixels, 1280 * 720 * 0.16);
+  assert.equal(slow.pixels, 1280 * 720 * 0.1);
 });

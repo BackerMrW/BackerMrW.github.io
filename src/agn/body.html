@@ -9,7 +9,7 @@
         <a class="back-link" href="/#research" aria-label="返回首页">←</a>
         <h1 class="hud-title">活动星系核示意</h1>
       </div>
-      <span id="fpsBadge" title="当前帧率" class="mono fps-badge">-- FPS</span>
+      <span id="fpsBadge" title="当前帧率" class="mono fps-badge">载入中</span>
     </div>
     <noscript><p class="about-text">动画需要启用 JavaScript。</p></noscript>
 
@@ -48,7 +48,7 @@
     视角：自由翻滚
   </button>
   <button id="btnAutoOrbit" type="button" class="glass-panel tool-btn">
-    自动环绕：开
+    播放时环绕：开
   </button>
   <button id="btnCinema" type="button" class="glass-panel tool-btn" title="快捷键 H">
     隐藏界面
@@ -60,7 +60,10 @@
 </div>
 
 <!-- Cinema Mode Exit Button -->
-<button id="btnExitCinema" type="button" class="glass-panel tool-btn hidden">显示界面 (H)</button>
+<div id="cinemaBar" class="hidden">
+  <button type="button" id="btnPlayCinema" class="glass-panel tool-btn play-btn" data-play disabled><svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a.8.8 0 0 0 1.2.7l10.4-6.5a.8.8 0 0 0 0-1.4L9.2 4.8A.8.8 0 0 0 8 5.5z"/></svg><svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span>载入中…</span></button>
+  <button id="btnExitCinema" type="button" class="glass-panel tool-btn">显示界面 (H)</button>
+</div>
 
 <!-- Right Collapsible Physics Parameter Drawer -->
 <aside id="controlPanel" class="control-panel glass-panel hud-layer hidden">
@@ -167,8 +170,7 @@
   </div>
 
   <div class="panel-footer">
-    <button id="btnPlayPause" type="button" class="btn-action btn-primary">暂停演化</button>
-    <button id="btnResetView" type="button" class="btn-action btn-secondary">重置视角</button>
+    <button id="btnResetView" type="button" class="btn-action btn-secondary">恢复默认</button>
   </div>
 </aside>
 
@@ -176,16 +178,17 @@
 <div class="bottom-dock hud-layer">
   <div class="glass-panel dock-inner">
     <div class="dock-top-row">
+      <button id="btnPlay" type="button" class="play-btn play-main" data-play disabled><svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a.8.8 0 0 0 1.2.7l10.4-6.5a.8.8 0 0 0 0-1.4L9.2 4.8A.8.8 0 0 0 8 5.5z"/></svg><svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span>载入中…</span></button>
+      <div class="mobile-actions">
+        <button id="btnAboutMobile" type="button" class="preset-btn" style="color: #fde68a; border-color: rgba(251,191,36,0.45);">说明</button>
+        <button id="btnToggleControlsMobile" type="button" class="preset-btn" style="color: #bae6fd; border-color: rgba(56,189,248,0.45);">参数</button>
+      </div>
       <div class="preset-row">
         <button type="button" data-theta="6" data-dist="28" class="preset-btn">耀变体 6°</button>
         <button type="button" data-theta="34" data-dist="28" class="preset-btn">类星体 34°</button>
         <button type="button" data-theta="74" data-dist="42" class="preset-btn active">强透镜 74°</button>
         <button type="button" data-theta="88" data-dist="46" class="preset-btn">塞弗特 2 型 88°</button>
         <button type="button" data-theta="80" data-dist="86" class="preset-btn">全景喷流 80°</button>
-      </div>
-      <div class="mobile-actions">
-        <button id="btnAboutMobile" type="button" class="preset-btn" style="color: #fde68a; border-color: rgba(251,191,36,0.45);">说明</button>
-        <button id="btnToggleControlsMobile" type="button" class="preset-btn" style="color: #bae6fd; border-color: rgba(56,189,248,0.45);">参数</button>
       </div>
     </div>
 
@@ -225,7 +228,7 @@
     <div class="about-text">
       <p>这是示意动画，不是数值模拟，也不是观测数据。</p>
       <p>光线弯曲按史瓦西度规近似计算，自旋造成的偏折是附加的近似项。吸积盘亮度、喷流、尘埃环和电离锥按常见图像绘制，尺寸没有按真实比例。</p>
-      <p id="aboutSharpness">画面会匹配你屏幕的分辨率。设备较慢时，播放和拖动中会自动降低清晰度，暂停后恢复。</p>
+      <p id="aboutSharpness">静止时画面最清晰。播放和拖动时，部分设备会降低清晰度来保持流畅，停下后恢复。</p>
       <p>下面两张贴图由 AI 图像模型 Nano Banana 生成。</p>
     </div>
     <div class="modal-grid">
