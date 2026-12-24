@@ -29,11 +29,11 @@ export function fitPixels([width, height], pixels) {
 
 // 缓动一步：还差 gap 时走多少。够近就一步到位，否则会无限逼近，永远算不上停稳
 export function easeStep(gap, damp) {
-  return Math.abs(gap) < 0.005 ? gap : gap * damp;
+  return Math.abs(gap) < 0.02 ? gap : gap * damp;
 }
 
-export function createQuality() {
-  let budget = START_PIXELS;
+export function createQuality(startPixels = START_PIXELS) {
+  let budget = startPixels;
   let floor = 0;
   let limit = Infinity;
   let speed = 0;

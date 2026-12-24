@@ -1,3 +1,8 @@
+// 同一套场景编译成几个程序，由文件开头的 #define 决定：
+//   都没有   整个画面一次算完
+//   RAYS     只追光线，记下每个像素碰到吸积盘的位置、最后射向哪片天空
+//   VOLUME   只算发光的气体、喷流和尘埃。它们本来就柔和，低分辨率即可
+//   COMPOSE  用上面两份结果拼出画面，不再追光线
 precision highp float;
 
 varying vec2 vUv;
@@ -20,6 +25,17 @@ uniform int uBand;
 
 uniform sampler2D uDiskTex;
 uniform sampler2D uSkyTex;
+
+#ifdef COMPOSE
+uniform float uPhi; // 相机方位角。光路是在 0 度时记下的，整体绕转轴转过去就是现在的
+uniform sampler2D uRays0; // 第 1 次穿过盘面：半径、方位角、朝向我们的速度分量；w 是射向天空的极角，-1 表示落进视界
+uniform sampler2D uRays1; // 第 2 次；w 是射向天空的方位角
+uniform sampler2D uRays2; // 第 3 次；w 的整数部分是光子环左右位置（0–255），小数部分是亮度
+uniform sampler2D uVolume0; // 第一次碰到盘面之前的气体的光；a 是这段尘埃的透过率
+uniform sampler2D uVolume1; // 第一次和第二次之间的；a 是全程尘埃的透过率
+uniform sampler2D uVolume2; // 第二次之后的；a 为 1 表示这条光线落进了视界
+uniform vec2 uVolumeSize;
+#endif
 
 const float PI = 3.14159265359;
 const float TWO_PI = 6.28318530718;
@@ -105,9 +121,7 @@ vec3 sampleDiskTexture(float r, float phi, float rIn, float rOut) {
   return mix(procCol, texCol2, uTexBlend);
 }
 
-vec3 sampleBackground(vec3 dir) {
-  float theta = acos(clamp(dir.y, -1.0, 1.0));
-  float phi = atan(dir.z, dir.x);
+vec3 sampleBackground(float theta, float phi) {
   vec2 uv = vec2(fract(phi / TWO_PI + 0.5), clamp(theta / PI, 0.002, 0.998));
   vec3 sky = pow(texture2D(uSkyTex, uv).rgb, vec3(2.2));
   if (uBand == 2) return sky * 0.05;
@@ -116,11 +130,8 @@ vec3 sampleBackground(vec3 dir) {
 }
 
 // --- Relativistic Accretion Disk Emission (Novikov-Thorne + Liouville Beaming + Doppler Shift) ---
-vec4 evalAccretionDisk(vec3 pos, vec3 rayDir, float rIn, float rOut) {
-  float r = length(pos.xz);
-  if (r < rIn || r > rOut) return vec4(0.0);
-
-  float phi = atan(pos.z, pos.x);
+// proj：盘面转动方向与视线反方向夹角的余弦
+vec4 diskEmission(float r, float phi, float proj, float rIn, float rOut) {
   float rNorm = (r - rIn) / (rOut - rIn);
 
   float ntInner = pow(max(1.0 - sqrt(rIn / max(r, rIn + 0.001)), 0.0), 0.25);
@@ -128,10 +139,9 @@ vec4 evalAccretionDisk(vec3 pos, vec3 rayDir, float rIn, float rOut) {
   float outerFade = 1.0 - smoothstep(rOut * 0.62, rOut, r);
   float radialProfile = (0.30 + 1.62 * ntInner) * pow(rIn / max(r, rIn), 0.76) * innerFade * outerFade;
 
-  vec3 velDir = normalize(vec3(-pos.z, 0.0, pos.x));
   float beta = clamp(1.0 / sqrt(max(r - 0.5 * RS, 1.04)), 0.0, 0.80);
   float gamma = inversesqrt(max(1.0 - beta * beta, 0.04));
-  float betaProj = dot(velDir, -rayDir) * beta;
+  float betaProj = proj * beta;
 
   float gravRedshift = sqrt(max(1.0 - RS / max(r, RS + 0.02), 0.04));
   float gFactor = gravRedshift / max(gamma * (1.0 - betaProj), 0.14);
@@ -161,6 +171,13 @@ vec4 evalAccretionDisk(vec3 pos, vec3 rayDir, float rIn, float rOut) {
 
   float alpha = clamp((texLum * 1.38 + 0.24) * innerFade * outerFade * 0.93, 0.0, 0.96);
   return vec4(col, alpha);
+}
+
+// 穿过盘面处的半径、方位角、转动方向与视线的夹角余弦；不在盘的范围内时半径为 0
+vec3 diskHit(vec3 pos, vec3 rayDir, float rIn, float rOut) {
+  float r = length(pos.xz);
+  if (r < rIn || r > rOut) return vec3(0.0);
+  return vec3(r, atan(pos.z, pos.x), dot(normalize(vec3(-pos.z, 0.0, pos.x)), -rayDir));
 }
 
 // --- Volumetric Flared Disk Atmosphere & Relativistic X-Ray Corona ---
@@ -324,6 +341,73 @@ vec3 evalRelativisticJet(vec3 p, vec3 rayDir) {
   return jetCol * totalIntensity;
 }
 
+vec3 photonRing(float glow, float side) {
+  vec3 col = (uBand == 2) ? vec3(1.0, 0.68, 0.24) : mix(vec3(1.0, 0.72, 0.42), vec3(0.82, 0.93, 1.0), side);
+  return col * glow * 0.55 * mix(1.0, 0.55 + 1.15 * side, uDoppler);
+}
+
+// Soft-knee HDR encoding into 8-bit RGBA framebuffer (preserves highlights up to ~12.0 for Pass 2 Bloom!)
+vec4 encodeHDR(vec3 light) {
+  // Store normalized HDR excess luminance in alpha channel for crisp optical bloom extraction
+  float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
+  return vec4(clamp(light / (vec3(1.0) + light * 0.18), 0.0, 1.0), clamp((lum - 0.75) / 4.5, 0.0, 1.0));
+}
+
+#ifdef COMPOSE
+void main() {
+  vec2 uv = gl_FragCoord.xy / uResolution;
+  vec4 rays0 = texture2D(uRays0, uv);
+  vec4 rays1 = texture2D(uRays1, uv);
+  vec4 rays2 = texture2D(uRays2, uv);
+  bool hitHorizon = rays0.w < 0.0;
+
+  // 放大低分辨率的气体。视界边缘两侧差别很大，只取和这个像素同一侧的点，否则边缘会有锯齿
+  vec2 p = uv * uVolumeSize - 0.5;
+  vec2 f = fract(p);
+  vec4 front = vec4(0.0), middle = vec4(0.0), back = vec4(0.0);
+  float total = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec2 corner = vec2(i == 1 || i == 3 ? 1.0 : 0.0, i > 1 ? 1.0 : 0.0);
+    vec2 at = (floor(p) + 0.5 + corner) / uVolumeSize;
+    vec2 near = mix(1.0 - f, f, corner);
+    vec4 b = texture2D(uVolume2, at);
+    float w = near.x * near.y * ((b.a > 0.5) == hitHorizon ? 1.0 : 1e-4) + 1e-6;
+    front += w * texture2D(uVolume0, at);
+    middle += w * texture2D(uVolume1, at);
+    back += w * b;
+    total += w;
+  }
+  front /= total;
+  middle /= total;
+  back /= total;
+  float dust = middle.a;
+
+  float rHorizon = 1.0 + sqrt(max(1.0 - uSpin * uSpin, 0.001));
+  float rDiskIn = max(uIsco, rHorizon + 0.16);
+  float rDiskOut = 15.8;
+  vec3 light = front.rgb;
+  float transmittance = 1.0; // 只算盘面的遮挡
+  if (rays0.x > 0.0) {
+    vec4 disk = diskEmission(rays0.x, rays0.y - uPhi, rays0.z, rDiskIn, rDiskOut);
+    light += front.a * disk.rgb;
+    transmittance *= 1.0 - disk.a * 0.84;
+  }
+  light += transmittance * middle.rgb;
+  if (rays1.x > 0.0) {
+    vec4 disk = diskEmission(rays1.x, rays1.y - uPhi, rays1.z, rDiskIn, rDiskOut);
+    light += transmittance * dust * disk.rgb;
+    transmittance *= 1.0 - disk.a * 0.84;
+  }
+  light += transmittance * back.rgb;
+  if (rays2.x > 0.0) {
+    vec4 disk = diskEmission(rays2.x, rays2.y - uPhi, rays2.z, rDiskIn, rDiskOut);
+    light += transmittance * dust * disk.rgb;
+    transmittance *= 1.0 - disk.a * 0.84;
+  }
+  if (!hitHorizon) light += transmittance * dust * (sampleBackground(rays0.w, rays1.w - uPhi) + photonRing(fract(rays2.w), floor(rays2.w) / 255.0));
+  gl_FragColor = encodeHDR(light);
+}
+#else
 void main() {
   vec2 ndc = (gl_FragCoord.xy - 0.5 * uResolution) / min(uResolution.x, uResolution.y);
   float fov = 0.85;
@@ -342,6 +426,16 @@ void main() {
   bool hitHorizon = false;
   float minR = 1000.0;
   float minRSign = 0.0;
+  int hitCount = 0; // 穿过盘面的次数，只有 RAYS 和 VOLUME 用
+#ifdef RAYS
+  vec3 hits[3];
+  hits[0] = hits[1] = hits[2] = vec3(0.0);
+#endif
+#ifdef VOLUME
+  // 分段记下光和尘埃的透过率，盘面的遮挡留给拼合时按原生分辨率算
+  vec4 front = vec4(0.0);
+  vec3 middle = vec3(0.0);
+#endif
 
   float maxEscapeR = max(145.0, length(uCamPos) + 30.0);
   float jetConeSlope = uTanPrecess + 0.36;
@@ -388,13 +482,30 @@ void main() {
     if ((prevPos.y > 0.0 && nextPos.y <= 0.0) || (prevPos.y < 0.0 && nextPos.y >= 0.0)) {
       float frac = abs(prevPos.y) / max(abs(prevPos.y - nextPos.y), 1e-5);
       vec3 hitPos = mix(prevPos, nextPos, frac);
-      vec4 diskSample = evalAccretionDisk(hitPos, nextDir, rDiskIn, rDiskOut);
+      vec3 hit = diskHit(hitPos, nextDir, rDiskIn, rDiskOut);
+#ifdef RAYS
+      if (hit.x > 0.0) {
+        if (hitCount == 0) hits[0] = hit;
+        else if (hitCount == 1) hits[1] = hit;
+        else if (hitCount == 2) hits[2] = hit;
+        hitCount++;
+      }
+#elif defined(VOLUME)
+      if (hit.x > 0.0) {
+        if (hitCount == 0) front = vec4(accumLight, transmittance);
+        else if (hitCount == 1) middle = accumLight - front.rgb;
+        hitCount++;
+      }
+#else
+      vec4 diskSample = hit.x > 0.0 ? diskEmission(hit.x, hit.y, hit.z, rDiskIn, rDiskOut) : vec4(0.0);
       if (diskSample.a > 0.001) {
         accumLight += transmittance * diskSample.rgb;
         transmittance *= (1.0 - diskSample.a * 0.84);
       }
+#endif
     }
 
+#ifndef RAYS
     // 2. Volumetric Disk Atmosphere & Hot X-Ray Corona
     if (r < 16.0 && ay < 4.8) {
       accumLight += transmittance * evalDiskAtmosphereAndCorona(pos, nextDir, rDiskIn) * stepSize;
@@ -426,30 +537,37 @@ void main() {
         transmittance *= absorb;
       }
     }
+#endif
 
     pos = nextPos;
     rayDir = nextDir;
     if (transmittance < 0.015) break;
   }
 
-  if (!hitHorizon && transmittance > 0.01) {
-    accumLight += transmittance * sampleBackground(rayDir);
-  }
+#ifdef VOLUME
+  if (hitCount == 0) front = vec4(accumLight, transmittance);
+  if (hitCount < 2) middle = accumLight - front.rgb;
+  gl_FragData[0] = front;
+  gl_FragData[1] = vec4(middle, transmittance);
+  gl_FragData[2] = vec4(accumLight - front.rgb - middle, hitHorizon ? 1.0 : 0.0);
+#else
+  float skyTheta = acos(clamp(rayDir.y, -1.0, 1.0));
+  float skyPhi = atan(rayDir.z, rayDir.x);
 
   // Asymmetric Kerr Photon Ring (n >= 2 higher-order lensed crescent brighter on approaching side)
   float photonSphere = 1.5 * RS * (1.0 - 0.11 * uSpin * max(minRSign, 0.0));
   float ringDist = abs(minR - photonSphere);
-  if (!hitHorizon && ringDist < 0.34) {
-    float asymBoost = mix(1.0, 0.55 + 1.15 * clamp(minRSign * 0.5 + 0.5, 0.0, 1.0), uDoppler);
-    float ringGlow = exp(-ringDist * 15.5) * transmittance * 0.55 * asymBoost;
-    vec3 ringCol = (uBand == 2) ? vec3(1.0, 0.68, 0.24) : mix(vec3(1.0, 0.72, 0.42), vec3(0.82, 0.93, 1.0), clamp(minRSign * 0.5 + 0.5, 0.0, 1.0));
-    accumLight += ringCol * ringGlow;
-  }
+  float ringGlow = ringDist < 0.34 ? exp(-ringDist * 15.5) : 0.0;
+  float ringSide = clamp(minRSign * 0.5 + 0.5, 0.0, 1.0);
 
-  // Soft-knee HDR encoding into 8-bit RGBA framebuffer (preserves highlights up to ~12.0 for Pass 2 Bloom!)
-  vec3 hdrEncoded = accumLight / (vec3(1.0) + accumLight * 0.18);
-  // Store normalized HDR excess luminance in alpha channel for crisp optical bloom extraction
-  float lum = dot(accumLight, vec3(0.2126, 0.7152, 0.0722));
-  float bloomMask = clamp((lum - 0.75) / 4.5, 0.0, 1.0);
-  gl_FragColor = vec4(clamp(hdrEncoded, 0.0, 1.0), bloomMask);
+#ifdef RAYS
+  gl_FragData[0] = vec4(hits[0], hitHorizon ? -1.0 : skyTheta);
+  gl_FragData[1] = vec4(hits[1], skyPhi);
+  gl_FragData[2] = vec4(hits[2], floor(ringSide * 255.0) + min(ringGlow, 0.999));
+#else
+  if (!hitHorizon) accumLight += transmittance * (sampleBackground(skyTheta, skyPhi) + photonRing(ringGlow, ringSide));
+  gl_FragColor = encodeHDR(accumLight);
+#endif
+#endif
 }
+#endif

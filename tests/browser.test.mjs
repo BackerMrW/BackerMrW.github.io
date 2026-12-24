@@ -424,15 +424,99 @@ describe('其他页面', () => {
     await context.close();
   });
 
+  // 画图都很快的显卡。记下每次画到页面上时的画布宽度，以及用的是不是存好的光路
+  const fastGpu = () => {
+    window.frames = [];
+    const proto = WebGLRenderingContext.prototype;
+    const { bindFramebuffer, getUniformLocation, uniform1f } = proto;
+    let toScreen = true;
+    let phi = null; // 只有按存好的光路画时才传 uPhi
+    let cached = false;
+    proto.bindFramebuffer = function (target, fb) { toScreen = !fb; return bindFramebuffer.call(this, target, fb); };
+    proto.getUniformLocation = function (p, n) { const l = getUniformLocation.call(this, p, n); if (n === 'uPhi' && l) phi = l; return l; };
+    proto.uniform1f = function (l, v) { if (l && l === phi) cached = true; return uniform1f.call(this, l, v); };
+    proto.drawArrays = function () {
+      if (!toScreen) return;
+      window.frames.push(`${this.canvas.width} ${cached ? '存好的' : '逐帧'}`);
+      cached = false;
+    };
+  };
+
+  test('/agn/ 播放时用存好的光路按原生分辨率画，只在视角变化时重新存', async () => {
+    const { context, page, errors } = await open('/agn/', { viewport: { width: 1200, height: 700 }, deviceScaleFactor: 2, init: fastGpu });
+    const slide = (id, value) => page.evaluate(([id, value]) => { const s = document.getElementById(id); s.value = value; s.dispatchEvent(new Event('input')); window.frames = []; }, [id, value]);
+    const settled = () => page.waitForFunction(() => window.frames.length > 3 && window.frames.slice(-3).every((f) => f === '2400 存好的'));
+    await clickPlay(page);
+    await settled();
+    for (const [id, value] of [['jetSlider', '0.2'], ['torusSlider', '0.1'], ['dopplerSlider', '0'], ['speedSlider', '2']]) {
+      await slide(id, value);
+      await page.waitForFunction(() => window.frames.length > 5);
+      assert.deepEqual(await page.evaluate(() => [...new Set(window.frames)]), ['2400 存好的'], id);
+    }
+    assert.match(await page.locator('#fpsBadge').textContent(), /FPS$/);
+    for (const [id, value] of [['thetaSlider', '34'], ['spinSlider', '0'], ['rollSlider', '170'], ['rollSlider', '-170']]) { // 滚转跨过 180 度也要能恢复
+      await slide(id, value);
+      await page.waitForFunction(() => window.frames.some((f) => f.endsWith('逐帧')));
+      await settled();
+    }
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  for (const [name, breakIt] of [
+    ['不支持浮点贴图', "const { getExtension } = proto; proto.getExtension = function (n) { return n === 'WEBGL_color_buffer_float' ? null : getExtension.call(this, n); };"],
+    ['存光路的着色器编译失败', "const { shaderSource } = proto; proto.shaderSource = function (s, t) { return shaderSource.call(this, s, t.includes('#define RAYS') ? 'x' : t); };"],
+    ['存光路的显存不够', "const { texImage2D, checkFramebufferStatus } = proto; let big = false; proto.texImage2D = function (...a) { if (a.length === 9 && a[8] === null) big = a[7] === 0x1406; return texImage2D.apply(this, a); }; proto.checkFramebufferStatus = function (t) { return big ? 0 : checkFramebufferStatus.call(this, t); };"],
+  ]) {
+    test(`/agn/ ${name}：退回逐帧全算，照常播放和补清`, async () => {
+      const { context, page, errors } = await open('/agn/', { viewport: { width: 1200, height: 700 }, deviceScaleFactor: 2, init: `(${fastGpu})(); { const proto = WebGLRenderingContext.prototype; ${breakIt} }` });
+      await clickPlay(page);
+      await page.waitForFunction(() => Number(document.getElementById('phiSlider').value) > 3 && /FPS/.test(document.getElementById('fpsBadge').textContent));
+      assert.ok(await page.evaluate(() => window.frames.every((f) => f.endsWith('逐帧'))));
+      await page.evaluate(() => document.getElementById('btnPlay').click());
+      await waitForSize(page, 2400, 1400);
+      assert.ok(await page.locator('#webglError').isHidden());
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('/agn/ 存好的光路画出来和全清晰画面一致', async () => {
+    const { context, page, errors } = await open('/agn/', { viewport: { width: 320, height: 240 }, init: () => {
+      const { getContext } = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function (type, options) { return getContext.call(this, type, type === 'webgl' ? { ...options, preserveDrawingBuffer: true } : options); };
+    } });
+    await clickPlay(page);
+    await page.waitForFunction(() => Number(document.getElementById('phiSlider').value) > 1 && document.getElementById('glCanvas').width === 320, null, { timeout: 90000 });
+    const [playing, still] = await page.evaluate(async () => {
+      const canvas = document.getElementById('glCanvas');
+      const badge = document.getElementById('fpsBadge');
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      await frame();
+      document.getElementById('btnPlay').click(); // 停在刚画完的这一帧
+      const shot = canvas.toDataURL();
+      while (!badge.title.startsWith('画面静止')) await frame();
+      return [shot, canvas.toDataURL()];
+    });
+    const [a, b] = await Promise.all([playing, still].map((url) => sharp(Buffer.from(url.split(',')[1], 'base64')).removeAlpha().raw().toBuffer()));
+    assert.equal(a.length, b.length);
+    const mean = a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+    const light = b.reduce((sum, v) => sum + v, 0) / b.length;
+    assert.ok(light > 20, `画面太黑：${light}`);
+    assert.ok(mean < 1, `平均差 ${mean}`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   for (const [name, delay] of [['晚到', 4000], ['加载失败', null]]) {
     test(`/agn/ 贴图${name}：先用替代画面，全程不变糊`, async () => {
       const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
       await context.addInitScript(recordFrames);
       await context.addInitScript(() => {
         const { uniform1f, getUniformLocation } = WebGLRenderingContext.prototype;
-        let blend;
-        WebGLRenderingContext.prototype.getUniformLocation = function (p, n) { const l = getUniformLocation.call(this, p, n); if (n === 'uTexBlend') blend = l; return l; };
-        WebGLRenderingContext.prototype.uniform1f = function (l, v) { if (l === blend) window.blend = v; return uniform1f.call(this, l, v); };
+        const blend = new Set(); // 几个着色器程序各有一个
+        WebGLRenderingContext.prototype.getUniformLocation = function (p, n) { const l = getUniformLocation.call(this, p, n); if (n === 'uTexBlend') blend.add(l); return l; };
+        WebGLRenderingContext.prototype.uniform1f = function (l, v) { if (blend.has(l)) window.blend = v; return uniform1f.call(this, l, v); };
       });
       const page = await context.newPage();
       await page.route(/\.webp/, async (route) => {
@@ -558,8 +642,11 @@ describe('其他页面', () => {
     const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: slowGpu });
     await waitForSize(page, 3200, 1800);
     await page.evaluate(() => { window.draws = 0; WebGLRenderingContext.prototype.drawArrays = () => { window.draws++; }; });
-    await page.waitForTimeout(400);
-    assert.equal(await page.evaluate(() => window.draws), 0);
+    await page.waitForFunction(() => { // 后台存完光路就停
+      const before = window.last;
+      window.last = window.draws;
+      return before === window.draws;
+    }, null, { polling: 400 });
     await page.mouse.move(800, 400);
     await page.mouse.down();
     await page.mouse.move(900, 420, { steps: 5 });
