@@ -517,11 +517,12 @@ function start() {
   });
 
   let justPaused = false; // 刚点暂停：尽快转完剩下的视角，一停就补清晰画面，不用再等
+  let pausedAt = null;
   let pausedGoal = null; // 暂停时要停在的画面，之后又有操作就不算刚暂停
   function setPaused(on) {
     state.paused = on;
     justPaused = on;
-    pausedGoal = null;
+    pausedAt = pausedGoal = null;
     if (on && state.autoOrbit) state.targetPhi = state.phi; // 自动环绕立刻停住，不再滑行
     document.getElementById('btnPlayPause').textContent = on ? '继续演化' : '暂停演化';
   }
@@ -632,6 +633,13 @@ function start() {
     gl.disable(gl.SCISSOR_TEST);
   }
 
+  // 等上一块真正画完再发下一块。不等的话指令会在慢显卡上积压，拖动时要等积压清完才有反应
+  const onePixel = new Uint8Array(4);
+  function waitForGpu() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, onePixel);
+  }
+
   // 把 FBO 加上光晕画到页面上
   function drawPost() {
     // --- PASS 2: Multi-Scale Physical Optical Bloom + ACES Tone Mapping ---
@@ -660,7 +668,8 @@ function start() {
       }
     }
 
-    const damp = 1.0 - Math.exp(-(justPaused ? 30 : 8.5) * dt);
+    if (justPaused) pausedAt ??= now;
+    const damp = justPaused && now - pausedAt > 300 ? 1 : 1.0 - Math.exp(-(justPaused ? 30 : 8.5) * dt);
     state.theta += easeStep(state.targetTheta - state.theta, damp);
     state.dist  += easeStep(state.targetDist - state.dist, damp);
 
@@ -685,7 +694,7 @@ function start() {
     }
     if (screen.join() !== lastScreen) { // 旧尺寸下的帧率不能用来评价新尺寸
       lastScreen = screen.join();
-      restartMeasure(now, 200);
+      restartMeasure(now, 400);
     }
     const key = viewKey(screen, [state.theta, state.phi, state.roll, state.dist]);
     const moved = key !== view;
@@ -706,6 +715,7 @@ function start() {
           return next();
         }
       }
+      if (filledRows > 0) waitForGpu();
       const rows = Math.max(16, Math.ceil(quality.tilePixels(fboW * fboH) / fboW));
       drawScene(filledRows, rows);
       filledRows += rows;

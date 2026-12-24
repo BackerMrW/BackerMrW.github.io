@@ -86,6 +86,7 @@ export function createQuality() {
           return change(last.drawn);
         }
         limitedByPixels = true;
+        if (speed > last.fps * last.drawn * 2) holdUntil = 0; // 快了一倍多，刚才只是卡了一下（如刚打开时），不用等
       } else if (last) {
         if (fps < Math.min(LOW_FPS, last.fps * 0.93)) { // 升档后变慢，退回；下次隔更久、升得更少
           limitedByPixels = true;

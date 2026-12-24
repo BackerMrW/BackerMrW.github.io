@@ -114,6 +114,12 @@ test('升档后只差一点到 28 帧，也按失败处理，间隔逐次加倍'
   }
 });
 
+test('刚打开时卡一下，5 秒内仍到原生', () => {
+  const r = run({ speed: (t) => (t < 400 ? 3e6 : 200e6), css: [2040, 1000], dpr: 1.25 });
+  assert.equal(r.share, 1);
+  assert.ok(r.changes.length > 1 && r.changes.at(-1) < 4000, `${r.changes}`);
+});
+
 test('刚升到原生时偶然卡一下，几秒后就恢复', () => {
   const r = run({ speed: (t) => (t > 4000 && t < 4400 ? 20e6 : 200e6), css: [2040, 1000], dpr: 1.25 });
   assert.equal(r.share, 1);
