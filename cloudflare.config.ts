@@ -9,8 +9,8 @@ export default {
     assets: {
       notFoundHandling: '404-page',
       // 浏览器导航请求（Sec-Fetch-Mode: navigate）未命中静态资源时，assets 层会直接回 404 页、
-      // 不进 Worker；动态路由必须先交给 Worker。首页 '/' 要先查登录（src/worker.ts）。
-      runWorkerFirst: ['/', '/auth/*', '/account', '/account/*', '/admin', '/admin/*', '/api/*'],
+      // 不进 Worker；动态路由必须先交给 Worker。'/' 和 '/agn/' 要先查登录（src/worker.ts）。
+      runWorkerFirst: ['/', '/agn/', '/auth/*', '/account', '/account/*', '/admin', '/admin/*', '/api/*'],
     },
     env: {
       DB: {
