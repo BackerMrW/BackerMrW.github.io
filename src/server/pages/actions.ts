@@ -122,11 +122,18 @@ export async function submit(
           "UPDATE accounts SET password=?,updated_at=? WHERE user_id=? AND provider_id='credential'",
         )
         .bind(hash, Date.now(), id);
-    const deleteOthers = () =>
-      db.prepare('DELETE FROM sessions WHERE user_id=? AND id<>?').bind(user!, locals.session!.id);
     switch (intent) {
-      case 'logout_others':
-        await deleteOthers().run();
+      case 'logout_others': {
+        // 两处同时提交时，先执行的会让另一处失效；失效的那处不能再删别人，否则两边都会退出
+        const sid = locals.session!.id,
+          alive = 'SELECT 1 FROM sessions WHERE id=? AND expires_at>?';
+        const [, self] = await db.batch([
+          db
+            .prepare(`DELETE FROM sessions WHERE user_id=? AND id<>? AND EXISTS(${alive})`)
+            .bind(user!, sid, sid, Date.now()),
+          db.prepare(alive).bind(sid, Date.now()),
+        ]);
+        if (!self!.results.length) return redirect(withNext('/auth/login', '/account'));
         await writeAudit(db, {
           event: 'logged_out',
           actorUserId: user,
@@ -134,6 +141,7 @@ export async function submit(
           meta: { scope: 'others' },
         });
         return redirect('/account?notice=others_logged_out');
+      }
       case 'nickname':
         await db
           .prepare('UPDATE users SET name=?,updated_at=? WHERE id=?')
@@ -147,7 +155,9 @@ export async function submit(
           return fail(401, '当前密码不正确。', { currentPassword: '当前密码不正确。' });
         await db.batch([
           update(user!, await hashPassword(newPassword)),
-          deleteOthers(),
+          db
+            .prepare('DELETE FROM sessions WHERE user_id=? AND id<>?')
+            .bind(user!, locals.session!.id),
           db
             .prepare(
               "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL",

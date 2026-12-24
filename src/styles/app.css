@@ -326,6 +326,7 @@
 }
 .me h1 {
   margin: 0;
+  overflow-x: clip; /* 有些文字整串算一个字，没法换行 */
   overflow-wrap: anywhere;
 }
 .me p {

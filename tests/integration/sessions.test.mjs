@@ -39,6 +39,19 @@ test('退出其他登录只影响自己的其他会话', async (t) => {
   assert.equal(limit.duration, 3600000);
 });
 
+test('两处同时退出其他登录：后执行的一处已失效，不能再删先执行的', async (t) => {
+  const { base, a, b } = await setup(t);
+  await member(a, base);
+  const [{ id }] = sql('SELECT id FROM sessions');
+  await login(b);
+  // 限流计数在鉴权之后、删除之前写入，借它让 a 恰好在这中间失效
+  sql(`CREATE TRIGGER race AFTER INSERT ON rate_limits WHEN NEW.key LIKE 'logout_others:%'
+    BEGIN DELETE FROM sessions WHERE id='${id}'; END`);
+  await moved(a.post('/account', others), '/auth/login?next=%2Faccount');
+  assert.equal((await b.get('/account')).status, 200);
+  assert.equal(sql("SELECT count(*) AS n FROM audit_logs WHERE event='logged_out'")[0].n, 0);
+});
+
 test('登录列表排除过期会话，当前登录最早时仍排在前五条之首', async (t) => {
   const { base, a } = await setup(t);
   await member(a, base);
