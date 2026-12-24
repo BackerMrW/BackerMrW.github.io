@@ -14,7 +14,7 @@ export default {
       DB: {
         type: 'd1',
         name: 'backermrw',
-        id: '00000000-0000-0000-0000-000000000000',
+        id: '74d6df57-7ffe-4924-8469-41784d54b841',
       },
       ASSETS: { type: 'assets' },
       SITE_ORIGIN: { type: 'text', value: 'https://backermrw.com' },

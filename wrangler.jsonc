@@ -16,8 +16,7 @@
     {
       "binding": "DB",
       "database_name": "backermrw",
-      // 本地开发可用全零 id；部署前替换为 `wrangler d1 create backermrw` 输出的真实 id
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "74d6df57-7ffe-4924-8469-41784d54b841",
       "migrations_dir": "migrations"
     }
   ],
