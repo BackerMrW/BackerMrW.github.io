@@ -56,12 +56,16 @@ test('内容入口；开放注册时管理员也没有「管理邀请」', async
 
 test('360px：最长昵称、错误提示和展开的改密表单都不撑破页面', async () => {
   const { http, cookies } = await createUser(base, { ip, tag: 'long' });
-  await http.post('/account', { intent: 'nickname', nickname: 'W'.repeat(32) });
   const page = await open(cookies);
-  await page.click('summary');
-  await page.fill('#nickname', '  x  ');
   const width = () => page.evaluate(() => document.documentElement.scrollWidth);
-  assert.equal(await width(), 360);
+  // 后两个昵称整串都算一个字，头像会原样显示
+  for (const nickname of ['W'.repeat(32), Array(16).fill('👩').join('\u200d'), 'a' + '\u0301'.repeat(31)]) {
+    assert.equal((await http.post('/account', { intent: 'nickname', nickname })).status, 303);
+    await page.reload();
+    await page.click('summary');
+    assert.equal(await width(), 360, nickname);
+  }
+  await page.fill('#nickname', '  x  ');
   await Promise.all([page.waitForNavigation(), page.click('main button:has-text("保存昵称")')]);
   assert.equal(await page.getAttribute('#nickname', 'aria-invalid'), 'true');
   assert.equal(await width(), 360);
