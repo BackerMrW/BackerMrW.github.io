@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, afterEach, before, describe, test } from 'node:test';
 import { chromium } from 'playwright-core';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
@@ -154,9 +154,13 @@ describe('首页', { concurrency: 4 }, () => {
   });
 });
 
-describe('其他页面', { concurrency: 4 }, () => {
+// 逐个执行：各页面共用一个渲染进程，没有显卡时并行会互相卡死
+describe('其他页面', () => {
+  // 失败的测试走不到自己的 close，留着的页面会拖住后面的测试
+  afterEach(() => Promise.all(browser.contexts().map((c) => c.close())));
+
   test('/agn/ 标题如实，说明贴图来源，能返回首页', async () => {
-    const { context, page } = await open('/agn/');
+    const { context, page } = await open('/agn/', { init: skipDrawing });
     assert.equal(await page.innerText('h1'), '活动星系核示意');
     assert.doesNotMatch(await page.content(), /GRMHD/);
     assert.match(await page.locator('#aboutModal').textContent(), /不是数值模拟[\s\S]*AI 图像模型/);
@@ -187,7 +191,7 @@ describe('其他页面', { concurrency: 4 }, () => {
 
   test('/agn/ 能画出画面，WebGL 丢失后显示提示', async () => {
     const { context, page, errors } = await open('/agn/', { viewport: { width: 320, height: 240 } });
-    await page.waitForFunction(() => /\d+ FPS/.test(document.getElementById('fpsBadge').textContent), null, { timeout: 30000 });
+    await page.waitForFunction(() => /\d+ FPS/.test(document.getElementById('fpsBadge').textContent), null, { timeout: 90000 });
     assert.ok(await page.locator('#webglError').isHidden());
     assert.deepEqual(errors, []);
     await page.evaluate(() => document.getElementById('glCanvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
