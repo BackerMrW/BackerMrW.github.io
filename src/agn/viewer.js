@@ -601,10 +601,12 @@ function start() {
 
   // 测速从 delay 毫秒后开始，避开换尺寸、切回页面时的停顿
   let fpsFrames = 0;
+  let probeNext = false; // 下一帧单独计时
   let fpsTimer = 0;
   function restartMeasure(now, delay) {
     fpsFrames = 0;
     fpsTimer = now + delay;
+    probeNext = false;
   }
   restartMeasure(lastFrame, 400);
   document.addEventListener('visibilitychange', () => restartMeasure(performance.now(), 400));
@@ -805,9 +807,21 @@ function start() {
       described = sizes;
       describeSize(false, full);
     }
+    const probing = probeNext && !preview;
+    if (probing) waitForGpu(); // 先清空之前的活，只量这一帧
+    const drawStart = performance.now();
     drawScene(0, fboH);
+    if (probing) {
+      waitForGpu();
+      probeNext = false;
+      if (quality.probe(performance.now() - drawStart, now)) restartMeasure(now, 200);
+    }
     drawPost();
     allowPlay();
+    if (preview) { // 不是播放，不参与测速
+      restartMeasure(now, 200);
+      return next();
+    }
 
     if (now - lastTelemetry >= 80) {
       updateTelemetry();
@@ -819,7 +833,8 @@ function start() {
     if (now - fpsTimer >= 450) {
       const fps = (fpsFrames * 1000) / (now - fpsTimer);
       fpsText = `${Math.round(fps)} FPS`;
-      restartMeasure(now, quality.measure(fps, now) ? 200 : 0);
+      restartMeasure(now, 0);
+      probeNext = quality.measure(fps, now);
     }
 
     next();

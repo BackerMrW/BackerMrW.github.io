@@ -374,7 +374,8 @@ describe('其他页面', () => {
       } });
       const result = await page.evaluate((beforePause) => {
         const play = document.getElementById('btnPlay');
-        while (play.disabled) window.step();
+        for (let i = 0; play.disabled && i < 300; i++) window.step();
+        if (play.disabled) throw new Error(document.getElementById('webglError').className + ' ' + document.getElementById('fpsBadge').textContent);
         play.click();
         for (let i = 0; i < beforePause; i++) window.step();
         document.querySelector('.preset-btn[data-theta="6"]').click();
@@ -528,13 +529,13 @@ describe('其他页面', () => {
     await context.close();
   });
 
-  for (const [width, height] of [[320, 568], [360, 740], [390, 844]]) {
+  for (const [width, height] of [[320, 460], [320, 568], [375, 547], [360, 740], [390, 844]]) {
     test(`/agn/ ${width}×${height}：播放按钮够大、看得见，不挡黑洞`, async () => {
       const { context, page } = await open('/agn/', { viewport: { width, height }, init: skipDrawing });
       const box = await page.locator('#btnPlay').boundingBox();
       assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height, JSON.stringify(box));
       if (height > 640) assert.ok(box.y > height * 0.62, JSON.stringify(box)); // 光环下沿约在屏幕中心下方 12% 处
-      else assert.ok((await page.locator('.dock-inner').boundingBox()).y > height * 0.52); // 至少不盖住黑洞中心
+      else assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2).id), 'glCanvas'); // 至少不盖住黑洞中心
       await page.keyboard.press('h');
       assert.ok((await page.locator('#btnPlayCinema').boundingBox()).height >= 44);
       await context.close();
