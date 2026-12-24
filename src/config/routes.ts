@@ -23,7 +23,9 @@ export interface RouteDef {
   methods: readonly Method[];
   prerender: boolean;
   access: Access;
-  referrerPolicy: 'same-origin' | 'no-referrer' | null; // null＝静态页，由 public/_headers 管
+  // null＝静态页，由 public/_headers 管。strict-origin 用于 URL 带 token 的页面：只发来源、不发路径；
+  // 不能用 no-referrer，浏览器会因此把表单 POST 的 Origin 发成 null，过不了中间件的来源校验
+  referrerPolicy: 'same-origin' | 'strict-origin' | null;
 }
 
 export const PATHS = {
@@ -86,7 +88,7 @@ export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
     methods: ['GET', 'POST'],
     prerender: false,
     access: 'public',
-    referrerPolicy: 'no-referrer',
+    referrerPolicy: 'strict-origin',
   },
   forgot: {
     id: 'forgot',
@@ -102,7 +104,7 @@ export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
     methods: ['GET', 'POST'],
     prerender: false,
     access: 'public',
-    referrerPolicy: 'no-referrer',
+    referrerPolicy: 'strict-origin',
   },
   logout: {
     id: 'logout',

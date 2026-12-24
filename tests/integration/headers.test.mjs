@@ -36,7 +36,7 @@ test('响应头、方法与 cookie', async (t) => {
   const login = await a.get('/auth/login');
   check(login);
   cookie(login, 'bmw.csrf', 604800);
-  for (const p of ['verify', 'reset']) check(await a.get('/auth/' + p + '?token=x'), 'no-referrer');
+  for (const p of ['verify', 'reset']) check(await a.get('/auth/' + p + '?token=x'), 'strict-origin');
   for (const r of [
     await a.get('/auth/logout'),
     await fetch(base + '/auth/login', { method: 'PUT' }),
