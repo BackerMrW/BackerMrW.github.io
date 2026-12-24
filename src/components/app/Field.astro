@@ -1,0 +1,44 @@
+---
+import type { FieldName } from '../../server/contract.ts';
+
+interface Props {
+  name: FieldName;
+  label: string;
+  type: 'email' | 'password' | 'text';
+  autocomplete: string;
+  hint?: string;
+  error?: string | undefined;
+  /** 只对非密码字段生效；密码框永远不回填 */
+  value?: string | undefined;
+  minlength?: number;
+  maxlength?: number;
+}
+
+const { name, label, type, autocomplete, hint, error, value, minlength, maxlength } = Astro.props;
+const hintId = hint ? `${name}-hint` : undefined;
+const errorId = error ? `${name}-error` : undefined;
+const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
+const isEmail = type === 'email';
+const shown = type === 'password' ? undefined : value || undefined;
+---
+
+<div class="field">
+  <label for={name}>{label}</label>
+  {hint && <p id={hintId} class="field-hint">{hint}</p>}
+  <input
+    id={name}
+    name={name}
+    type={type}
+    autocomplete={autocomplete}
+    required
+    value={shown}
+    minlength={minlength}
+    maxlength={isEmail ? 254 : maxlength}
+    inputmode={isEmail ? 'email' : undefined}
+    autocapitalize={isEmail ? 'off' : undefined}
+    spellcheck={isEmail ? 'false' : undefined}
+    aria-invalid={error ? 'true' : undefined}
+    aria-describedby={describedBy}
+  />
+  {error && <p id={errorId} class="field-error">{error}</p>}
+</div>

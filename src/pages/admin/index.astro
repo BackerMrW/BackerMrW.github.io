@@ -1,0 +1,154 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import NotFoundBody from '../../components/app/NotFoundBody.astro';
+import FeatureSlot from '../../components/app/FeatureSlot.astro';
+import { adminPage, navFor } from '../../server/pages/index.ts';
+export const prerender = false;
+
+const out = await adminPage(Astro);
+if (out.kind === 'response') return out.response;
+if (out.kind === 'notFound') Astro.response.status = 404;
+else Astro.response.status = out.status;
+const view = out.kind === 'render' ? out.view : null;
+const nav = navFor(Astro.locals, Astro.url.pathname);
+const stats = view
+  ? [
+      { label: '已注册', value: view.stats.registered },
+      { label: '已验证', value: view.stats.verified },
+      { label: '活跃会话', value: view.stats.activeSessions },
+      { label: '24 小时失败登录', value: view.stats.failedLogins24h },
+    ]
+  : [];
+---
+
+<AppLayout title={view === null ? '没有这个页面' : '管理'} nav={nav}>
+  {
+    view === null ? (
+      <NotFoundBody />
+    ) : (
+      <div class="panel wide">
+        <h1>管理</h1>
+
+        <section class="block-plain" aria-labelledby="admin-overview">
+          <h2 id="admin-overview">概览</h2>
+          <ul class="stats">
+            {stats.map((s) => (
+              <li>
+                <dl class="card stat">
+                  <dt>{s.label}</dt>
+                  <dd>{s.value}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section class="card block" aria-labelledby="admin-users">
+          <h2 id="admin-users">最近用户</h2>
+          {view.recentUsers.length === 0 ? (
+            <p class="empty">还没有用户。</p>
+          ) : (
+            <>
+              <table class="table">
+                <caption class="visually-hidden">最近注册的 20 位用户</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">昵称</th>
+                    <th scope="col">邮箱</th>
+                    <th scope="col">身份</th>
+                    <th scope="col">验证</th>
+                    <th scope="col">注册时间</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.recentUsers.map((u) => (
+                    <tr>
+                      <td>{u.nickname}</td>
+                      <td>{u.maskedEmail}</td>
+                      <td>{u.roleLabel}</td>
+                      <td>{u.verifiedLabel}</td>
+                      <td>{u.createdAtText}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <ul class="rows" aria-label="最近注册的 20 位用户">
+                {view.recentUsers.map((u) => (
+                  <li>
+                    <dl>
+                      <dt>昵称</dt>
+                      <dd>{u.nickname}</dd>
+                      <dt>邮箱</dt>
+                      <dd>{u.maskedEmail}</dd>
+                      <dt>身份</dt>
+                      <dd>{u.roleLabel}</dd>
+                      <dt>验证</dt>
+                      <dd>{u.verifiedLabel}</dd>
+                      <dt>注册时间</dt>
+                      <dd>{u.createdAtText}</dd>
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+
+        <section class="card block" aria-labelledby="admin-audit">
+          <h2 id="admin-audit">最近审计</h2>
+          {view.recentAudit.length === 0 ? (
+            <p class="empty">还没有记录。</p>
+          ) : (
+            <>
+              <table class="table">
+                <caption class="visually-hidden">最近 20 条审计记录</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">时间</th>
+                    <th scope="col">事件</th>
+                    <th scope="col">用户</th>
+                    <th scope="col">说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.recentAudit.map((a) => (
+                    <tr>
+                      <td>{a.atText}</td>
+                      <td>{a.eventLabel}</td>
+                      <td>{a.userText}</td>
+                      <td>{a.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <ul class="rows" aria-label="最近 20 条审计记录">
+                {view.recentAudit.map((a) => (
+                  <li>
+                    <dl>
+                      <dt>时间</dt>
+                      <dd>{a.atText}</dd>
+                      <dt>事件</dt>
+                      <dd>{a.eventLabel}</dd>
+                      <dt>用户</dt>
+                      <dd>{a.userText}</dd>
+                      {a.note && <dt>说明</dt>}
+                      {a.note && <dd>{a.note}</dd>}
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+
+        <FeatureSlot items={view.features} user={Astro.locals.user} csrfToken={view.csrfToken} />
+      </div>
+    )
+  }
+</AppLayout>
+
+<style>
+  .block-plain {
+    margin-top: 32px;
+  }
+</style>

@@ -1,0 +1,70 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import NotFoundBody from '../../components/app/NotFoundBody.astro';
+import NoticeBar from '../../components/app/NoticeBar.astro';
+import Field from '../../components/app/Field.astro';
+import CsrfFields from '../../components/app/CsrfFields.astro';
+import Button from '../../components/app/Button.astro';
+import { pickNotice } from '../../components/app/notice.ts';
+import { resetPage, navFor } from '../../server/pages/index.ts';
+import { PATHS } from '../../config/routes.ts';
+export const prerender = false;
+
+const out = await resetPage(Astro);
+if (out.kind === 'response') return out.response;
+if (out.kind === 'notFound') Astro.response.status = 404;
+else Astro.response.status = out.status;
+const view = out.kind === 'render' ? out.view : null;
+const nav = navFor(Astro.locals, Astro.url.pathname);
+const form = view?.mode === 'form' ? view : null;
+const invalid = view?.mode === 'invalid' ? view : null;
+const notice = form ? pickNotice(form.notice, form.result) : invalid ? invalid.notice : null;
+const errors = form?.result?.fieldErrors ?? {};
+---
+
+<AppLayout title={view === null ? '没有这个页面' : '设置新密码'} nav={nav}>
+  {view === null && <NotFoundBody />}
+  {
+    form && (
+      <section class="card auth" aria-labelledby="page-title">
+        <h1 id="page-title">设置新密码</h1>
+        <p class="lede">设置后，所有设备上的登录都会失效。</p>
+        <NoticeBar notice={notice} />
+        <form class="form" method="post" action={PATHS.reset}>
+          <CsrfFields csrfToken={form.csrfToken} token={form.token} />
+          <Field
+            name="newPassword"
+            label="新密码"
+            type="password"
+            autocomplete="new-password"
+            hint="12 到 128 位。"
+            minlength={12}
+            maxlength={128}
+            error={errors.newPassword}
+          />
+          <Field
+            name="confirmNewPassword"
+            label="确认新密码"
+            type="password"
+            autocomplete="new-password"
+            minlength={12}
+            maxlength={128}
+            error={errors.confirmNewPassword}
+          />
+          <Button>保存新密码</Button>
+        </form>
+      </section>
+    )
+  }
+  {
+    invalid && (
+      <section class="card auth" aria-labelledby="page-title">
+        <h1 id="page-title">设置新密码</h1>
+        <NoticeBar notice={notice} />
+        <ul class="links">
+          <li><a href={invalid.links.forgot}>重新发送重置链接</a></li>
+        </ul>
+      </section>
+    )
+  }
+</AppLayout>

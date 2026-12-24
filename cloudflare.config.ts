@@ -6,6 +6,9 @@ export default {
     entrypoint: '@astrojs/cloudflare/entrypoints/server',
     assets: {
       notFoundHandling: '404-page',
+      // 浏览器导航请求（Sec-Fetch-Mode: navigate）未命中静态资源时，assets 层会直接回 404 页、
+      // 不进 Worker；动态路由必须先交给 Worker。
+      runWorkerFirst: ['/auth/*', '/account', '/account/*', '/admin', '/admin/*', '/api/*'],
     },
     env: {
       DB: {

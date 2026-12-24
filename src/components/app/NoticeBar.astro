@@ -1,0 +1,16 @@
+---
+import type { Notice } from '../../server/contract.ts';
+
+interface Props {
+  notice: Notice | null;
+}
+const { notice } = Astro.props;
+---
+
+{
+  notice && (
+    <div id="notice" class="notice" tabindex="-1" role={notice.tone} autofocus={notice.autofocus || undefined}>
+      {notice.text}
+    </div>
+  )
+}

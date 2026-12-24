@@ -1,0 +1,298 @@
+/* 动态页（/auth/*、/account、/admin）专用样式。只引用 tokens.css 的用途变量。 */
+
+/* ---------- 布局 ---------- */
+.app {
+  padding-bottom: clamp(48px, 10vh, 96px);
+}
+.app h1 {
+  margin: 0 0 8px;
+  font-size: clamp(24px, 4vw, 32px);
+  line-height: 1.3;
+}
+.app h2 {
+  margin: 0 0 16px;
+  font-size: 20px;
+  line-height: 1.4;
+}
+.lede {
+  margin: 0 0 24px;
+  color: var(--muted);
+}
+.auth {
+  width: min(440px, 100%);
+  margin: clamp(32px, 8vh, 72px) auto 0;
+  padding: clamp(20px, 5vw, 32px);
+}
+.panel {
+  width: min(720px, 100%);
+  margin: clamp(32px, 8vh, 72px) auto 0;
+}
+.panel.wide {
+  width: min(var(--page), 100%);
+}
+.block {
+  margin-top: 32px;
+  padding: clamp(20px, 5vw, 32px);
+}
+.app p {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 状态条 ---------- */
+.notice {
+  margin: 0 0 24px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--ok);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ok) 12%, var(--card));
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.notice[role='alert'] {
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--card));
+}
+.notice:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* ---------- 表单 ---------- */
+.form {
+  display: grid;
+  gap: 20px;
+  margin: 0;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.field label {
+  font-weight: 600;
+}
+.field-hint,
+.field-error {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.field-hint {
+  color: var(--muted);
+}
+.field-error {
+  color: var(--danger);
+}
+.field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+}
+/* 错误态只改边框颜色，焦点描边由下一条（与全局 :focus-visible）负责，始终可见 */
+.field input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 20px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.btn-primary {
+  background: var(--accent);
+  color: var(--night-900);
+}
+.btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+.btn-secondary {
+  background: transparent;
+  border-color: var(--field-line);
+  color: var(--text);
+  font-weight: 500;
+}
+.btn-secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 10px;
+}
+.auth .btn-primary {
+  width: 100%;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* ---------- 文字链接 ---------- */
+.links {
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.links li {
+  margin: 0;
+  color: var(--muted);
+}
+.text-link,
+.links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ---------- 账户信息 ---------- */
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 24px;
+  margin: 0;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 420px) {
+  .facts {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .facts dd {
+    margin-bottom: 8px;
+  }
+}
+
+/* ---------- 后台 ---------- */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stat {
+  margin: 0;
+  padding: 16px 20px;
+}
+.stat dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.stat dd {
+  margin: 4px 0 0;
+  font: 500 28px/1.2 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+.table th,
+.table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.table th {
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.rows {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rows li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rows dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.rows dt {
+  color: var(--muted);
+}
+.rows dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.empty {
+  margin: 0;
+  color: var(--muted);
+}
+@media (max-width: 639.98px) {
+  .table {
+    display: none;
+  }
+  .rows {
+    display: block;
+  }
+}
+
+/* ---------- 404 ---------- */
+.not-found {
+  padding-top: 22vh;
+}
+.not-found h1 {
+  margin: 0 0 12px;
+  font-size: clamp(28px, 5vw, 44px);
+  line-height: 1.3;
+}
+.not-found p {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.not-found a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--accent);
+}

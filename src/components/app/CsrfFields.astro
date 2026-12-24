@@ -1,0 +1,15 @@
+---
+interface Props {
+  csrfToken: string;
+  /** 已经过 safeNext；为 null 或未传时不输出 next 字段 */
+  next?: string | null;
+  intent?: 'confirm' | 'resend' | 'nickname' | 'password';
+  token?: string;
+}
+const { csrfToken, next = null, intent, token } = Astro.props;
+---
+
+<input type="hidden" name="_csrf" value={csrfToken} />
+{intent && <input type="hidden" name="intent" value={intent} />}
+{token !== undefined && <input type="hidden" name="token" value={token} />}
+{next !== null && <input type="hidden" name="next" value={next} />}

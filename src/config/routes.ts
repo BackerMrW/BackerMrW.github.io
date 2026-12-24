@@ -1,17 +1,29 @@
 export type Method = 'GET' | 'POST';
 export type Access = 'public' | 'guest' | 'member' | 'admin';
+//  public：任何人；guest：已登录访问则 303 → safeNext(next) ?? '/account'
+//  member：未登录 303 → /auth/login?next=<当前路径>；admin：非管理员（含未登录）由页面返回 notFound
 export type RouteId =
-  | 'home' | 'agn' | 'notFound'
-  | 'login' | 'register' | 'verify' | 'forgot' | 'reset' | 'logout'
-  | 'account' | 'admin' | 'apiHealth' | 'apiTestMailbox';
+  | 'home'
+  | 'agn'
+  | 'notFound'
+  | 'login'
+  | 'register'
+  | 'verify'
+  | 'forgot'
+  | 'reset'
+  | 'logout'
+  | 'account'
+  | 'admin'
+  | 'apiHealth'
+  | 'apiTestMailbox';
 
 export interface RouteDef {
   id: RouteId;
-  path: string;
+  path: string; // 规范路径，不带尾斜杠（根与 /agn/ 除外）
   methods: readonly Method[];
   prerender: boolean;
   access: Access;
-  referrerPolicy: 'same-origin' | 'no-referrer' | null;
+  referrerPolicy: 'same-origin' | 'no-referrer' | null; // null＝静态页，由 public/_headers 管
 }
 
 export const PATHS = {
@@ -26,40 +38,142 @@ export const PATHS = {
   account: '/account',
   admin: '/admin',
 } as const;
-
-export const DEFAULT_AFTER_LOGIN = '/account' as const;
-
+export const DEFAULT_AFTER_LOGIN = PATHS.account;
 export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
-  home: { id: 'home', path: '/', methods: ['GET'], prerender: true, access: 'public', referrerPolicy: null },
-  agn: { id: 'agn', path: '/agn/', methods: ['GET'], prerender: true, access: 'public', referrerPolicy: null },
-  notFound: { id: 'notFound', path: '/404', methods: ['GET'], prerender: true, access: 'public', referrerPolicy: null },
-  login: { id: 'login', path: '/auth/login', methods: ['GET', 'POST'], prerender: false, access: 'guest', referrerPolicy: 'same-origin' },
-  register: { id: 'register', path: '/auth/register', methods: ['GET', 'POST'], prerender: false, access: 'guest', referrerPolicy: 'same-origin' },
-  verify: { id: 'verify', path: '/auth/verify', methods: ['GET', 'POST'], prerender: false, access: 'public', referrerPolicy: 'no-referrer' },
-  forgot: { id: 'forgot', path: '/auth/forgot', methods: ['GET', 'POST'], prerender: false, access: 'guest', referrerPolicy: 'same-origin' },
-  reset: { id: 'reset', path: '/auth/reset', methods: ['GET', 'POST'], prerender: false, access: 'public', referrerPolicy: 'no-referrer' },
-  logout: { id: 'logout', path: '/auth/logout', methods: ['POST'], prerender: false, access: 'public', referrerPolicy: 'same-origin' },
-  account: { id: 'account', path: '/account', methods: ['GET', 'POST'], prerender: false, access: 'member', referrerPolicy: 'same-origin' },
-  admin: { id: 'admin', path: '/admin', methods: ['GET'], prerender: false, access: 'admin', referrerPolicy: 'same-origin' },
-  apiHealth: { id: 'apiHealth', path: '/api/health', methods: ['GET'], prerender: false, access: 'public', referrerPolicy: 'same-origin' },
-  apiTestMailbox: { id: 'apiTestMailbox', path: '/api/test/mailbox', methods: ['GET', 'POST'], prerender: false, access: 'public', referrerPolicy: 'same-origin' },
+  home: {
+    id: 'home',
+    path: '/',
+    methods: ['GET'],
+    prerender: true,
+    access: 'public',
+    referrerPolicy: null,
+  },
+  agn: {
+    id: 'agn',
+    path: '/agn/',
+    methods: ['GET'],
+    prerender: true,
+    access: 'public',
+    referrerPolicy: null,
+  },
+  notFound: {
+    id: 'notFound',
+    path: '/404',
+    methods: ['GET'],
+    prerender: true,
+    access: 'public',
+    referrerPolicy: null,
+  },
+  login: {
+    id: 'login',
+    path: '/auth/login',
+    methods: ['GET', 'POST'],
+    prerender: false,
+    access: 'guest',
+    referrerPolicy: 'same-origin',
+  },
+  register: {
+    id: 'register',
+    path: '/auth/register',
+    methods: ['GET', 'POST'],
+    prerender: false,
+    access: 'guest',
+    referrerPolicy: 'same-origin',
+  },
+  verify: {
+    id: 'verify',
+    path: '/auth/verify',
+    methods: ['GET', 'POST'],
+    prerender: false,
+    access: 'public',
+    referrerPolicy: 'no-referrer',
+  },
+  forgot: {
+    id: 'forgot',
+    path: '/auth/forgot',
+    methods: ['GET', 'POST'],
+    prerender: false,
+    access: 'guest',
+    referrerPolicy: 'same-origin',
+  },
+  reset: {
+    id: 'reset',
+    path: '/auth/reset',
+    methods: ['GET', 'POST'],
+    prerender: false,
+    access: 'public',
+    referrerPolicy: 'no-referrer',
+  },
+  logout: {
+    id: 'logout',
+    path: '/auth/logout',
+    methods: ['POST'],
+    prerender: false,
+    access: 'public',
+    referrerPolicy: 'same-origin',
+  },
+  account: {
+    id: 'account',
+    path: '/account',
+    methods: ['GET', 'POST'],
+    prerender: false,
+    access: 'member',
+    referrerPolicy: 'same-origin',
+  },
+  admin: {
+    id: 'admin',
+    path: '/admin',
+    methods: ['GET'],
+    prerender: false,
+    access: 'admin',
+    referrerPolicy: 'same-origin',
+  },
+  apiHealth: {
+    id: 'apiHealth',
+    path: '/api/health',
+    methods: ['GET'],
+    prerender: false,
+    access: 'public',
+    referrerPolicy: 'same-origin',
+  },
+  apiTestMailbox: {
+    id: 'apiTestMailbox',
+    path: '/api/test/mailbox',
+    methods: ['GET', 'POST'],
+    prerender: false,
+    access: 'public',
+    referrerPolicy: 'same-origin',
+  },
 };
-
-export function matchRoute(pathname: string): RouteDef | null {
-  const norm = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  for (const r of Object.values(ROUTES)) {
-    const target = r.path.length > 1 && r.path.endsWith('/') ? r.path.slice(0, -1) : r.path;
-    if (norm === target) return r;
+const strip = (p: string) => p.replace(/\/+$/, '') || '/';
+export function matchRoute(pathname: string) {
+  return Object.values(ROUTES).find((r) => strip(r.path) === strip(pathname)) ?? null;
+}
+export function safeNext(raw: unknown): string | null {
+  if (
+    typeof raw !== 'string' ||
+    raw.length > 512 ||
+    !raw.startsWith('/') ||
+    raw.startsWith('//') ||
+    /[\\\x00-\x1f\x7f\s]/u.test(raw)
+  )
+    return null;
+  try {
+    if (decodeURIComponent(raw) !== raw) return null;
+    const u = new URL(raw, 'https://origin.invalid');
+    if (
+      u.origin !== 'https://origin.invalid' ||
+      u.pathname.startsWith('//') ||
+      /^\/(auth|api)(\/|$)/.test(u.pathname)
+    )
+      return null;
+    return u.pathname + u.search + u.hash;
+  } catch {
+    return null;
   }
-  return null;
 }
-
-export function safeNext(_raw: unknown): string | null {
-  return null;
-}
-
-export function withNext(path: string, next: string | null): string {
-  if (!next) return path;
-  const sep = path.includes('?') ? '&' : '?';
-  return `${path}${sep}next=${encodeURIComponent(next)}`;
+export function withNext(path: string, next: string | null) {
+  return next === null
+    ? path
+    : path + (path.includes('?') ? '&' : '?') + 'next=' + encodeURIComponent(next);
 }

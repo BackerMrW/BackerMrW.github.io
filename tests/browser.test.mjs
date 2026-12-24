@@ -7,14 +7,16 @@ import { after, afterEach, before, describe, test } from 'node:test';
 import { chromium } from 'playwright-core';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+// @astrojs/cloudflare@15 的客户端静态产物根目录
+const DIST_CLIENT = '.cloudflare/output/v1/workers/default/assets';
 let server, base, browser;
 
 before(async () => {
   server = createServer((req, res) => {
-    let file = join('dist', normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
+    let file = join(DIST_CLIENT, normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     const found = existsSync(file);
-    if (!found) file = 'dist/404.html';
+    if (!found) file = join(DIST_CLIENT, '404.html');
     res.writeHead(found ? 200 : 404, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-length': statSync(file).size });
     createReadStream(file).pipe(res);
   });

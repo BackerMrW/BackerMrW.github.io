@@ -1,0 +1,49 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import NotFoundBody from '../../components/app/NotFoundBody.astro';
+import NoticeBar from '../../components/app/NoticeBar.astro';
+import Field from '../../components/app/Field.astro';
+import CsrfFields from '../../components/app/CsrfFields.astro';
+import Button from '../../components/app/Button.astro';
+import { pickNotice } from '../../components/app/notice.ts';
+import { forgotPage, navFor } from '../../server/pages/index.ts';
+import { PATHS } from '../../config/routes.ts';
+export const prerender = false;
+
+const out = await forgotPage(Astro);
+if (out.kind === 'response') return out.response;
+if (out.kind === 'notFound') Astro.response.status = 404;
+else Astro.response.status = out.status;
+const view = out.kind === 'render' ? out.view : null;
+const nav = navFor(Astro.locals, Astro.url.pathname);
+const notice = view ? pickNotice(view.notice, view.result) : null;
+---
+
+<AppLayout title={view === null ? '没有这个页面' : '找回密码'} nav={nav}>
+  {
+    view === null ? (
+      <NotFoundBody />
+    ) : (
+      <section class="card auth" aria-labelledby="page-title">
+        <h1 id="page-title">找回密码</h1>
+        <p class="lede">输入邮箱，我们会发送一次性重置链接。</p>
+        <NoticeBar notice={notice} />
+        <form class="form" method="post" action={PATHS.forgot}>
+          <CsrfFields csrfToken={view.csrfToken} next={view.next} />
+          <Field
+            name="email"
+            label="邮箱"
+            type="email"
+            autocomplete="email"
+            value={view.result?.values.email}
+            error={view.result?.fieldErrors.email}
+          />
+          <Button>发送重置链接</Button>
+        </form>
+        <ul class="links">
+          <li>想起来了？<a href={view.links.login}>登录</a></li>
+        </ul>
+      </section>
+    )
+  }
+</AppLayout>

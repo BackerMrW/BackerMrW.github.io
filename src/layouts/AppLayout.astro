@@ -1,0 +1,22 @@
+---
+import Base from './Base.astro';
+import AppNav from '../components/AppNav.astro';
+import StaticSky from '../components/app/StaticSky.astro';
+import type { NavView } from '../server/contract.ts';
+import '../styles/app.css';
+
+interface Props {
+  /** 页面 <h1>；<title> 由 Base.astro 拼成「<h1> · BackerMrW」 */
+  title: string;
+  nav: NavView;
+}
+const { title, nav } = Astro.props;
+---
+
+<Base title={title}>
+  <StaticSky />
+  <AppNav nav={nav} />
+  <main class="wrap app">
+    <slot />
+  </main>
+</Base>

@@ -1,0 +1,98 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import NotFoundBody from '../../components/app/NotFoundBody.astro';
+import NoticeBar from '../../components/app/NoticeBar.astro';
+import Field from '../../components/app/Field.astro';
+import CsrfFields from '../../components/app/CsrfFields.astro';
+import Button from '../../components/app/Button.astro';
+import { pickNotice } from '../../components/app/notice.ts';
+import { registerPage, navFor } from '../../server/pages/index.ts';
+import { PATHS } from '../../config/routes.ts';
+export const prerender = false;
+
+const out = await registerPage(Astro);
+if (out.kind === 'response') return out.response;
+if (out.kind === 'notFound') Astro.response.status = 404;
+else Astro.response.status = out.status;
+const view = out.kind === 'render' ? out.view : null;
+const nav = navFor(Astro.locals, Astro.url.pathname);
+const form = view?.mode === 'form' ? view : null;
+const sent = view?.mode === 'sent' ? view : null;
+const notice = form ? pickNotice(form.notice, form.result) : null;
+const errors = form?.result?.fieldErrors ?? {};
+const values = form?.result?.values ?? {};
+const title = view === null ? '没有这个页面' : sent ? '请查收邮件' : '注册';
+---
+
+<AppLayout title={title} nav={nav}>
+  {view === null && <NotFoundBody />}
+  {
+    sent && (
+      <section class="card auth" aria-labelledby="page-title">
+        <h1 id="page-title">请查收邮件</h1>
+        <div id="notice" class="notice" tabindex="-1" role="status">
+          如果这个邮箱可以注册，我们已发送一封验证邮件，链接 24 小时内有效。没收到的话，请检查垃圾邮件，或稍后重新发送。
+        </div>
+        <ul class="links">
+          <li><a href={sent.links.resendVerification}>重新发送验证邮件</a></li>
+          <li><a href={sent.links.login}>返回登录</a></li>
+        </ul>
+      </section>
+    )
+  }
+  {
+    form && (
+      <section class="card auth" aria-labelledby="page-title">
+        <h1 id="page-title">注册</h1>
+        <p class="lede">注册后需要验证邮箱才能登录。</p>
+        <NoticeBar notice={notice} />
+        <form class="form" method="post" action={PATHS.register}>
+          <CsrfFields csrfToken={form.csrfToken} next={form.next} />
+          <Field
+            name="nickname"
+            label="昵称"
+            type="text"
+            autocomplete="nickname"
+            hint="2 到 32 个字，可以和别人重名。"
+            minlength={2}
+            maxlength={32}
+            value={values.nickname}
+            error={errors.nickname}
+          />
+          <Field
+            name="email"
+            label="邮箱"
+            type="email"
+            autocomplete="email"
+            hint="用于登录和接收验证邮件。"
+            value={values.email}
+            error={errors.email}
+          />
+          <Field
+            name="password"
+            label="密码"
+            type="password"
+            autocomplete="new-password"
+            hint="12 到 128 位。"
+            minlength={12}
+            maxlength={128}
+            error={errors.password}
+          />
+          <Field
+            name="confirmPassword"
+            label="确认密码"
+            type="password"
+            autocomplete="new-password"
+            minlength={12}
+            maxlength={128}
+            error={errors.confirmPassword}
+          />
+          <Button>注册</Button>
+        </form>
+        <ul class="links">
+          <li>已有账户？<a href={form.links.login}>登录</a></li>
+        </ul>
+      </section>
+    )
+  }
+</AppLayout>
