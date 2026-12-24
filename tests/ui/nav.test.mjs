@@ -1,4 +1,4 @@
-// 导航：首页末尾「登录」；AppNav 三种状态的项目与 aria-current；退出按钮无 JS 可用（contract §8、§10.5）
+// 导航：首页末尾「账户」；AppNav 三种状态的项目与 aria-current；退出按钮无 JS 可用（contract §8、§10.5）
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { createUser, launchBrowser, newContext, startWorker, testIp } from './_support.mjs';
@@ -56,37 +56,36 @@ const readAppNav = (page) =>
 const LOGOUT = { text: '退出', type: 'submit', method: 'post', action: '/auth/logout', csrf: true };
 
 describe('首页静态导航', () => {
-  test('末尾是「登录」，指向 /auth/login', async () => {
-    const { context, page } = await open('/');
+  test('末尾是「账户」，指向 /account', async () => {
+    const { context, page } = await open('/', member.cookies);
     const last = await page.evaluate(() => {
       const links = [...document.querySelectorAll('nav[aria-label="页内导航"] a')];
       const a = links.at(-1);
       return { text: a.textContent.trim(), href: a.getAttribute('href') };
     });
-    assert.deepEqual(last, { text: '登录', href: '/auth/login' });
+    assert.deepEqual(last, { text: '账户', href: '/account' });
     await context.close();
   });
 });
 
 describe('AppNav', () => {
-  test('未登录：只有「返回首页」，无退出', async () => {
+  test('未登录：只有品牌，没有导航', async () => {
     for (const path of ['/auth/login', '/auth/register', '/auth/forgot', '/auth/verify']) {
       const { context, page } = await open(path);
-      assert.deepEqual(await readAppNav(page), {
-        brand: { text: 'BackerMrW', href: '/' },
-        links: [{ text: '返回首页', href: '/', current: null }],
-        buttons: [],
-        scripts: 0,
-      }, path);
+      assert.equal(await readAppNav(page), null, path);
+      assert.equal(await page.getAttribute('header a.brand', 'href'), '/', path);
       await context.close();
     }
   });
 
-  test('成员：「账户」为当前页，有退出，无「管理」', async () => {
+  test('成员：有「首页」，「账户」为当前页，有退出，无「管理」', async () => {
     const { context, page } = await open('/account', member.cookies);
     assert.deepEqual(await readAppNav(page), {
       brand: { text: 'BackerMrW', href: '/' },
-      links: [{ text: '账户', href: '/account', current: 'page' }],
+      links: [
+        { text: '首页', href: '/', current: null },
+        { text: '账户', href: '/account', current: 'page' },
+      ],
       buttons: [LOGOUT],
       scripts: 0,
     });
@@ -99,6 +98,7 @@ describe('AppNav', () => {
       assert.deepEqual(await readAppNav(page), {
         brand: { text: 'BackerMrW', href: '/' },
         links: [
+          { text: '首页', href: '/', current: null },
           { text: '账户', href: '/account', current: current === '账户' ? 'page' : null },
           { text: '管理', href: '/admin', current: current === '管理' ? 'page' : null },
         ],

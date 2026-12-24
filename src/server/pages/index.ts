@@ -232,7 +232,7 @@ export function navFor(locals: App.Locals, pathname: string): NavView {
     label,
     current: matchRoute(pathname)?.path === href,
   });
-  const items = user ? [item(PATHS.account, '账户')] : [item(PATHS.home, '返回首页')];
+  const items = user ? [item(PATHS.home, '首页'), item(PATHS.account, '账户')] : [];
   if (can(user, 'admin:view')) items.push(item(PATHS.admin, '管理'));
   return {
     state: user?.role ?? 'guest',

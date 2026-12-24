@@ -46,7 +46,7 @@ async function check(cookies, path, { scope = 'body', status } = {}) {
 
 describe('360px 布局', () => {
   test('首页：无横向滚动，导航项 ≥ 44px', async () => {
-    await check(null, '/', { scope: 'header' });
+    await check(member.cookies, '/', { scope: 'header', status: 200 });
   });
 
   const guestPages = [
