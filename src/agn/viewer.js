@@ -2,6 +2,7 @@ import vertSrc from './quad.vert.glsl?raw';
 import sceneSrc from './scene.frag.glsl?raw';
 import bloomSrc from './bloom.frag.glsl?raw';
 import { createQuality, easeStep, fitPixels, nativeSize } from './quality.js';
+import { createRays } from './rays.js';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const { diskUrl, skyUrl } = document.getElementById('glCanvas').dataset;
@@ -104,6 +105,7 @@ function start() {
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'aPos');
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       console.error('Program link error:', gl.getProgramInfoLog(prog));
@@ -125,28 +127,27 @@ function start() {
   gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
-  const scenePosLoc = gl.getAttribLocation(sceneProg, 'aPos');
-  const postPosLoc  = gl.getAttribLocation(postProg, 'aPos');
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const drawQuad = () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  const uScene = {
-    res: gl.getUniformLocation(sceneProg, 'uResolution'),
-    time: gl.getUniformLocation(sceneProg, 'uTime'),
-    camPos: gl.getUniformLocation(sceneProg, 'uCamPos'),
-    camMat: gl.getUniformLocation(sceneProg, 'uCamMat'),
-    spin: gl.getUniformLocation(sceneProg, 'uSpin'),
-    isco: gl.getUniformLocation(sceneProg, 'uIsco'),
-    doppler: gl.getUniformLocation(sceneProg, 'uDoppler'),
-    torus: gl.getUniformLocation(sceneProg, 'uTorus'),
-    jet: gl.getUniformLocation(sceneProg, 'uJet'),
-    precess: gl.getUniformLocation(sceneProg, 'uPrecess'),
-    tanPrecess: gl.getUniformLocation(sceneProg, 'uTanPrecess'),
-    sheath: gl.getUniformLocation(sceneProg, 'uSheath'),
-    nlr: gl.getUniformLocation(sceneProg, 'uNlr'),
-    texBlend: gl.getUniformLocation(sceneProg, 'uTexBlend'),
-    band: gl.getUniformLocation(sceneProg, 'uBand'),
-    diskTex: gl.getUniformLocation(sceneProg, 'uDiskTex'),
-    skyTex: gl.getUniformLocation(sceneProg, 'uSkyTex')
-  };
+  // 按名字给着色器传值；这个程序里没有的会自动跳过
+  function uniformSetter(prog) {
+    const found = new Map();
+    return (values) => {
+      for (const [name, value] of Object.entries(values)) {
+        if (!found.has(name)) found.set(name, gl.getUniformLocation(prog, name));
+        const loc = found.get(name);
+        if (loc === null) continue;
+        if (/^u(Band|Rays\d|Volume\d|DiskTex|SkyTex)$/.test(name)) gl.uniform1i(loc, value);
+        else if (value.length === 9) gl.uniformMatrix3fv(loc, false, value);
+        else if (value.length === 3) gl.uniform3f(loc, ...value);
+        else if (value.length === 2) gl.uniform2f(loc, ...value);
+        else gl.uniform1f(loc, value);
+      }
+    };
+  }
+  const setSceneUniforms = uniformSetter(sceneProg);
 
   const uPost = {
     sceneTex: gl.getUniformLocation(postProg, 'uSceneTex'),
@@ -192,10 +193,6 @@ function start() {
   setupTexture(0, diskImgEl);
   setupTexture(1, skyImgEl);
 
-  gl.useProgram(sceneProg);
-  gl.uniform1i(uScene.diskTex, 0);
-  gl.uniform1i(uScene.skyTex, 1);
-
   gl.useProgram(postProg);
   gl.uniform1i(uPost.sceneTex, 2);
 
@@ -230,6 +227,7 @@ function start() {
 
   // --- 清晰度：动的时候按显卡速度画，停稳后补到屏幕原生分辨率 ---
   const quality = createQuality();
+  const rayQuality = createQuality(Infinity); // 用存好的光路画时另外算，先按原生分辨率来
   const maxSide = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   let exactSize = null;
   try {
@@ -248,6 +246,10 @@ function start() {
     const native = nativeSize(w, h, dpr, maxSide, exactSize);
     const size = native[0] * native[1] < failedPixels ? native : fitPixels(native, failedPixels / 2);
     quality.setScreen(w * h, size[0] * size[1]);
+    if (rays) {
+      const [rw, rh] = rays.limit(size);
+      rayQuality.setScreen(w * h, rw * rh);
+    }
     return { size, full: nativeSize(w, h, dpr, Infinity, exactSize) };
   }
 
@@ -544,11 +546,16 @@ function start() {
   document.getElementById('btnAutoOrbit').addEventListener('click', () => setAutoOrbit(!state.autoOrbit));
 
   let justPaused = true; // 刚进来或刚点暂停：尽快转完剩下的视角，一停就补清晰画面，不用再等
+  let playedAt = 0;
   let pausedAt = null;
   let pausedGoal = null; // 暂停时要停在的画面，之后又有操作就不算刚暂停
   function setPaused(on) {
     state.paused = on;
-    if (!on) quality.resume();
+    if (!on) {
+      quality.resume();
+      rayQuality.resume();
+      playedAt = performance.now();
+    }
     justPaused = on;
     pausedAt = pausedGoal = null;
     if (on && state.autoOrbit) state.targetPhi = state.phi; // 自动环绕立刻停住，不再滑行
@@ -619,13 +626,13 @@ function start() {
     fpsBadge.title = still ? `画面静止。${size}` : `当前帧率。${same ? '画面 ' : ''}${size}`;
   }
 
-  // 画场景的第 fromRow 行起共 rows 行，存进 FBO
-  function drawScene(fromRow, rows) {
-    const thRad = state.theta * Math.PI / 180;
-    const phRad = state.phi * Math.PI / 180;
-    const cx = state.dist * Math.sin(thRad) * Math.sin(phRad);
-    const cy = state.dist * Math.cos(thRad);
-    const cz = state.dist * Math.sin(thRad) * Math.cos(phRad);
+  // 选用一个场景程序，传入视角和当前参数
+  function useScene(prog, set, { theta, phi, roll, dist }, size) {
+    const thRad = theta * Math.PI / 180;
+    const phRad = phi * Math.PI / 180;
+    const cx = dist * Math.sin(thRad) * Math.sin(phRad);
+    const cy = dist * Math.cos(thRad);
+    const cz = dist * Math.sin(thRad) * Math.cos(phRad);
 
     const flen = Math.hypot(cx, cy, cz) || 1;
     const fx = -cx / flen, fy = -cy / flen, fz = -cz / flen;
@@ -636,7 +643,7 @@ function start() {
     const uy = rz * fx - rx * fz;
     const uz = rx * fy - ry * fx;
 
-    const rlRad = state.roll * Math.PI / 180;
+    const rlRad = roll * Math.PI / 180;
     const cRoll = Math.cos(rlRad), sRoll = Math.sin(rlRad);
     const camMat = new Float32Array([
       rx * cRoll + ux * sRoll,  ry * cRoll + uy * sRoll,  rz * cRoll + uz * sRoll,
@@ -644,34 +651,38 @@ function start() {
       fx, fy, fz
     ]);
 
+    const precRad = state.precessDeg * Math.PI / 180;
+    gl.useProgram(prog);
+    set({
+      uResolution: size,
+      uTime: state.simTime,
+      uCamPos: [cx, cy, cz],
+      uCamMat: camMat,
+      uSpin: state.spin,
+      uIsco: computeISCO(state.spin),
+      uDoppler: state.doppler,
+      uTorus: state.torus,
+      uJet: state.jet,
+      uPrecess: precRad,
+      uTanPrecess: Math.tan(precRad),
+      uSheath: state.sheath,
+      uNlr: state.nlr,
+      uTexBlend: diskLoaded ? state.texBlend : 0, // 贴图没到时用程序生成的吸积盘
+      uBand: state.band,
+      uDiskTex: 0,
+      uSkyTex: 1,
+    });
+  }
+
+  // 画场景的第 fromRow 行起共 rows 行，存进 FBO
+  function drawScene(fromRow, rows) {
     // --- PASS 1: Relativistic Raymarching into HDR-Encoded Framebuffer ---
+    useScene(sceneProg, setSceneUniforms, state, [fboW, fboH]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.viewport(0, 0, fboW, fboH);
-    gl.useProgram(sceneProg);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-    gl.enableVertexAttribArray(scenePosLoc);
-    gl.vertexAttribPointer(scenePosLoc, 2, gl.FLOAT, false, 0, 0);
-
-    const precRad = state.precessDeg * Math.PI / 180;
-    gl.uniform2f(uScene.res, fboW, fboH);
-    gl.uniform1f(uScene.time, state.simTime);
-    gl.uniform3f(uScene.camPos, cx, cy, cz);
-    gl.uniformMatrix3fv(uScene.camMat, false, camMat);
-    gl.uniform1f(uScene.spin, state.spin);
-    gl.uniform1f(uScene.isco, computeISCO(state.spin));
-    gl.uniform1f(uScene.doppler, state.doppler);
-    gl.uniform1f(uScene.torus, state.torus);
-    gl.uniform1f(uScene.jet, state.jet);
-    gl.uniform1f(uScene.precess, precRad);
-    gl.uniform1f(uScene.tanPrecess, Math.tan(precRad));
-    gl.uniform1f(uScene.sheath, state.sheath);
-    gl.uniform1f(uScene.nlr, state.nlr);
-    gl.uniform1f(uScene.texBlend, diskLoaded ? state.texBlend : 0); // 贴图没到时用程序生成的吸积盘
-    gl.uniform1i(uScene.band, state.band);
-
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(0, fromRow, fboW, rows);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    drawQuad();
     gl.disable(gl.SCISSOR_TEST);
   }
 
@@ -688,21 +699,51 @@ function start() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.useProgram(postProg);
-    gl.enableVertexAttribArray(postPosLoc);
-    gl.vertexAttribPointer(postPosLoc, 2, gl.FLOAT, false, 0, 0);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, fboTex);
     // 光晕半径按窗口算，不随清晰度变；1.25 是原稿调光晕时的像素比
     gl.uniform2f(uPost.texelSize, 1 / (canvas.clientWidth * 1.25), 1 / (canvas.clientHeight * 1.25));
     gl.uniform1f(uPost.bloomStrength, state.bloom);
 
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    drawQuad();
   }
+
+  // 后台编译同一套场景的另一种用途，不卡住页面
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+  function startProgram(define) {
+    const prog = gl.createProgram();
+    const extension = define === 'COMPOSE' ? '' : '#extension GL_EXT_draw_buffers : require\n';
+    for (const [type, source] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, `${extension}#define ${define}\n${sceneSrc}`]]) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, source);
+      gl.compileShader(sh);
+      gl.attachShader(prog, sh);
+    }
+    gl.bindAttribLocation(prog, 0, 'aPos');
+    gl.linkProgram(prog);
+    const set = uniformSetter(prog);
+    return {
+      settled: () => !parallel || gl.getProgramParameter(prog, parallel.COMPLETION_STATUS_KHR),
+      ok: () => gl.getProgramParameter(prog, gl.LINK_STATUS),
+      use: (view, size) => useScene(prog, set, view, size),
+      set,
+    };
+  }
+  const rays = createRays(gl, startProgram, { drawQuad, waitForGpu });
+  // 光路只由这些量决定，方位角、时间和其他参数怎么变都不用重算
+  const raysKey = ({ theta, dist, roll }, screen) => {
+    const turn = Math.round((((roll % 360) + 360) % 360) * 1e6) % 360e6; // 190 度和 -170 度是同一个视角
+    return [theta.toFixed(6), dist.toFixed(6), turn, state.spin, ...screen].join();
+  };
+  const goalView = () => ({ theta: state.targetTheta, phi: 0, roll: state.targetRoll, dist: state.targetDist }); // 正要转到的视角
+  let lastRaysKey = '';
+  let usedRays = false; // 上一帧是不是用存好的光路画的
 
   function allowPlay() {
     if (playable) return;
     playable = true;
     showPlayState();
+    setTimeout(() => rays?.prepare(), 50); // 先让第一张画面显示出来
   }
 
   function render(now) {
@@ -710,6 +751,18 @@ function start() {
     lastFrame = now;
     const next = () => { if (!gl.isContextLost() && !gaveUp) frameId = requestAnimationFrame(render); };
     if (!playable && texturesSettled < 2 && now - startedAt < 2000) return next(); // 等贴图，免得画完又重画
+
+    const target = screenSize();
+    if (!target) return next(); // 画布暂时没有大小
+    const { size: screen, full } = target;
+
+    // 刚点播放时光路可能还没存完：先停在清晰画面上等一下，免得先糊再清楚
+    if (!state.paused && sharp && now - playedAt < 1000 && rays?.usable(screen) && !rays.ready(raysKey(state, screen))
+      && viewKey(screen, [state.theta, state.phi, state.roll, state.dist]) === view && raysKey(goalView(), screen) === raysKey(state, screen)) {
+      rays.build(raysKey(state, screen), goalView(), screen, 30);
+      restartMeasure(now, 200);
+      return next();
+    }
 
     if (!state.paused) {
       state.simTime += dt * state.speed;
@@ -733,9 +786,6 @@ function start() {
     while (dRoll < -180) dRoll += 360;
     state.roll += easeStep(dRoll, damp);
 
-    const target = screenSize();
-    if (!target) return next(); // 画布暂时没有大小
-    const { size: screen, full } = target;
     if (justPaused) {
       const goal = viewKey(screen, [state.targetTheta, state.targetPhi, state.targetRoll, state.targetDist]);
       pausedGoal ??= goal;
@@ -768,7 +818,7 @@ function start() {
         if (playable) fpsBadge.textContent = stillText();
         updateTelemetry();
         if (!setupFBO(...screen)) {
-          rememberFailure(screen);
+          if (!rays?.giveUp()) rememberFailure(screen);
           return next();
         }
       }
@@ -790,17 +840,28 @@ function start() {
         allowPlay();
       }
     }
+    // 提前存好要转到的视角，转到位就能直接用。拖动时目标一直在变，等它停下再存
+    const goal = goalView();
+    const goalKey = raysKey(goal, screen);
+    const steady = goalKey === lastRaysKey;
+    lastRaysKey = goalKey;
+    const buildRays = steady && !preview && !!rays?.usable(screen) && !rays.ready(goalKey);
     if (still) {
+      if (sharp && buildRays) rays.build(goalKey, goal, screen, 12); // 趁静止先存好，点播放就能直接用
       restartMeasure(now, 200);
       return next();
     }
 
-    const size = fitPixels(screen, quality.pixels());
+    const useRays = !preview && !!rays?.usable(screen) && rays.ready(raysKey(state, screen));
+    const built = buildRays && rays.build(goalKey, goal, screen, 12);
+    if (built || useRays !== usedRays) restartMeasure(now, 200); // 刚换画法或同时在存光路，这时的帧率不算数
+    usedRays = useRays;
+    const control = useRays ? rayQuality : quality;
+    const size = fitPixels(useRays ? rays.limit(screen) : screen, control.pixels());
     if (!setupFBO(...size)) {
-      rememberFailure(size);
+      if (!rays?.giveUp()) rememberFailure(size);
       return next();
     }
-    setCanvasSize(size); // 改尺寸会清空画布，所以紧接着就画
     const sizes = [...size, ...full].join();
     const label = [fpsText, size[0] * size[1] < full[0] * full[1] && '流畅优先'].filter(Boolean).join(' · ') || '-- FPS';
     if (fpsBadge.textContent !== label || described !== sizes) {
@@ -811,13 +872,15 @@ function start() {
     const probing = probeNext && !preview;
     if (probing) waitForGpu(); // 先清空之前的活，只量这一帧
     const drawStart = performance.now();
-    drawScene(0, fboH);
+    if (!useRays) drawScene(0, fboH);
+    else if (!rays.draw(state, fbo, size)) return next(); // 显存不够，下一帧起用老办法
+    setCanvasSize(size); // 改尺寸会清空画布，所以紧接着就画
+    drawPost();
     if (probing) {
       waitForGpu();
       probeNext = false;
-      if (quality.probe(performance.now() - drawStart, now)) restartMeasure(now, 200);
+      if (control.probe(performance.now() - drawStart, now)) restartMeasure(now, 200);
     }
-    drawPost();
     allowPlay();
     if (preview) { // 不是播放，不参与测速
       restartMeasure(now, 200);
@@ -835,7 +898,7 @@ function start() {
       const fps = (fpsFrames * 1000) / (now - fpsTimer);
       fpsText = `${Math.round(fps)} FPS`;
       restartMeasure(now, 0);
-      probeNext = quality.measure(fps, now);
+      probeNext = control.measure(fps, now);
     }
 
     next();
