@@ -1,0 +1,130 @@
+---
+import { getCollection } from 'astro:content';
+import { getImage } from 'astro:assets';
+import { site } from '../config/site';
+import { formatExposure } from '../scripts/format';
+import wide from '../assets/photos/m31.jpg';
+import portrait from '../assets/photos/m31-portrait.jpg';
+
+const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')!.data;
+const set = (src: ImageMetadata, format: string, widths: number[], quality: number) =>
+  getImage({ src, format, widths, quality, sizes: '100vw' });
+const [wideAvif, wideWebp, tallAvif, tallWebp] = await Promise.all([
+  set(wide, 'avif', [1000, 1600, 2400], 50),
+  set(wide, 'webp', [1000, 1600, 2400], 70),
+  set(portrait, 'avif', [600, 840, 1100], 48),
+  set(portrait, 'webp', [600, 840, 1100], 68),
+]);
+const phone = '(max-width: 680px)';
+---
+
+<div class="hero">
+  <picture>
+    <source media={phone} type="image/avif" srcset={tallAvif.srcSet.attribute} sizes="100vw" />
+    <source media={phone} type="image/webp" srcset={tallWebp.srcSet.attribute} sizes="100vw" />
+    <source type="image/avif" srcset={wideAvif.srcSet.attribute} sizes="100vw" />
+    <img
+      src={wideWebp.src}
+      srcset={wideWebp.srcSet.attribute}
+      sizes="100vw"
+      width={wide.width}
+      height={wide.height}
+      alt="仙女座星系 M31：明亮的暖白色核心，盘面与尘埃带斜跨画面，周围布满恒星"
+      fetchpriority="high"
+      decoding="async"
+    />
+  </picture>
+  <div class="wrap">
+    <div>
+      <h1>{site.name}</h1>
+      {site.identity && <p class="identity">{site.identity}</p>}
+      {site.tagline && <p class="identity">{site.tagline}</p>}
+    </div>
+    <p class="credit">
+      {photo.code} {photo.name}，自己拍的<br />总曝光 {formatExposure(photo.exposureSeconds)}
+    </p>
+  </div>
+</div>
+
+<style>
+  .hero {
+    position: relative;
+    height: clamp(540px, 60vw, 820px);
+    margin-top: calc(-1 * var(--nav-height));
+    overflow: clip;
+  }
+  picture,
+  img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  picture {
+    z-index: -1;
+  }
+  img {
+    object-fit: cover;
+    object-position: 51% 46%;
+    mask-image: linear-gradient(#000 72%, transparent);
+  }
+  .wrap {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    height: 100%;
+    padding-bottom: 36px;
+    /* 压暗文字正后方的星点 */
+    text-shadow:
+      0 0 3px var(--bg),
+      0 0 10px var(--bg),
+      0 0 24px var(--bg);
+  }
+  h1 {
+    margin: 0;
+    font: 500 clamp(46px, 8vw, 92px) / 1.05 var(--display);
+    letter-spacing: -0.025em;
+  }
+  .identity {
+    margin: 10px 0 0;
+    font-size: clamp(16px, 1.6vw, 19px);
+  }
+  h1,
+  .credit {
+    position: relative;
+  }
+  h1::before,
+  .credit::before {
+    content: '';
+    position: absolute;
+    inset: -18px -28px;
+    z-index: -1;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--bg) 82%, transparent) 55%, transparent);
+  }
+  .credit {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+    text-align: right;
+    white-space: nowrap;
+  }
+  @media (max-width: 680px) {
+    .hero {
+      height: 600px;
+    }
+    img {
+      object-position: 50% 40%;
+    }
+    .wrap {
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: flex-end;
+      gap: 16px;
+      padding-bottom: 20px;
+    }
+    .credit {
+      text-align: left;
+    }
+  }
+</style>

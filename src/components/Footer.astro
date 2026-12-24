@@ -1,0 +1,56 @@
+---
+import { site } from '../config/site';
+---
+
+<footer>
+  <div class="wrap">
+    <a href={site.github} target="_blank" rel="noopener">
+      {site.github.replace('https://', '')}<span class="visually-hidden">（在新标签页打开）</span>
+    </a>
+    <div class="sky-note">
+      <span>背景里有少数星点会像耀变体一样不规则地变亮变暗</span>
+      <button type="button" id="sky-toggle" hidden>暂停星空</button>
+    </div>
+  </div>
+</footer>
+
+<style>
+  footer {
+    margin-top: clamp(72px, 10vw, 120px);
+    padding: 28px 0 40px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .wrap,
+  .sky-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .wrap {
+    justify-content: space-between;
+    column-gap: 28px;
+  }
+  a {
+    padding: 9px 0;
+    text-underline-offset: 4px;
+  }
+  a:hover {
+    color: var(--accent);
+  }
+  button {
+    min-height: 44px;
+    padding: 7px 16px;
+    font: inherit;
+    color: var(--text);
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  button:hover {
+    border-color: var(--accent);
+  }
+</style>

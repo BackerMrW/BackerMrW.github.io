@@ -1,0 +1,251 @@
+<canvas id="glCanvas"></canvas>
+
+
+<!-- Top-left: AGN Unified Model Live Status & Telemetry -->
+<div class="hud-top-left hud-layer">
+  <div class="glass-panel hud-card">
+    <div class="hud-header">
+      <div class="hud-title-wrap">
+        <a class="back-link" href="/#research" aria-label="返回首页">←</a>
+        <h1 class="hud-title">活动星系核示意</h1>
+      </div>
+      <span id="fpsBadge" title="当前帧率" class="mono fps-badge">-- FPS</span>
+    </div>
+    <noscript><p class="about-text">动画需要启用 JavaScript。</p></noscript>
+
+    <div class="status-row">
+      <span id="agnTypeBadge" class="type-badge type-sy15">中间视角 (Seyfert 1.5)</span>
+      <span class="mono angle-readout" id="angleReadout">倾角 θ = 74.0° · 方位 φ = 0° · 滚转 ψ = 0°</span>
+    </div>
+    <p id="agnTypeDesc" class="type-desc">
+      吸积盘背面光线被强引力弯折成上下双拱形光晕；朝我们转来的一侧因相对论效应更亮。
+    </p>
+
+    <div class="metrics-grid">
+      <div class="metric-box">
+        <div class="metric-label">ISCO 半径</div>
+        <div id="iscoVal" class="mono metric-val" style="color: var(--accent-sky)">2.32 r<sub>g</sub></div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label">内盘流速</div>
+        <div id="betaVal" class="mono metric-val" style="color: var(--accent-amber)">0.56 c</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label">喷流聚束 δ</div>
+        <div id="jetBoostVal" class="mono metric-val" style="color: var(--accent-indigo)">1.42×</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Top-right: Action Toolbar -->
+<div class="toolbar-top-right hud-layer">
+  <button id="btnAbout" type="button" class="glass-panel tool-btn" style="color: #fde68a">
+    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+    说明
+  </button>
+  <button id="btnFree3D" type="button" class="glass-panel tool-btn" style="color: var(--accent-emerald)">
+    视角：自由翻滚
+  </button>
+  <button id="btnAutoOrbit" type="button" class="glass-panel tool-btn">
+    自动环绕：开
+  </button>
+  <button id="btnCinema" type="button" class="glass-panel tool-btn" title="快捷键 H">
+    隐藏界面
+  </button>
+  <button id="btnToggleControls" type="button" class="glass-panel tool-btn" style="color: #bae6fd">
+    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+    参数
+  </button>
+</div>
+
+<!-- Cinema Mode Exit Button -->
+<button id="btnExitCinema" type="button" class="glass-panel tool-btn hidden">显示界面 (H)</button>
+
+<!-- Right Collapsible Physics Parameter Drawer -->
+<aside id="controlPanel" class="control-panel glass-panel hud-layer hidden">
+  <div class="panel-header">
+    <h2 class="panel-title">参数</h2>
+    <button id="btnCloseControls" type="button" class="btn-ghost">收起</button>
+  </div>
+
+  <div style="font-size: 11px; color: #cbd5e1; font-weight: 500;">波段</div>
+  <div class="band-grid">
+    <button type="button" data-band="0" class="band-btn active">光学可见光</button>
+    <button type="button" data-band="1" class="band-btn">红外</button>
+    <button type="button" data-band="2" class="band-btn">射电</button>
+  </div>
+
+  <div class="slider-group">
+    <div>
+      <div class="slider-head">
+        <span>黑洞自旋参数 a* (Kerr Spin)</span>
+        <span id="spinLabel" class="mono" style="color: var(--accent-sky)">0.95</span>
+      </div>
+      <input id="spinSlider" type="range" aria-label="黑洞自旋参数 a* (Kerr Spin)" min="0" max="0.998" step="0.002" value="0.95" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>多普勒聚束与引力红移</span>
+        <span id="dopplerLabel" class="mono" style="color: var(--accent-sky)">100%</span>
+      </div>
+      <input id="dopplerSlider" type="range" aria-label="多普勒聚束与引力红移" min="0" max="1" step="0.02" value="1" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>分子尘埃环遮蔽度 (Torus)</span>
+        <span id="torusLabel" class="mono" style="color: var(--accent-amber)">75%</span>
+      </div>
+      <input id="torusSlider" type="range" aria-label="分子尘埃环遮蔽度 (Torus)" min="0" max="1.2" step="0.02" value="0.75" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>Blandford-Znajek 脊-鞘喷流</span>
+        <span id="jetLabel" class="mono" style="color: var(--accent-indigo)">95%</span>
+      </div>
+      <input id="jetSlider" type="range" aria-label="Blandford-Znajek 脊-鞘喷流" min="0" max="1.5" step="0.02" value="0.95" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>冷泽-蒂林三维进动与 Kink 扭曲</span>
+        <span id="precessLabel" class="mono" style="color: var(--accent-emerald)">10.0°</span>
+      </div>
+      <input id="precessSlider" type="range" aria-label="冷泽-蒂林三维进动与 Kink 扭曲" min="0" max="22" step="0.5" value="10" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>喷流边缘增亮（鞘层占比）</span>
+        <span id="sheathLabel" class="mono" style="color: var(--accent-cyan)">85%</span>
+      </div>
+      <input id="sheathSlider" type="range" aria-label="喷流边缘增亮（鞘层占比）" min="0" max="1" step="0.02" value="0.85" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>NLR [O III] 电离双锥与 X 射线冕</span>
+        <span id="nlrLabel" class="mono" style="color: #5eead4">80%</span>
+      </div>
+      <input id="nlrSlider" type="range" aria-label="NLR [O III] 电离双锥与 X 射线冕" min="0" max="1.4" step="0.02" value="0.80" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>光学 HDR 辉光 (Optical Bloom)</span>
+        <span id="bloomLabel" class="mono" style="color: #fde68a">85%</span>
+      </div>
+      <input id="bloomSlider" type="range" aria-label="光学 HDR 辉光 (Optical Bloom)" min="0" max="1.5" step="0.05" value="0.85" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>吸积盘贴图占比</span>
+        <span id="texBlendLabel" class="mono" style="color: #fde68a">100%</span>
+      </div>
+      <input id="texBlendSlider" type="range" aria-label="吸积盘贴图占比" min="0" max="1" step="0.02" value="1" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>相对论时间流速</span>
+        <span id="speedLabel" class="mono" style="color: var(--accent-sky)">1.0×</span>
+      </div>
+      <input id="speedSlider" type="range" aria-label="相对论时间流速" min="0" max="2.5" step="0.05" value="1.0" />
+    </div>
+
+    <div>
+      <div class="slider-head">
+        <span>观测距离 (r / r<sub>g</sub>)</span>
+        <span id="distLabel" class="mono" style="color: var(--accent-sky)">42.0 r<sub>g</sub></span>
+      </div>
+      <input id="distSlider" type="range" aria-label="观测距离 (r / rg)" min="11" max="130" step="1" value="42" />
+    </div>
+  </div>
+
+  <div class="panel-footer">
+    <button id="btnPlayPause" type="button" class="btn-action btn-primary">暂停演化</button>
+    <button id="btnResetView" type="button" class="btn-action btn-secondary">重置视角</button>
+  </div>
+</aside>
+
+<!-- Bottom Floating Interactive Angle Slider & Unified Model Presets -->
+<div class="bottom-dock hud-layer">
+  <div class="glass-panel dock-inner">
+    <div class="dock-top-row">
+      <div class="preset-row">
+        <button type="button" data-theta="6" data-dist="28" class="preset-btn">耀变体 6°</button>
+        <button type="button" data-theta="34" data-dist="28" class="preset-btn">类星体 34°</button>
+        <button type="button" data-theta="74" data-dist="42" class="preset-btn active">强透镜 74°</button>
+        <button type="button" data-theta="88" data-dist="46" class="preset-btn">塞弗特 2 型 88°</button>
+        <button type="button" data-theta="80" data-dist="86" class="preset-btn">全景喷流 80°</button>
+      </div>
+      <div class="mobile-actions">
+        <button id="btnAboutMobile" type="button" class="preset-btn" style="color: #fde68a; border-color: rgba(251,191,36,0.45);">说明</button>
+        <button id="btnToggleControlsMobile" type="button" class="preset-btn" style="color: #bae6fd; border-color: rgba(56,189,248,0.45);">参数</button>
+      </div>
+    </div>
+
+    <div class="angle-sliders">
+      <div>
+        <div class="angle-label-row">
+          <span>极轴倾角 θ</span>
+          <span id="thetaSliderVal" class="mono" style="color: var(--accent-sky)">74.0°</span>
+        </div>
+        <input id="thetaSlider" type="range" aria-label="极轴倾角 θ" min="1" max="89.5" step="0.5" value="74" />
+      </div>
+      <div>
+        <div class="angle-label-row">
+          <span>方位角 φ</span>
+          <span id="phiSliderVal" class="mono" style="color: var(--accent-sky)">0.0°</span>
+        </div>
+        <input id="phiSlider" type="range" aria-label="方位角 φ" min="0" max="360" step="0.5" value="0" />
+      </div>
+      <div>
+        <div class="angle-label-row">
+          <span>三维滚转角 ψ</span>
+          <span id="rollSliderVal" class="mono" style="color: var(--accent-emerald)">0.0°</span>
+        </div>
+        <input id="rollSlider" type="range" aria-label="三维滚转角 ψ" min="-180" max="180" step="1" value="0" />
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 说明：近似范围与贴图来源 -->
+<dialog id="aboutModal" class="about-dialog" aria-labelledby="aboutTitle">
+  <div class="glass-panel modal-box">
+    <div class="panel-header" style="margin-bottom: 6px;">
+      <h2 id="aboutTitle" style="margin: 0; font-size: 16px; color: #fff;">这个画面怎么来的</h2>
+      <button id="btnCloseAbout" type="button" class="btn-action btn-secondary" style="flex: 0 0 auto; padding: 5px 12px;">关闭</button>
+    </div>
+    <div class="about-text">
+      <p>这是示意动画，不是数值模拟，也不是观测数据。</p>
+      <p>光线弯曲按史瓦西度规近似计算，自旋造成的偏折是附加的近似项。吸积盘亮度、喷流、尘埃环和电离锥按常见图像绘制，尺寸没有按真实比例。</p>
+      <p>下面两张贴图由 AI 图像模型 Nano Banana 生成。</p>
+    </div>
+    <div class="modal-grid">
+      <div class="asset-card">
+        <img id="previewDiskImg" loading="lazy" alt="AI 生成的吸积盘贴图" style="aspect-ratio: 1 / 1;" />
+        <div class="asset-title" style="color: #fde68a;">吸积盘贴图</div>
+      </div>
+      <div class="asset-card">
+        <img id="previewSkyImg" loading="lazy" alt="AI 生成的星空贴图" style="aspect-ratio: 16 / 9;" />
+        <div class="asset-title" style="color: var(--accent-sky);">星空贴图</div>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- WebGL Fallback Notice -->
+<div id="webglError" class="modal-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="webglErrorTitle" aria-describedby="webglErrorText" style="z-index: 50;">
+  <div class="glass-panel modal-box" style="max-width: 420px; text-align: center;">
+    <h2 id="webglErrorTitle" style="margin: 0; font-size: 17px; color: var(--accent-amber);">画面无法显示</h2>
+    <p id="webglErrorText" style="font-size: 13px; color: #cbd5e1; margin-top: 10px; line-height: 1.6;">
+      WebGL 没有正常运行，请开启浏览器的硬件加速，或换一个浏览器。<br /><a href="/" style="color: inherit;">返回首页</a>
+    </p>
+  </div>
+</div>

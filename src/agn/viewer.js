@@ -1,0 +1,648 @@
+import vertSrc from './quad.vert.glsl?raw';
+import sceneSrc from './scene.frag.glsl?raw';
+import bloomSrc from './bloom.frag.glsl?raw';
+
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const { diskUrl, skyUrl } = document.getElementById('glCanvas').dataset;
+
+function loadImage(url) {
+  const img = new Image();
+  img.src = url;
+  return img;
+}
+
+function showFallback() {
+  const notice = document.getElementById('webglError');
+  const about = document.getElementById('aboutModal');
+  if (about.open) about.close(); // 原生弹窗在最上层，会盖住提示
+  for (const el of document.body.children) el.inert = el !== notice;
+  notice.classList.remove('hidden');
+  notice.classList.add('flex-show');
+  notice.querySelector('a').focus();
+}
+
+// 桌面和手机各有一套按钮，焦点只交给当前看得见的那个
+function focusVisible(...els) {
+  els.find((el) => el?.getClientRects().length)?.focus();
+}
+
+function start() {
+  const canvas = document.getElementById('glCanvas');
+  const gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'high-performance' })
+          || canvas.getContext('experimental-webgl');
+
+  if (!gl) {
+    showFallback();
+    return;
+  }
+
+  let frameId = 0;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault(); // 允许浏览器稍后恢复上下文
+    cancelAnimationFrame(frameId);
+    frameId = 0;
+    showFallback();
+  });
+  // 贴图、着色器和缓冲都已失效，重新载入最可靠
+  canvas.addEventListener('webglcontextrestored', () => location.reload());
+
+  // --- Exact Bardeen-Press-Teukolsky (1972) Prograde ISCO Radius in r_g (M = 1) ---
+  function computeISCO(a) {
+    a = Math.max(0, Math.min(0.998, a));
+    const oneMinusA2 = Math.max(1 - a * a, 1e-6);
+    const z1 = 1 + Math.cbrt(oneMinusA2) * (Math.cbrt(1 + a) + Math.cbrt(1 - a));
+    const z2 = Math.sqrt(3 * a * a + z1 * z1);
+    return 3 + z2 - Math.sqrt(Math.max((3 - z1) * (3 + z1 + 2 * z2), 0));
+  }
+
+  const state = {
+    theta: 74.0,
+    phi: 0.0,
+    roll: 0.0,
+    targetTheta: 74.0,
+    targetPhi: 0.0,
+    targetRoll: 0.0,
+    dist: 42.0,
+    targetDist: 42.0,
+    spin: 0.95,
+    doppler: 1.0,
+    torus: 0.75,
+    jet: 0.95,
+    precessDeg: 10.0,
+    sheath: 0.85,
+    nlr: 0.80,
+    bloom: 0.85,
+    texBlend: 1.0,
+    speed: 1.0,
+    band: 0,
+    paused: false,
+    autoOrbit: true,
+    free3D: true,
+    cinemaMode: false,
+    simTime: 0.0
+  };
+
+  function compileShader(type, source) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, source);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.error('Shader error:', gl.getShaderInfoLog(sh));
+      return null;
+    }
+    return sh;
+  }
+
+  function buildProgram(vsSrc, fsSrc) {
+    const vs = compileShader(gl.VERTEX_SHADER, vsSrc);
+    const fs = compileShader(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return null;
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.error('Program link error:', gl.getProgramInfoLog(prog));
+      return null;
+    }
+    return prog;
+  }
+
+  const vsSrc = vertSrc;
+  const sceneProg = buildProgram(vsSrc, sceneSrc);
+  const postProg  = buildProgram(vsSrc, bloomSrc);
+  if (!sceneProg || !postProg) {
+    showFallback();
+    return;
+  }
+
+  // Fullscreen Quad Buffer
+  const quadBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  const scenePosLoc = gl.getAttribLocation(sceneProg, 'aPos');
+  const postPosLoc  = gl.getAttribLocation(postProg, 'aPos');
+
+  const uScene = {
+    res: gl.getUniformLocation(sceneProg, 'uResolution'),
+    time: gl.getUniformLocation(sceneProg, 'uTime'),
+    camPos: gl.getUniformLocation(sceneProg, 'uCamPos'),
+    camMat: gl.getUniformLocation(sceneProg, 'uCamMat'),
+    spin: gl.getUniformLocation(sceneProg, 'uSpin'),
+    isco: gl.getUniformLocation(sceneProg, 'uIsco'),
+    doppler: gl.getUniformLocation(sceneProg, 'uDoppler'),
+    torus: gl.getUniformLocation(sceneProg, 'uTorus'),
+    jet: gl.getUniformLocation(sceneProg, 'uJet'),
+    precess: gl.getUniformLocation(sceneProg, 'uPrecess'),
+    tanPrecess: gl.getUniformLocation(sceneProg, 'uTanPrecess'),
+    sheath: gl.getUniformLocation(sceneProg, 'uSheath'),
+    nlr: gl.getUniformLocation(sceneProg, 'uNlr'),
+    texBlend: gl.getUniformLocation(sceneProg, 'uTexBlend'),
+    band: gl.getUniformLocation(sceneProg, 'uBand'),
+    diskTex: gl.getUniformLocation(sceneProg, 'uDiskTex'),
+    skyTex: gl.getUniformLocation(sceneProg, 'uSkyTex')
+  };
+
+  const uPost = {
+    sceneTex: gl.getUniformLocation(postProg, 'uSceneTex'),
+    texelSize: gl.getUniformLocation(postProg, 'uTexelSize'),
+    bloomStrength: gl.getUniformLocation(postProg, 'uBloomStrength')
+  };
+
+  // --- 贴图 ---
+  function setupTexture(unit, imgEl) {
+    const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    const upload = () => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgEl);
+    };
+    if (imgEl.complete && imgEl.naturalWidth > 0) upload();
+    else imgEl.addEventListener('load', upload);
+    return tex;
+  }
+
+  const diskImgEl = loadImage(diskUrl);
+  const skyImgEl  = loadImage(skyUrl);
+  setupTexture(0, diskImgEl);
+  setupTexture(1, skyImgEl);
+
+  gl.useProgram(sceneProg);
+  gl.uniform1i(uScene.diskTex, 0);
+  gl.uniform1i(uScene.skyTex, 1);
+
+  gl.useProgram(postProg);
+  gl.uniform1i(uPost.sceneTex, 2);
+
+  // --- Offscreen Framebuffer for Pass 1 -> Pass 2 HDR Optical Bloom ---
+  const fbo = gl.createFramebuffer();
+  const fboTex = gl.createTexture();
+  let fboW = 1, fboH = 1;
+
+  function setupFBO(w, h) {
+    fboW = w; fboH = h;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, fboTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  let renderScale = 0.65;
+  let goodTicks = 0;
+  function tuneScale(fps) {
+    if (document.hidden) return;
+    if (fps < 40 && renderScale > 0.4) {
+      renderScale = Math.max(0.4, renderScale * (fps < 25 ? 0.75 : 0.88));
+      goodTicks = -12; // 降过之后等久一点再尝试升，避免来回跳
+      resizeCanvas();
+    } else if (fps > 56 && renderScale < 1 && ++goodTicks >= 4) {
+      renderScale = Math.min(1, renderScale * 1.1);
+      goodTicks = 0;
+      resizeCanvas();
+    }
+  }
+
+  function resizeCanvas() {
+    // 每个像素要追踪上百步光线，分辨率决定帧率；这里按实测帧率在 0.4–1 倍间调节
+    const w = Math.max(1, Math.floor(window.innerWidth * renderScale));
+    const h = Math.max(1, Math.floor(window.innerHeight * renderScale));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      setupFBO(w, h);
+    }
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // --- UI Elements ---
+  const agnTypeBadge = document.getElementById('agnTypeBadge');
+  const agnTypeDesc  = document.getElementById('agnTypeDesc');
+  const angleReadout = document.getElementById('angleReadout');
+  const iscoVal      = document.getElementById('iscoVal');
+  const betaVal      = document.getElementById('betaVal');
+  const jetBoostVal  = document.getElementById('jetBoostVal');
+  const fpsBadge     = document.getElementById('fpsBadge');
+
+  const thetaSlider = document.getElementById('thetaSlider');
+  const phiSlider   = document.getElementById('phiSlider');
+  const rollSlider  = document.getElementById('rollSlider');
+  const thetaSliderVal = document.getElementById('thetaSliderVal');
+  const phiSliderVal   = document.getElementById('phiSliderVal');
+  const rollSliderVal  = document.getElementById('rollSliderVal');
+
+  const spinSlider        = document.getElementById('spinSlider');
+  const dopplerSlider     = document.getElementById('dopplerSlider');
+  const torusSlider       = document.getElementById('torusSlider');
+  const jetSlider         = document.getElementById('jetSlider');
+  const precessSlider     = document.getElementById('precessSlider');
+  const sheathSlider      = document.getElementById('sheathSlider');
+  const nlrSlider         = document.getElementById('nlrSlider');
+  const bloomSlider       = document.getElementById('bloomSlider');
+  const texBlendSlider = document.getElementById('texBlendSlider');
+  const speedSlider       = document.getElementById('speedSlider');
+  const distSlider        = document.getElementById('distSlider');
+
+  const spinLabel        = document.getElementById('spinLabel');
+  const dopplerLabel     = document.getElementById('dopplerLabel');
+  const torusLabel       = document.getElementById('torusLabel');
+  const jetLabel         = document.getElementById('jetLabel');
+  const precessLabel     = document.getElementById('precessLabel');
+  const sheathLabel      = document.getElementById('sheathLabel');
+  const nlrLabel         = document.getElementById('nlrLabel');
+  const bloomLabel       = document.getElementById('bloomLabel');
+  const texBlendLabel = document.getElementById('texBlendLabel');
+  const speedLabel       = document.getElementById('speedLabel');
+  const distLabel        = document.getElementById('distLabel');
+
+  const controlPanel = document.getElementById('controlPanel');
+  const aboutModal  = document.getElementById('aboutModal');
+
+  let lastTypeKey = '';
+  function updateTelemetry() {
+    const th = state.theta;
+    const ph = ((state.phi % 360) + 360) % 360;
+    const rl = state.roll;
+
+    angleReadout.textContent = `倾角 θ = ${th.toFixed(1)}° · 方位 φ = ${ph.toFixed(0)}° · 滚转 ψ = ${rl.toFixed(0)}°`;
+    thetaSliderVal.textContent = `${th.toFixed(1)}°`;
+    phiSliderVal.textContent   = `${ph.toFixed(1)}°`;
+    rollSliderVal.textContent  = `${rl.toFixed(1)}°`;
+    thetaSlider.value = th.toFixed(1);
+    phiSlider.value   = ph.toFixed(1);
+    rollSlider.value  = rl.toFixed(0);
+
+    let typeKey = '';
+    if (th < 14) {
+      typeKey = 'blazar';
+      if (lastTypeKey !== typeKey) {
+        agnTypeBadge.textContent = '耀变体 (Blazar)';
+        agnTypeBadge.className = 'type-badge type-blazar';
+        agnTypeDesc.textContent = '视线直指相对论性喷流核心，多普勒聚束将同步辐射放大数倍，呈现极亮高能耀变特征。';
+      }
+    } else if (th < 48) {
+      typeKey = 'quasar';
+      if (lastTypeKey !== typeKey) {
+        agnTypeBadge.textContent = '类星体 / 塞弗特 1 型 (Quasar / Sy1)';
+        agnTypeBadge.className = 'type-badge type-quasar';
+        agnTypeDesc.textContent = '视线越过分子尘埃环，直视中心超大质量黑洞炽热吸积盘、X 射线冕区与高速宽线区。';
+      }
+    } else if (th < 76) {
+      typeKey = 'sy15';
+      if (lastTypeKey !== typeKey) {
+        agnTypeBadge.textContent = '中间视角 (Seyfert 1.5)';
+        agnTypeBadge.className = 'type-badge type-sy15';
+        agnTypeDesc.textContent = '吸积盘背面光线被强引力弯折成上下双拱形光晕；朝我们转来的一侧因相对论效应更亮。';
+      }
+    } else {
+      typeKey = 'sy2';
+      if (lastTypeKey !== typeKey) {
+        agnTypeBadge.textContent = '塞弗特 2 型 / 遮蔽型 AGN (Seyfert 2)';
+        agnTypeBadge.className = 'type-badge type-sy2';
+        agnTypeDesc.textContent = '侧视分子尘埃环遮蔽中心引擎，上下露出 [O III] 电离锥和喷流。';
+      }
+    }
+    lastTypeKey = typeKey;
+
+    const isco = computeISCO(state.spin);
+    const betaMax = Math.min(0.85, 1.0 / Math.sqrt(Math.max(isco - 1.0, 1.05)));
+    const betaJet = 0.78;
+    const gammaJet = 1.0 / Math.sqrt(1 - betaJet * betaJet);
+    const cosTh = Math.cos(th * Math.PI / 180);
+    const deltaJet = 1.0 / (gammaJet * (1 - betaJet * Math.abs(cosTh)));
+
+    iscoVal.innerHTML = `${isco.toFixed(2)} r<sub>g</sub>`;
+    betaVal.textContent = `${betaMax.toFixed(2)} c`;
+    jetBoostVal.textContent = `${deltaJet.toFixed(2)}×`;
+  }
+
+  // --- Pointer Drag & Pinch/Wheel Zoom ---
+  let isDragging = false;
+  let lastX = 0, lastY = 0;
+  let activePinchDist = null;
+  const pointers = new Map();
+
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      isDragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      state.autoOrbit = false;
+      document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
+    } else if (pointers.size === 2) {
+      isDragging = false;
+      const pts = Array.from(pointers.values());
+      activePinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 2 && activePinchDist !== null) {
+      const pts = Array.from(pointers.values());
+      const newDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const delta = activePinchDist - newDist;
+      activePinchDist = newDist;
+      state.targetDist = Math.max(11, Math.min(130, state.targetDist + delta * 0.12));
+      distSlider.value = state.targetDist.toFixed(0);
+      distLabel.innerHTML = `${state.targetDist.toFixed(1)} r<sub>g</sub>`;
+      return;
+    }
+
+    if (!isDragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+
+    if (state.free3D) {
+      const rollRad = state.roll * Math.PI / 180;
+      const cr = Math.cos(rollRad), sr = Math.sin(rollRad);
+      const rdx = dx * cr + dy * sr;
+      const rdy = -dx * sr + dy * cr;
+      state.targetPhi -= rdx * 0.35;
+      state.targetTheta = Math.max(1.0, Math.min(89.5, state.targetTheta - rdy * 0.32));
+      const normY = (e.clientY / Math.max(window.innerHeight, 1)) - 0.5;
+      const normX = (e.clientX / Math.max(window.innerWidth, 1)) - 0.5;
+      const torque = (dx * (-normY) + dy * normX) * 0.38;
+      state.targetRoll = ((state.targetRoll + torque + 540) % 360) - 180;
+    } else {
+      state.targetPhi -= dx * 0.35;
+      state.targetTheta = Math.max(1.0, Math.min(89.5, state.targetTheta - dy * 0.32));
+    }
+    clearActivePreset();
+  });
+
+  function endPointer(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) activePinchDist = null;
+    if (pointers.size === 0) isDragging = false;
+  }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    state.targetDist = Math.max(11, Math.min(130, state.targetDist + e.deltaY * 0.035));
+    distSlider.value = state.targetDist.toFixed(0);
+    distLabel.innerHTML = `${state.targetDist.toFixed(1)} r<sub>g</sub>`;
+  }, { passive: false });
+
+  function clearActivePreset() {
+    document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+  }
+
+  // --- Controls Event Listeners ---
+  thetaSlider.addEventListener('input', (e) => { state.targetTheta = parseFloat(e.target.value); clearActivePreset(); });
+  phiSlider.addEventListener('input', (e) => {
+    state.targetPhi = parseFloat(e.target.value);
+    state.autoOrbit = false;
+    document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
+  });
+  rollSlider.addEventListener('input', (e) => { state.targetRoll = parseFloat(e.target.value); });
+
+  spinSlider.addEventListener('input', (e) => { state.spin = parseFloat(e.target.value); spinLabel.textContent = state.spin.toFixed(2); });
+  dopplerSlider.addEventListener('input', (e) => { state.doppler = parseFloat(e.target.value); dopplerLabel.textContent = `${Math.round(state.doppler * 100)}%`; });
+  torusSlider.addEventListener('input', (e) => { state.torus = parseFloat(e.target.value); torusLabel.textContent = `${Math.round(state.torus * 100)}%`; });
+  jetSlider.addEventListener('input', (e) => { state.jet = parseFloat(e.target.value); jetLabel.textContent = `${Math.round(state.jet * 100)}%`; });
+  precessSlider.addEventListener('input', (e) => { state.precessDeg = parseFloat(e.target.value); precessLabel.textContent = `${state.precessDeg.toFixed(1)}°`; });
+  sheathSlider.addEventListener('input', (e) => { state.sheath = parseFloat(e.target.value); sheathLabel.textContent = `${Math.round(state.sheath * 100)}%`; });
+  nlrSlider.addEventListener('input', (e) => { state.nlr = parseFloat(e.target.value); nlrLabel.textContent = `${Math.round(state.nlr * 100)}%`; });
+  bloomSlider.addEventListener('input', (e) => { state.bloom = parseFloat(e.target.value); bloomLabel.textContent = `${Math.round(state.bloom * 100)}%`; });
+  texBlendSlider.addEventListener('input', (e) => { state.texBlend = parseFloat(e.target.value); texBlendLabel.textContent = `${Math.round(state.texBlend * 100)}%`; });
+  speedSlider.addEventListener('input', (e) => { state.speed = parseFloat(e.target.value); speedLabel.textContent = `${state.speed.toFixed(1)}×`; });
+  distSlider.addEventListener('input', (e) => { state.targetDist = parseFloat(e.target.value); distLabel.innerHTML = `${state.targetDist.toFixed(1)} r<sub>g</sub>`; });
+
+  document.querySelectorAll('.preset-btn[data-theta]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      clearActivePreset();
+      btn.classList.add('active');
+      state.targetTheta = parseFloat(btn.dataset.theta);
+      state.targetDist  = parseFloat(btn.dataset.dist);
+      distSlider.value  = state.targetDist.toFixed(0);
+      distLabel.innerHTML = `${state.targetDist.toFixed(1)} r<sub>g</sub>`;
+    });
+  });
+
+  document.querySelectorAll('.band-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.band-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.band = parseInt(btn.dataset.band, 10);
+    });
+  });
+
+  const controlsButtons = ['btnToggleControls', 'btnToggleControlsMobile'].map((id) => document.getElementById(id));
+  controlsButtons.forEach((btn) => btn.addEventListener('click', () => controlPanel.classList.toggle('hidden')));
+  document.getElementById('btnCloseControls').addEventListener('click', () => {
+    controlPanel.classList.add('hidden');
+    focusVisible(...controlsButtons);
+  });
+
+  function openAbout() { aboutModal.showModal(); }
+  function closeAbout() { aboutModal.close(); }
+  document.getElementById('btnAbout').addEventListener('click', openAbout);
+  document.getElementById('btnAboutMobile').addEventListener('click', openAbout);
+  document.getElementById('btnCloseAbout').addEventListener('click', closeAbout);
+  aboutModal.addEventListener('click', (e) => { if (e.target === aboutModal) closeAbout(); });
+
+  let cinemaOpener = null;
+  function setCinemaMode(on) {
+    state.cinemaMode = on;
+    if (on) cinemaOpener = document.activeElement.closest('.hud-layer') && document.activeElement;
+    document.body.classList.toggle('cinema-mode', on);
+    document.querySelectorAll('.hud-layer').forEach((el) => { el.inert = on; }); // 看不见的控件不接收焦点
+    document.getElementById('btnExitCinema').classList.toggle('hidden', !on);
+    if (on) document.getElementById('btnExitCinema').focus();
+    else focusVisible(cinemaOpener, document.getElementById('btnCinema'), ...controlsButtons);
+  }
+  document.getElementById('btnCinema').addEventListener('click', () => setCinemaMode(true));
+  document.getElementById('btnExitCinema').addEventListener('click', () => setCinemaMode(false));
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || aboutModal.open || canvas.inert) return;
+    if (e.key === 'h' || e.key === 'H') setCinemaMode(!state.cinemaMode);
+  });
+
+  document.getElementById('btnFree3D').addEventListener('click', (e) => {
+    state.free3D = !state.free3D;
+    e.target.textContent = state.free3D ? '视角：自由翻滚' : '视角：锁定天顶';
+    e.target.style.color = state.free3D ? 'var(--accent-emerald)' : '#cbd5e1';
+    if (!state.free3D) state.targetRoll = 0;
+  });
+
+  document.getElementById('btnAutoOrbit').addEventListener('click', (e) => {
+    state.autoOrbit = !state.autoOrbit;
+    e.target.textContent = state.autoOrbit ? '自动环绕：开' : '自动环绕：关';
+  });
+
+  document.getElementById('btnPlayPause').addEventListener('click', (e) => {
+    state.paused = !state.paused;
+    e.target.textContent = state.paused ? '继续演化' : '暂停演化';
+  });
+
+  document.getElementById('btnResetView').addEventListener('click', () => {
+    state.targetTheta = 74.0; state.targetPhi = 0.0; state.targetRoll = 0.0; state.targetDist = 42.0;
+    state.spin = 0.95; state.doppler = 1.0; state.torus = 0.75; state.jet = 0.95;
+    state.precessDeg = 10.0; state.sheath = 0.85; state.nlr = 0.80; state.bloom = 0.85;
+    state.texBlend = 1.0; state.speed = 1.0; state.band = 0; state.autoOrbit = true;
+    spinSlider.value = '0.95'; spinLabel.textContent = '0.95';
+    dopplerSlider.value = '1'; dopplerLabel.textContent = '100%';
+    torusSlider.value = '0.75'; torusLabel.textContent = '75%';
+    jetSlider.value = '0.95'; jetLabel.textContent = '95%';
+    precessSlider.value = '10'; precessLabel.textContent = '10.0°';
+    sheathSlider.value = '0.85'; sheathLabel.textContent = '85%';
+    nlrSlider.value = '0.80'; nlrLabel.textContent = '80%';
+    bloomSlider.value = '0.85'; bloomLabel.textContent = '85%';
+    texBlendSlider.value = '1'; texBlendLabel.textContent = '100%';
+    speedSlider.value = '1.0'; speedLabel.textContent = '1.0×';
+    distSlider.value = '42'; distLabel.innerHTML = '42.0 r<sub>g</sub>';
+    document.getElementById('btnAutoOrbit').textContent = '自动环绕：开';
+    document.querySelectorAll('.band-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
+    document.querySelectorAll('.preset-btn[data-theta]').forEach((b, i) => b.classList.toggle('active', i === 2));
+  });
+
+  // --- 2-Pass Render Loop ---
+  let lastFrame = performance.now();
+  let fpsFrames = 0;
+  let fpsTimer = lastFrame;
+  let lastTelemetry = 0;
+
+  function render(now) {
+    const dt = Math.min((now - lastFrame) * 0.001, 0.05);
+    lastFrame = now;
+
+    if (!state.paused) {
+      state.simTime += dt * state.speed;
+      if (state.autoOrbit) {
+        state.targetPhi = (state.targetPhi + dt * 7.5) % 360;
+      }
+    }
+
+    const damp = 1.0 - Math.exp(-8.5 * dt);
+    state.theta += (state.targetTheta - state.theta) * damp;
+    state.dist  += (state.targetDist - state.dist) * damp;
+
+    let dPhi = state.targetPhi - state.phi;
+    while (dPhi > 180) dPhi -= 360;
+    while (dPhi < -180) dPhi += 360;
+    state.phi += dPhi * damp;
+
+    let dRoll = state.targetRoll - state.roll;
+    while (dRoll > 180) dRoll -= 360;
+    while (dRoll < -180) dRoll += 360;
+    state.roll += dRoll * damp;
+
+    const thRad = state.theta * Math.PI / 180;
+    const phRad = state.phi * Math.PI / 180;
+    const cx = state.dist * Math.sin(thRad) * Math.sin(phRad);
+    const cy = state.dist * Math.cos(thRad);
+    const cz = state.dist * Math.sin(thRad) * Math.cos(phRad);
+
+    const flen = Math.hypot(cx, cy, cz) || 1;
+    const fx = -cx / flen, fy = -cy / flen, fz = -cz / flen;
+    let rx = -fz, ry = 0, rz = fx;
+    const rlen = Math.hypot(rx, ry, rz) || 1;
+    rx /= rlen; rz /= rlen;
+    const ux = ry * fz - rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy - ry * fx;
+
+    const rlRad = state.roll * Math.PI / 180;
+    const cRoll = Math.cos(rlRad), sRoll = Math.sin(rlRad);
+    const camMat = new Float32Array([
+      rx * cRoll + ux * sRoll,  ry * cRoll + uy * sRoll,  rz * cRoll + uz * sRoll,
+      -rx * sRoll + ux * cRoll, -ry * sRoll + uy * cRoll, -rz * sRoll + uz * cRoll,
+      fx, fy, fz
+    ]);
+
+    // --- PASS 1: Relativistic Raymarching into HDR-Encoded Framebuffer ---
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, fboW, fboH);
+    gl.useProgram(sceneProg);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.enableVertexAttribArray(scenePosLoc);
+    gl.vertexAttribPointer(scenePosLoc, 2, gl.FLOAT, false, 0, 0);
+
+    const precRad = state.precessDeg * Math.PI / 180;
+    gl.uniform2f(uScene.res, fboW, fboH);
+    gl.uniform1f(uScene.time, state.simTime);
+    gl.uniform3f(uScene.camPos, cx, cy, cz);
+    gl.uniformMatrix3fv(uScene.camMat, false, camMat);
+    gl.uniform1f(uScene.spin, state.spin);
+    gl.uniform1f(uScene.isco, computeISCO(state.spin));
+    gl.uniform1f(uScene.doppler, state.doppler);
+    gl.uniform1f(uScene.torus, state.torus);
+    gl.uniform1f(uScene.jet, state.jet);
+    gl.uniform1f(uScene.precess, precRad);
+    gl.uniform1f(uScene.tanPrecess, Math.tan(precRad));
+    gl.uniform1f(uScene.sheath, state.sheath);
+    gl.uniform1f(uScene.nlr, state.nlr);
+    gl.uniform1f(uScene.texBlend, state.texBlend);
+    gl.uniform1i(uScene.band, state.band);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // --- PASS 2: Multi-Scale Physical Optical Bloom + ACES Tone Mapping ---
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(postProg);
+    gl.enableVertexAttribArray(postPosLoc);
+    gl.vertexAttribPointer(postPosLoc, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, fboTex);
+    gl.uniform2f(uPost.texelSize, 1.0 / fboW, 1.0 / fboH);
+    gl.uniform1f(uPost.bloomStrength, state.bloom);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    if (now - lastTelemetry >= 80) {
+      updateTelemetry();
+      lastTelemetry = now;
+    }
+
+    fpsFrames++;
+    if (now - fpsTimer >= 450) {
+      const fps = Math.round((fpsFrames * 1000) / (now - fpsTimer));
+      fpsBadge.textContent = `${fps} FPS`;
+        tuneScale(fps);
+      fpsFrames = 0;
+      fpsTimer = now;
+    }
+
+    if (!gl.isContextLost()) frameId = requestAnimationFrame(render);
+  }
+
+  function applyReducedMotion() {
+    if (!reduceMotion.matches) return;
+    state.paused = true;
+    state.autoOrbit = false;
+    document.getElementById('btnPlayPause').textContent = '继续演化';
+    document.getElementById('btnAutoOrbit').textContent = '自动环绕：关';
+  }
+  reduceMotion.addEventListener('change', applyReducedMotion);
+  applyReducedMotion();
+  updateTelemetry();
+  frameId = requestAnimationFrame(render);
+}
+
+start();

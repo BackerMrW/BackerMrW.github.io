@@ -1,0 +1,285 @@
+// 在真实浏览器里检查首页和 /agn/。默认用 Chrome，本机可设 BROWSER_CHANNEL=msedge
+import assert from 'node:assert/strict';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, join, normalize } from 'node:path';
+import { after, afterEach, before, describe, test } from 'node:test';
+import { chromium } from 'playwright-core';
+
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+let server, base, browser;
+
+before(async () => {
+  server = createServer((req, res) => {
+    let file = join('dist', normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
+    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+    const found = existsSync(file);
+    if (!found) file = 'dist/404.html';
+    res.writeHead(found ? 200 : 404, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-length': statSync(file).size });
+    createReadStream(file).pipe(res);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL ?? 'chrome',
+    args: ['--enable-unsafe-swiftshader'], // CI 没有显卡，/agn/ 用软件 WebGL
+  });
+});
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+async function open(path = '/', { init, ...options } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options });
+  if (init) await context.addInitScript(init);
+  const page = await context.newPage();
+  const errors = [];
+  const requests = [];
+  const responses = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('request', (r) => requests.push(r.url()));
+  page.on('response', (r) => responses.push(r));
+  await page.goto(base + path, { waitUntil: 'networkidle' });
+  return { context, page, errors, requests, responses };
+}
+// 只查界面时不真的画，CI 的软件渲染太慢；真实出画面由单独一项测试负责
+const skipDrawing = () => { WebGLRenderingContext.prototype.drawArrays = () => {}; };
+const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
+
+describe('首页', { concurrency: 4 }, () => {
+  for (const [width, height] of [[360, 740], [768, 1024], [1440, 900], [844, 390]]) {
+    test(`${width}×${height}：无横向滚动，灯箱照片不变形，关闭按钮在屏幕内`, async () => {
+      const { context, page, errors } = await open('/', { viewport: { width, height } });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      for (const i of [0, 1, 2]) {
+        await page.locator('a[data-photo]').nth(i).click();
+        const image = page.locator('#lightbox img');
+        await image.evaluate((img) => img.decode());
+        const { shown, natural } = await image.evaluate((img) => {
+          const r = img.getBoundingClientRect();
+          return { shown: r.width / r.height, natural: img.naturalWidth / img.naturalHeight };
+        });
+        assert.ok(Math.abs(shown / natural - 1) < 0.01, `显示比例 ${shown}，原图比例 ${natural}`);
+        const button = page.locator('#lightbox button');
+        const box = await button.boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= height && box.x + box.width <= width, JSON.stringify(box));
+        await button.click();
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('手机首次加载不超过 500 KB，且没有第三方请求', async () => {
+    const { context, requests, responses } = await open('/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
+    let total = 0;
+    for (const url of requests) assert.ok(url.startsWith('data:') || new URL(url).origin === base, url);
+    for (const r of responses) {
+      total += Number(r.headers()['content-length'] ?? 0);
+    }
+    assert.ok(total > 0 && total <= 500 * 1024, `${Math.round(total / 1024)} KB`);
+    await context.close();
+  });
+
+  test('灯箱：Esc 关闭并归还焦点，Ctrl+点击不拦截', async () => {
+    const { context, page } = await open();
+    const link = page.locator('a[data-photo]').first();
+    await link.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), true);
+    assert.match(await page.locator('#lightbox-title').innerText(), /M42 猎户座大星云，总曝光 2 小时 34 分/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), false);
+    assert.equal(await link.evaluate((a) => document.activeElement === a), true);
+    await link.click({ modifiers: ['Control'] });
+    assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), false);
+    await context.close();
+  });
+
+  test('导航跳转后标题不被挡住', async () => {
+    const { context, page } = await open('/', { reducedMotion: 'reduce' });
+    for (const id of ['research', 'photos']) {
+      await page.click(`nav a[href="#${id}"]`);
+      const top = await page.locator(`#${id}-title`).evaluate((h) => h.getBoundingClientRect().top);
+      assert.ok(top >= 64 && top < 260, `${id}: ${top}`);
+    }
+    await context.close();
+  });
+
+  test('星空会动，暂停后静止，刷新后仍暂停', async () => {
+    const { context, page } = await open();
+    const first = await canvasData(page);
+    await page.waitForTimeout(700);
+    assert.notEqual(await canvasData(page), first);
+    await page.click('#sky-toggle');
+    assert.equal(await page.innerText('#sky-toggle'), '播放星空');
+    await page.reload();
+    assert.equal(await page.innerText('#sky-toggle'), '播放星空');
+    const paused = await canvasData(page);
+    await page.waitForTimeout(500);
+    assert.equal(await canvasData(page), paused);
+    await context.close();
+  });
+
+  test('系统减少动态时星空默认静止', async () => {
+    const { context, page } = await open('/', { reducedMotion: 'reduce' });
+    const first = await canvasData(page);
+    await page.waitForTimeout(500);
+    assert.equal(await canvasData(page), first);
+    assert.equal(await page.innerText('#sky-toggle'), '播放星空');
+    await context.close();
+  });
+
+  test('之前选过播放，开启减少动态后仍静止', async () => {
+    const { context, page } = await open();
+    await page.click('#sky-toggle');
+    await page.click('#sky-toggle');
+    assert.equal(await page.innerText('#sky-toggle'), '暂停星空');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    const first = await canvasData(page);
+    await page.waitForTimeout(500);
+    assert.equal(await canvasData(page), first);
+    await context.close();
+  });
+
+  test('禁用 JS 时内容完整，照片链接直达图片', async () => {
+    const { context, page } = await open('/', { javaScriptEnabled: false });
+    for (const text of ['BackerMrW', '活动星系核与 TeV 耀变体的光变和偏振', 'siril-ipados']) assert.ok(await page.getByText(text).first().isVisible(), text);
+    const response = await page.goto(base + (await page.locator('a[data-photo]').first().getAttribute('href')));
+    assert.match(response.headers()['content-type'], /^image\//);
+    await context.close();
+  });
+});
+
+// 逐个执行：各页面共用一个渲染进程，没有显卡时并行会互相卡死
+describe('其他页面', () => {
+  // 失败的测试走不到自己的 close，留着的页面会拖住后面的测试
+  afterEach(() => Promise.all(browser.contexts().map((c) => c.close())));
+
+  test('/agn/ 标题如实，说明贴图来源，能返回首页', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    assert.equal(await page.innerText('h1'), '活动星系核示意');
+    assert.doesNotMatch(await page.content(), /GRMHD/);
+    assert.match(await page.locator('#aboutModal').textContent(), /不是数值模拟[\s\S]*AI 图像模型/);
+    assert.equal(await page.locator('.back-link').getAttribute('href'), '/#research');
+    await context.close();
+  });
+
+  test('/agn/ 键盘焦点不进入被遮住或隐藏的控件', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 800, height: 300 }, reducedMotion: 'reduce', init: skipDrawing });
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    await page.locator('#btnAbout').focus();
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest('#aboutModal')), await focused());
+    }
+    await page.keyboard.press('Escape');
+    assert.equal(await focused(), 'btnAbout');
+    await page.locator('#btnCinema').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await focused(), 'btnExitCinema');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await page.evaluate(() => !document.activeElement.closest('.hud-layer')), await focused());
+    }
+    await context.close();
+  });
+
+  test('/agn/ 能画出画面，WebGL 丢失后显示提示', async () => {
+    const { context, page, errors } = await open('/agn/', { viewport: { width: 320, height: 240 } });
+    await page.waitForFunction(() => /\d+ FPS/.test(document.getElementById('fpsBadge').textContent), null, { timeout: 90000 });
+    assert.ok(await page.locator('#webglError').isHidden());
+    assert.deepEqual(errors, []);
+    await page.evaluate(() => document.getElementById('glCanvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+    await page.locator('#webglError').waitFor({ state: 'visible' });
+    await context.close();
+  });
+
+  // 提示出现后，焦点只能停在提示里
+  async function assertNoticeOwnsFocus(page) {
+    await page.locator('#webglError').waitFor({ state: 'visible' });
+    assert.ok(await page.evaluate(() => !!document.activeElement.closest('#webglError')));
+    await page.keyboard.press('h');
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest('#webglError')));
+    }
+  }
+
+  for (const [name, init] of [
+    ['不支持 WebGL', () => { HTMLCanvasElement.prototype.getContext = () => null; }],
+    ['着色器编译失败', () => { WebGLRenderingContext.prototype.getShaderParameter = () => false; }],
+  ]) {
+    test(`/agn/ ${name}时显示提示并接管焦点`, async () => {
+      const { context, page, errors } = await open('/agn/', { init });
+      await assertNoticeOwnsFocus(page);
+      assert.deepEqual(errors.filter((e) => !e.startsWith('Shader error')), []);
+      await context.close();
+    });
+  }
+
+  test('/agn/ 说明打开时 WebGL 丢失，提示不被说明盖住', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    await page.click('#btnAbout');
+    await page.evaluate(() => document.getElementById('glCanvas').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+    await assertNoticeOwnsFocus(page);
+    assert.ok(await page.locator('#aboutModal').isHidden());
+    await context.close();
+  });
+
+  test('/agn/ 手机上收起参数、退出隐藏界面后，焦点回到看得见的按钮', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 360, height: 740 }, init: skipDrawing });
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    await page.keyboard.press('h');
+    assert.equal(await focused(), 'btnExitCinema');
+    await page.keyboard.press('Enter');
+    assert.equal(await focused(), 'btnToggleControlsMobile');
+    await page.keyboard.press('Enter');
+    await page.locator('#btnCloseControls').focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await page.locator('#controlPanel').isHidden());
+    assert.equal(await focused(), 'btnToggleControlsMobile');
+    await page.locator('#btnAboutMobile').focus();
+    await page.keyboard.press('h');
+    await page.keyboard.press('h');
+    assert.equal(await focused(), 'btnAboutMobile');
+    await context.close();
+  });
+
+  test('/agn/ 打开后再开启减少动态，画面停下', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    const angle = () => page.locator('#phiSlider').inputValue();
+    const first = await angle();
+    await page.waitForFunction((v) => document.getElementById('phiSlider').value !== v, first);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForTimeout(1500); // 等视角缓动结束
+    const stopped = await angle();
+    await page.waitForTimeout(1000);
+    assert.equal(await angle(), stopped);
+    assert.equal(await page.locator('#btnAutoOrbit').textContent(), '自动环绕：关');
+    await context.close();
+  });
+
+  test('/agn/ 禁用 JS 时说明和贴图可见，没有失效的按钮', async () => {
+    const { context, page } = await open('/agn/', { javaScriptEnabled: false, viewport: { width: 360, height: 740 } });
+    for (const text of ['这是示意动画', '由 AI 图像模型']) assert.ok(await page.getByText(text).isVisible(), text);
+    assert.ok(await page.locator('.hud-card noscript p').isVisible()); // getByText 不查 noscript 里的文字
+    assert.equal(await page.locator('button:visible, input:visible').count(), 0);
+    await page.locator('#previewSkyImg').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.querySelectorAll('.asset-card img')].every((i) => i.naturalWidth > 0));
+    await context.close();
+  });
+
+  test('不存在的地址显示 404 页', async () => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const response = await page.goto(base + '/nope/');
+    assert.equal(response.status(), 404);
+    assert.ok(await page.getByText('没有这个页面').isVisible());
+    await context.close();
+  });
+});
