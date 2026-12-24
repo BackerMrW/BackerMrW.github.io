@@ -39,7 +39,7 @@ const pwErrors = pwResult?.fieldErrors ?? {};
             <p>{view.user.email}</p>
             <p>{view.user.createdAtText}加入</p>
           </div>
-          {view.user.isAdmin && <a class="btn btn-secondary" href={PATHS.admin}>管理邀请</a>}
+          {view.user.canInvite && <a class="btn btn-secondary" href={PATHS.admin}>管理邀请</a>}
         </header>
         <NoticeBar notice={notice} />
 

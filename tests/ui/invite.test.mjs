@@ -37,7 +37,9 @@ const layout = (page) =>
 test('生成链接，用它注册，链接随即失效', async () => {
   const owner = await newContext(browser, { ip, cookies, width: 360, height: 740 });
   const admin = await owner.newPage();
-  await admin.goto(base + '/admin');
+  await admin.goto(base + '/account');
+  await Promise.all([admin.waitForNavigation(), admin.click('main a:has-text("管理邀请")')]);
+  assert.equal(new URL(admin.url()).pathname, '/admin');
   await click(admin, '生成邀请链接');
   assert.equal(await admin.innerText('#notice'), '邀请链接已生成，可以在下面复制。');
   assert.deepEqual(await layout(admin), { wide: false, small: 0 });

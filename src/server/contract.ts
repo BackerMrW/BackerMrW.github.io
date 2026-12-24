@@ -96,7 +96,7 @@ export interface AccountView {
     nickname: string;
     initial: string;                      // 昵称第一个字（按字素切分，字母转大写），头像用
     email: string;
-    isAdmin: boolean;
+    canInvite: boolean;                   // 管理员且为邀请制：显示「管理邀请」
     createdAtText: string;                // 「2026年12月24日」，Asia/Shanghai
   };
   sessions: {

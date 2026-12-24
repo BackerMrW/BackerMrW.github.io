@@ -43,8 +43,8 @@ export const expired = '页面已过期，请重新提交。';
 export const invalidVerify =
   '验证链接不能用了。它可能已经用过，或者超过了 24 小时。可以在下面重新发送。';
 export const invalidReset = '重置链接不能用了。它可能已经用过，或者超过了 30 分钟。';
-export const invalidInvite =
-  '邀请链接已失效或已使用。如果你刚用它注册过，请查收验证邮件；否则请向站长要一个新的。';
+/** 只用来认出「邀请不可用」，注册页据此换成专门的说明 */
+export const invalidInvite = '邀请链接不能用了。';
 export async function submit(
   ctx: PageContext,
   intent: Intent | null,

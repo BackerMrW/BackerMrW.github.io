@@ -1,4 +1,4 @@
-// 账户页：退出其他登录、管理入口、窄屏布局（禁用 JS）
+// 账户页：退出其他登录、内容入口、窄屏布局（禁用 JS）
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { client } from '../helpers/worker.mjs';
@@ -42,17 +42,16 @@ test('退出其他登录：别处失效，当前保留', async () => {
   await page.context().close();
 });
 
-test('只有管理员看到「管理邀请」', async () => {
-  for (const admin of [false, true]) {
-    const { cookies } = await createUser(base, { ip, tag: admin ? 'entrya' : 'entrym', admin });
-    const page = await open(cookies, 1280);
-    assert.equal(await page.locator('main a[href="/admin"]').count(), admin ? 1 : 0);
-    assert.deepEqual(
-      await page.locator('.entries a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
-      ['/', '/agn/'],
-    );
-    await page.context().close();
-  }
+test('内容入口；开放注册时管理员也没有「管理邀请」', async () => {
+  const { cookies } = await createUser(base, { ip, tag: 'entry', admin: true });
+  const page = await open(cookies, 1280);
+  assert.deepEqual(
+    await page.locator('main a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
+    ['/', '/agn/'],
+  );
+  await page.goto(base + '/auth/reset?token=x');
+  assert.equal(await page.getAttribute('main a', 'href'), '/account');
+  await page.context().close();
 });
 
 test('360px：最长昵称、错误提示和展开的改密表单都不撑破页面', async () => {

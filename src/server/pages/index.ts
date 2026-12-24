@@ -186,8 +186,9 @@ export async function accountPage(ctx: PageContext): Promise<PageOutcome<Account
       )
     : null;
   if (result && 'kind' in result) return result;
-  const { results } = await getEnv()
-    .DB.prepare(
+  const env = getEnv();
+  const { results } = await env.DB
+    .prepare(
       `SELECT created_at,id=? AS is_current,count(*) OVER () AS total
 FROM sessions WHERE user_id=? AND expires_at>?
 ORDER BY is_current DESC,created_at DESC,rowid DESC LIMIT 5`,
@@ -203,7 +204,7 @@ ORDER BY is_current DESC,created_at DESC,rowid DESC LIMIT 5`,
         initial:
           new Intl.Segmenter().segment(user.nickname).containing(0)?.segment.toLocaleUpperCase() ??
           '',
-        isAdmin: user.role === 'admin',
+        canInvite: env.REGISTRATION === 'invite' && can(user, 'admin:view'),
         createdAtText: formatDate(user.createdAt),
       },
       notice: result ? alert(result.formError) : noticeFor('account', notice),

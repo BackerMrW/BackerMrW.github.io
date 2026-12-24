@@ -61,7 +61,12 @@ const errors = form?.result?.fieldErrors ?? {};
       <section class="card auth" aria-labelledby="page-title">
         <h1 id="page-title">设置新密码</h1>
         <NoticeBar notice={notice} />
-        <a class="btn btn-primary" href={invalid.links.forgot}>重新发送重置链接</a>
+        {/* 找回密码页只对未登录的人开放，已登录的直接去账户页改 */}
+        {Astro.locals.user ? (
+          <a class="btn btn-primary" href={PATHS.account}>去账户页修改密码</a>
+        ) : (
+          <a class="btn btn-primary" href={invalid.links.forgot}>重新发送重置链接</a>
+        )}
       </section>
     )
   }
