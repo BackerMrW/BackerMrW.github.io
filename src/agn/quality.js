@@ -1,8 +1,8 @@
 // 画面尺寸和停稳判断的计算，不碰页面和 WebGL，方便单独测试。
 // 每个像素要追踪上百步光线，像素数基本决定帧率：动的时候按实测速度决定画多少像素，停稳后补到屏幕原生分辨率。
 
-const TARGET_FPS = 45;
-const LOW_FPS = 40; // 低于它就降
+const TARGET_FPS = 48;
+const LOW_FPS = 43; // 低于它就降
 const HIGH_FPS = 54; // 高于它才升，和 LOW_FPS 拉开，避免来回跳；60 帧的屏幕测出来会略低于 60
 const START_PIXELS = 330_000; // 还没测过速度时，先保流畅
 const HOLD_MS = 8000; // 降过之后，隔一阵再考虑升
@@ -39,7 +39,9 @@ export function createQuality() {
   let stripPixels = 0;
   let stripMs = 0;
   let tooShort = false;
-  let lowFps = LOW_FPS;
+  let lowFps = LOW_FPS; // 认为系统限帧时会调低
+  let capCheckAt = 0; // 到时间再确认一次是不是还在限帧
+  let capCheckMs = RETRY_MS;
   let limitedByPixels = false; // 已确认少画像素帧率就会上去
   let trial = null; // 上一次换档，等下一次测速看效果
   let failedAt = Infinity; // 升到这么多像素时失败过，下次只往中间试
@@ -60,6 +62,11 @@ export function createQuality() {
     trial = { drawn, fps };
     raisedAt = now;
     return change(Math.min(next, Math.sqrt(drawn * failedAt)));
+  };
+  const assumeCapped = (fps, now) => {
+    lowFps = Math.min(lowFps, fps * 0.85);
+    capCheckAt = now + capCheckMs;
+    capCheckMs = Math.min(capCheckMs * 2, 10 * RETRY_MS);
   };
   const backOff = (now) => {
     retryAt = now + retryMs;
@@ -93,13 +100,16 @@ export function createQuality() {
       if (!measured && limitedByPixels) retryAt = now + RETRY_MS; // 刚估过速度，不急着怀疑是系统限帧
       measured = true;
       speed = fps * drawn;
-      if (fps >= LOW_FPS) lowFps = LOW_FPS;
+      if (fps >= LOW_FPS) {
+        lowFps = LOW_FPS;
+        capCheckMs = RETRY_MS;
+      } else if (lowFps < LOW_FPS && now >= capCheckAt) lowFps = LOW_FPS; // 限帧可能已经解除，下面会降一档试试，没变快就恢复
 
       const last = trial;
       trial = null;
       if (last?.down) {
         if (drawn < last.drawn * 0.85 && fps < last.fps * 1.08) { // 少画了也没变快，瓶颈不在这里，恢复清晰度
-          lowFps = fps * 0.85;
+          assumeCapped(fps, now);
           failedAt = Infinity;
           limitedByPixels = false;
           return change(last.drawn);
@@ -114,7 +124,7 @@ export function createQuality() {
           return change(last.drawn);
         }
         limitedByPixels = fps < last.fps * 0.93; // 多画了确实变慢，说明瓶颈就是像素数，不必再试探
-        if (last.fps < LOW_FPS) lowFps = Math.min(lowFps, fps * 0.85); // 多画了也没变慢，是系统限帧，别再当成慢而降档
+        if (last.fps < LOW_FPS) assumeCapped(fps, now); // 多画了也没变慢，是系统限帧，别再当成慢而降档
       }
       if (raisedAt !== null && now - raisedAt >= PROVE_MS && fps >= lowFps) { // 撑住了，之前的失败不再算数
         raisedAt = null;

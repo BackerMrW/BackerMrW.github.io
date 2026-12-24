@@ -472,6 +472,50 @@ describe('其他页面', () => {
     await context.close();
   });
 
+  test('/agn/ 鼠标收起参数后，焦点留在“参数”按钮上', async () => {
+    const { context, page } = await open('/agn/', { init: skipDrawing });
+    await page.click('#btnToggleControls');
+    await page.click('#btnCloseControls');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'btnToggleControls');
+    await context.close();
+  });
+
+  test('/agn/ 第一张画到一半切走再回来，仍然只出清晰画面', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: `(${recordFrames})(); (() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      let n = 0, stalled = false;
+      const { scissor } = WebGLRenderingContext.prototype;
+      WebGLRenderingContext.prototype.scissor = function (...a) { n++; return scissor.apply(this, a); };
+      window.requestAnimationFrame = (f) => { // 画完两块后停 1.6 秒，像切到了别的标签页
+        if (n < 2 || stalled) return raf(f);
+        stalled = true;
+        setTimeout(() => raf(f), 1600);
+        return 0;
+      };
+    })()` });
+    await waitForSize(page, 3200, 1800);
+    assert.deepEqual(await page.evaluate(() => window.shown), [3200]);
+    await context.close();
+  });
+
+  test('/agn/ 显卡特别慢时，先给一张低清画面，再补清', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: `(${recordFrames})(); WebGLRenderingContext.prototype.readPixels = () => { const end = performance.now() + (window.shown.length ? 5 : 250); while (performance.now() < end); };` });
+    await waitForSize(page, 3200, 1800);
+    const shown = await page.evaluate(() => window.shown);
+    assert.equal(shown.length, 2, `${shown}`);
+    assert.ok(shown[0] < 3200 && shown[1] === 3200, `${shown}`);
+    await context.close();
+  });
+
+  test('/agn/ 显存怎么都不够时显示提示，不一直载入', async () => {
+    const { context, page } = await open('/agn/', { init: () => {
+      WebGLRenderingContext.prototype.drawArrays = () => {};
+      WebGLRenderingContext.prototype.checkFramebufferStatus = () => 0;
+    } });
+    await assertNoticeOwnsFocus(page);
+    await context.close();
+  });
+
   test('/agn/ 静止时拖动不关环绕，播放中拖动才关', async () => {
     const { context, page } = await open('/agn/', { init: skipDrawing });
     await page.waitForFunction(() => !document.getElementById('btnPlay').disabled);
@@ -484,12 +528,15 @@ describe('其他页面', () => {
     await context.close();
   });
 
-  for (const [width, height] of [[360, 740], [390, 844]]) {
+  for (const [width, height] of [[320, 568], [360, 740], [390, 844]]) {
     test(`/agn/ ${width}×${height}：播放按钮够大、看得见，不挡黑洞`, async () => {
       const { context, page } = await open('/agn/', { viewport: { width, height }, init: skipDrawing });
       const box = await page.locator('#btnPlay').boundingBox();
       assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height, JSON.stringify(box));
-      assert.ok(box.y > height * 0.62, JSON.stringify(box)); // 光环下沿约在屏幕中心下方 12% 处
+      if (height > 640) assert.ok(box.y > height * 0.62, JSON.stringify(box)); // 光环下沿约在屏幕中心下方 12% 处
+      else assert.ok((await page.locator('.dock-inner').boundingBox()).y > height * 0.52); // 至少不盖住黑洞中心
+      await page.keyboard.press('h');
+      assert.ok((await page.locator('#btnPlayCinema').boundingBox()).height >= 44);
       await context.close();
     });
   }

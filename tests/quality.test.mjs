@@ -55,12 +55,14 @@ test('强显卡几秒内升到原生并保持', () => {
   }
 });
 
-test('核显保住 40 帧以上，稳定后不来回跳', () => {
+test('核显保住 43 帧以上，稳定后不来回跳', () => {
   for (const noise of [0, 0.04, 0.08]) {
     const r = run({ speed: 14e6, css: [2040, 1000], dpr: 1.25, noise });
-    assert.ok(14e6 / r.pixels >= 40, `${r.pixels}`);
+    assert.ok(14e6 / r.pixels >= 43, `${r.pixels}`);
     const hot = run({ speed: 8.7e6, css: [2040, 1000], dpr: 1.25, noise, learned: 10e6 }); // 发热时
-    assert.ok(8.7e6 / hot.pixels >= 40, `${hot.pixels}`);
+    assert.ok(8.7e6 / hot.pixels >= 41.5, `${hot.pixels}`); // 已到清晰度下限附近
+    const over = run({ speed: 9e6, css: [2040, 1000], dpr: 1.25, noise: 0, learned: 10e6 }); // 估高了一成
+    assert.ok(9e6 / over.pixels >= 43, `${over.pixels}`);
     assert.ok(r.changes.filter((t) => t > 30000).length <= 1, `${r.changes}`);
   }
 });
@@ -86,7 +88,20 @@ test('估低了速度，也会升上去', () => {
   for (const refresh of [30, 60, 165]) assert.equal(run({ speed: 200e6, refresh, learned: 20e6, css: [2040, 1000], dpr: 1.25 }).share, 1, `${refresh}`);
 });
 
-test('核显被系统限到 30 帧，解除后不乱跳', () => {
+test('30 帧限制解除后，核显不会一直停在 30 帧', () => {
+  const css = [2040, 1000];
+  const quality = createQuality();
+  quality.setScreen(css[0] * css[1], 2550 * 1250);
+  for (let i = 0; i < 5; i++) quality.learn(13e6 * 0.03, 30);
+  let fps = 0;
+  for (let now = 0; now < 180_000; now += 450) {
+    fps = Math.min(now < 5000 ? 30 : 60, 13e6 / quality.pixels());
+    quality.measure(fps, now);
+  }
+  assert.ok(fps >= 43, `${fps}`);
+});
+
+test('核显一直被限在 30 帧时不乱跳', () => {
   const r = run({ speed: 14e6, refresh: 30, css: [2040, 1000], dpr: 1.25, seconds: 600 });
   assert.ok(r.fps >= 25 && r.changes.filter((t) => t > 30000).length <= 12, JSON.stringify(r));
 });
@@ -105,7 +120,7 @@ test('用着用着变慢（发热降频）会降档，恢复后再升回', () =>
   const css = [1280, 720];
   const hot = run({ speed: (t) => (t < 20000 ? 60e6 : 15e6), css, dpr: 1.5 });
   assert.ok(hot.fps >= 38 && hot.share < 0.5, JSON.stringify(hot));
-  const cooled = run({ speed: (t) => (t > 10000 && t < 20000 ? 15e6 : 90e6), css, dpr: 1.5 });
+  const cooled = run({ speed: (t) => (t > 10000 && t < 20000 ? 15e6 : 90e6), css, dpr: 1.5, seconds: 200 });
   assert.ok(cooled.share > 0.8, JSON.stringify(cooled)); // 原生约 43 帧，停在略低一点、50 帧左右也对
 });
 
@@ -125,10 +140,10 @@ test('升档总失败时不反复试', () => {
   assert.ok(tries.every((t, i) => i === 0 || t - tries[i - 1] >= 55000), `${late}`);
 });
 
-test('升档后只差一点到 40 帧，也按失败处理，间隔逐次加倍', () => {
+test('升档后只差一点到 43 帧，也按失败处理，间隔逐次加倍', () => {
   const css = [1280, 720];
   const total = 1280 * 720 * 4;
-  for (const [low, high] of [[56, 39.95], [56, 38.5], [30, 27]]) {
+  for (const [low, high] of [[56, 42.95], [56, 41.5], [30, 27]]) {
     const quality = createQuality();
     quality.setScreen(css[0] * css[1], total);
     const drops = [];
@@ -139,6 +154,7 @@ test('升档后只差一点到 40 帧，也按失败处理，间隔逐次加倍'
     }
     const gaps = drops.slice(1).map((t, i) => t - drops[i]);
     assert.ok(drops.length >= 2 && drops.length <= 7, `${low}→${high}：${drops}`);
+    if (low < 43) continue; // 这时还会隔一阵确认是否仍被系统限帧，间隔不单调
     assert.ok(gaps.slice(1).every((gap, i) => gap >= Math.min(gaps[i] * 1.5, 590_000)), `${low}→${high}：${gaps}`);
   }
 });

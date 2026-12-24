@@ -169,9 +169,11 @@ function start() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
     const upload = () => {
+      while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()); // 清掉之前的错误，下面只看这一次
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgEl);
+      if (gl.getError() !== gl.NO_ERROR) return; // 显存不够，当作没有贴图
       texturesLoaded++;
       if (imgEl === diskImgEl) diskLoaded = true;
     };
@@ -238,6 +240,7 @@ function start() {
   } catch { /* Safari 不支持，按像素比估算 */ }
 
   // 每帧现算，窗口大小、浏览器缩放、换显示器、横竖屏都不会漏
+  let gaveUp = false;
   let failedPixels = Infinity; // 显存放不下的最小尺寸，达到它就缩到一半；更小的窗口不受影响
   function screenSize() {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
@@ -249,7 +252,12 @@ function start() {
   }
 
   function rememberFailure([w, h]) {
-    if (!gl.isContextLost()) failedPixels = Math.min(failedPixels, w * h);
+    if (gl.isContextLost()) return;
+    failedPixels = Math.min(failedPixels, w * h);
+    if (failedPixels < 10_000) { // 这么小都放不下，画不出来了
+      gaveUp = true;
+      showFallback();
+    }
   }
 
   function setCanvasSize([w, h]) {
@@ -518,7 +526,8 @@ function start() {
   });
   // 鼠标点过的按钮不留焦点，否则接着按空格会再点一次它，而不是播放
   document.addEventListener('click', (e) => {
-    if (e.detail > 0 && !aboutModal.open && !canvas.inert) document.activeElement.closest('button')?.blur();
+    const btn = e.target.closest('button');
+    if (e.detail > 0 && btn === document.activeElement) btn.blur();
   });
 
   document.getElementById('btnFree3D').addEventListener('click', (e) => {
@@ -584,7 +593,7 @@ function start() {
   let lastScreen = '';
   let filledRows = 0; // 静止画面已补到第几行
   let sharp = false;  // 当前显示的已是补好的静止画面
-  let fillStartedAt = 0;
+  let firstFillMs = 0; // 第一张清晰画面已经画了多久
   let drawnTextures = 0;
   let fpsText = ''; // 还没测出来时是空的
   const stillText = () => (state.paused ? '静止 · 点播放转动' : '静止');
@@ -696,7 +705,7 @@ function start() {
   function render(now) {
     const dt = Math.min((now - lastFrame) * 0.001, 0.05);
     lastFrame = now;
-    const next = () => { if (!gl.isContextLost()) frameId = requestAnimationFrame(render); };
+    const next = () => { if (!gl.isContextLost() && !gaveUp) frameId = requestAnimationFrame(render); };
     if (!playable && texturesSettled < 2 && now - startedAt < 2000) return next(); // 等贴图，免得画完又重画
 
     if (!state.paused) {
@@ -741,18 +750,15 @@ function start() {
     const key = viewKey(screen, [state.theta, state.phi, state.roll, state.dist]);
     const moved = key !== view && view !== '';
     if (view === '') view = key; // 第一张画面直接画清晰的
-    if (!playable && filledRows > 0 && now - fillStartedAt > 1200) { // 显卡太慢，先给一张低清的
-      justPaused = false;
-      viewChangedAt = now;
-      filledRows = 0;
-    }
+    const preview = !playable && firstFillMs > 1000; // 显卡太慢，先给一张低清的，只画一次
+    if (preview) filledRows = 0;
     if (moved) {
       view = key;
       viewChangedAt = now;
       filledRows = 0;
       sharp = false;
     }
-    const still = !moved && (justPaused || now - viewChangedAt > 200);
+    const still = !moved && !preview && (justPaused || now - viewChangedAt > 200);
 
     if (still && !sharp) {
       if (filledRows === 0) {
@@ -767,8 +773,9 @@ function start() {
       const drawStart = performance.now();
       drawScene(filledRows, rows);
       waitForGpu();
-      quality.learn(rows * fboW, performance.now() - drawStart);
-      if (filledRows === 0) fillStartedAt = performance.now(); // 第一块可能含编译耗时，之后才开始计时
+      const ms = performance.now() - drawStart;
+      quality.learn(rows * fboW, ms);
+      if (filledRows > 0) firstFillMs += ms; // 只算真正在画的时间；第一块可能含编译耗时，不算
       filledRows += rows;
       if (filledRows >= fboH) { // 整张补完才换上
         setCanvasSize(screen);
