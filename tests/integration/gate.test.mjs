@@ -47,7 +47,9 @@ test('首页和 /agn/ 要登录才能看', async (t) => {
   // 登录后回到原来要看的页面
   await register(a);
   await verify(a, base);
-  await moved(a.post('/auth/login', { email, password, next: '/agn/' }), '/agn/');
+  const blocked = await a.get('/agn/');
+  const next = new URL(blocked.headers.get('location'), base).searchParams.get('next');
+  await moved(a.post('/auth/login', { email, password, next }), '/agn/');
   for (const { path, mark } of PAGES) {
     const page = await a.get(path);
     assert.equal(page.status, 200);

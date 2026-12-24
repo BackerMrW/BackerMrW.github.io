@@ -1,6 +1,6 @@
 export type Method = 'GET' | 'POST';
 export type Access = 'public' | 'guest' | 'member' | 'admin';
-//  public：任何人；guest：已登录访问则 303 → safeNext(next) ?? '/account'
+//  public：任何人；guest：已登录访问则 303 → safeNext(next) ?? DEFAULT_AFTER_LOGIN
 //  member：未登录 303 → /auth/login?next=<当前路径>；admin：非管理员（含未登录）由页面返回 notFound
 export type RouteId =
   | 'home'
@@ -40,7 +40,7 @@ export const PATHS = {
   account: '/account',
   admin: '/admin',
 } as const;
-export const DEFAULT_AFTER_LOGIN = PATHS.account;
+export const DEFAULT_AFTER_LOGIN = PATHS.home;
 export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
   home: {
     id: 'home',

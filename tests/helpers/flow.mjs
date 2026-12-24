@@ -36,7 +36,7 @@ export async function verify(a, base, to = email) {
   await moved(a.post('/auth/verify', { token, intent: 'confirm' }), '/auth/login?notice=verified');
 }
 export async function login(a, to = email, pw = password) {
-  return moved(a.post('/auth/login', { email: to, password: pw }), '/account');
+  return moved(a.post('/auth/login', { email: to, password: pw }), '/');
 }
 export async function member(a, base, to = email) {
   await register(a, to);

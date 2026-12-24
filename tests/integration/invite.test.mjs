@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { setup, seedAdmin, moved, login, registration, verify, email, password } from '../helpers/flow.mjs';
 import { client, mailbox, sql } from '../helpers/worker.mjs';
 
+import { formatDateTime } from '../../src/server/format/date.ts';
+
 const ADMIN = 'owner@sample.test';
 const links = async (admin) =>
   [...(await (await admin.get('/admin')).text()).matchAll(/<code[^>]*>([^<]+)<\/code>/g)].map((m) => new URL(m[1].trim()));
@@ -15,15 +17,16 @@ test('邀请制', async (t) => {
   await login(admin, ADMIN);
   const register = (invite, who = client(base), data = {}) =>
     who.post('/auth/register', { ...registration, ...data, ...(invite === undefined ? {} : { invite }) });
+  const pages = [];
   async function closed(response, status, text) {
     const r = await response,
       html = await r.text();
     assert.equal(r.status, status);
-    assert.ok(html.includes(text), text);
+    pages.push({ html, text });
     assert.ok(!html.includes('name="password"'));
   }
-  const NONE = '目前只接受邀请注册。',
-    BAD = '邀请链接已失效或已使用。';
+  const NONE = '目前凭邀请注册',
+    BAD = '邀请链接不能用了';
 
   await t.test('没有邀请或邀请是假的，注册不了', async () => {
     await closed(guest.get('/auth/register'), 200, NONE);
@@ -72,7 +75,7 @@ test('邀请制', async (t) => {
     const [row] = sql('SELECT i.created_by,u.email FROM invites i JOIN users u ON u.id=i.used_by');
     assert.equal(row.created_by, 'seed');
     await verify(guest, base, row.email);
-    await moved(guest.post('/auth/login', { email: row.email, password }), '/account');
+    await moved(guest.post('/auth/login', { email: row.email, password }), '/');
   });
 
   await t.test('作废和过期的链接不能用', async () => {
@@ -98,6 +101,18 @@ test('邀请制', async (t) => {
     assert.match((await mailbox(base, taken)).at(-1).subject, /./);
     assert.deepEqual(await links(admin), []);
     assert.equal(users(), 1);
+  });
+
+  await t.test('缺少邀请和邀请失效的提示', () => {
+    for (const { html, text } of pages) assert.ok(html.includes(text), text);
+  });
+
+  await t.test('注册表单显示邀请到期时间', async () => {
+    await admin.post('/admin', { intent: 'invite_create' });
+    const [link] = await links(admin);
+    const [{ expires_at }] = sql('SELECT expires_at FROM invites WHERE used_at IS NULL');
+    const html = await (await client(base).get(link.pathname + link.search)).text();
+    assert.ok(html.includes(formatDateTime(new Date(expires_at))));
   });
 
   // 库里只有半截链接，签名不落库

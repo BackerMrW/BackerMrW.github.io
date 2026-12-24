@@ -38,7 +38,7 @@ export function validateFields<F extends FieldName>(
       case 'newPassword':
         if (f === 'password' && opts?.loginPassword) {
           if (!v) fieldErrors[f] = '请输入密码。';
-        } else if (n < 12 || n > 128) fieldErrors[f] = '密码需为 12 到 128 位。';
+        } else if (n < 12 || n > 128) fieldErrors[f] = '密码需为 12 到 128 个字符。';
         break;
       case 'confirmPassword':
       case 'confirmNewPassword':

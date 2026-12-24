@@ -8,11 +8,14 @@ test('仅返回白名单固定文案', () => {
       logged_out: '已退出登录。',
       password_reset: '密码已重置，请用新密码登录。',
     },
-    verify: { sent: '如果这个邮箱需要验证，我们已发送新的验证邮件，链接 24 小时内有效。' },
+    verify: {
+      sent: '如果这个邮箱还没验证，我们已发送新的验证邮件，链接 24 小时内有效。已经验证过的话，可以直接登录。',
+    },
     forgot: { sent: '如果这个邮箱已注册，我们已发送重置链接，30 分钟内有效。' },
     account: {
       nickname_updated: '昵称已更新。',
-      password_updated: '密码已更新。其他设备上的登录已失效。',
+      password_updated: '密码已更新。其他登录已退出。',
+      others_logged_out: '其他登录已退出。',
       verified: '邮箱已验证。',
     },
     admin: {

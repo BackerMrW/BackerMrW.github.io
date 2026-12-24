@@ -39,14 +39,14 @@ export async function listInvites(env: AppEnv): Promise<Invite[]> {
     })),
   );
 }
-export async function inviteUsable(env: AppEnv, raw: unknown) {
+export async function inviteExpiry(env: AppEnv, raw: unknown) {
   const id = await parse(env, raw);
-  return (
-    !!id &&
-    !!(await env.DB.prepare('SELECT 1 FROM invites WHERE id=? AND used_at IS NULL AND expires_at>?')
-      .bind(id, Date.now())
-      .first())
-  );
+  if (!id) return null;
+  return env.DB.prepare(
+    'SELECT expires_at FROM invites WHERE id=? AND used_at IS NULL AND expires_at>?',
+  )
+    .bind(id, Date.now())
+    .first<number>('expires_at');
 }
 /** 占用邀请并返回 id；同一链接并发提交时只有一次成功 */
 export async function claimInvite(env: AppEnv, raw: unknown) {

@@ -18,7 +18,7 @@ import {
   summary,
   codePointLength,
 } from '../validation/fields.ts';
-import { safeNext, withNext } from '../../config/routes.ts';
+import { safeNext, withNext, DEFAULT_AFTER_LOGIN } from '../../config/routes.ts';
 import type { PageContext, FieldName, ActionResult, FailStatus } from '../contract.ts';
 
 const fields = {
@@ -30,6 +30,7 @@ const fields = {
   reset: ['newPassword', 'confirmNewPassword'],
   password: ['currentPassword', 'newPassword', 'confirmNewPassword'],
   nickname: ['nickname'],
+  logout_others: [],
 } as const;
 type Intent = keyof typeof fields;
 type Failure = ActionResult<FieldName>;
@@ -39,8 +40,9 @@ export function redirect(location: string, cookies: string[] = []) {
   return { kind: 'response' as const, response: new Response(null, { status: 303, headers }) };
 }
 export const expired = '页面已过期，请重新提交。';
-export const invalidVerify = '链接已失效或已使用。可以重新发送验证邮件。';
-export const invalidReset = '重置链接已失效或已使用。';
+export const invalidVerify =
+  '验证链接不能用了。它可能已经用过，或者超过了 24 小时。可以在下面重新发送。';
+export const invalidReset = '重置链接不能用了。它可能已经用过，或者超过了 30 分钟。';
 export const invalidInvite =
   '邀请链接已失效或已使用。如果你刚用它注册过，请查收验证邮件；否则请向站长要一个新的。';
 export async function submit(
@@ -98,7 +100,7 @@ export async function submit(
       });
       return true;
     }
-    const byUser = intent === 'password' || intent === 'nickname';
+    const byUser = intent === 'logout_others' || intent === 'password' || intent === 'nickname';
     if (
       (await (byUser ? blocked('user', user!) : blocked('ip', ipHash))) ||
       (intent === 'login' && (await blocked('email', emailHash)))
@@ -120,7 +122,18 @@ export async function submit(
           "UPDATE accounts SET password=?,updated_at=? WHERE user_id=? AND provider_id='credential'",
         )
         .bind(hash, Date.now(), id);
+    const deleteOthers = () =>
+      db.prepare('DELETE FROM sessions WHERE user_id=? AND id<>?').bind(user!, locals.session!.id);
     switch (intent) {
+      case 'logout_others':
+        await deleteOthers().run();
+        await writeAudit(db, {
+          event: 'logged_out',
+          actorUserId: user,
+          ipHash,
+          meta: { scope: 'others' },
+        });
+        return redirect('/account?notice=others_logged_out');
       case 'nickname':
         await db
           .prepare('UPDATE users SET name=?,updated_at=? WHERE id=?')
@@ -134,9 +147,7 @@ export async function submit(
           return fail(401, '当前密码不正确。', { currentPassword: '当前密码不正确。' });
         await db.batch([
           update(user!, await hashPassword(newPassword)),
-          db
-            .prepare('DELETE FROM sessions WHERE user_id=? AND id<>?')
-            .bind(user!, locals.session!.id),
+          deleteOthers(),
           db
             .prepare(
               "DELETE FROM auth_tokens WHERE user_id=? AND purpose='reset_password' AND consumed_at IS NULL",
@@ -181,7 +192,7 @@ export async function submit(
               stored = await credential(id);
             if (stored && needsRehash(stored)) await update(id, await hashPassword(password)).run();
             await writeAudit(db, { event: 'login_succeeded', actorUserId: id, ipHash });
-            return redirect(next ?? '/account', out.headers.getSetCookie());
+            return redirect(next ?? DEFAULT_AFTER_LOGIN, out.headers.getSetCookie());
           } catch (e) {
             if (!(e instanceof APIError)) throw e;
             if (e.body?.code === 'EMAIL_NOT_VERIFIED') {
