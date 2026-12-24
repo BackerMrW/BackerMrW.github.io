@@ -110,7 +110,7 @@ test('邀请制', async (t) => {
   await t.test('注册表单显示邀请到期时间', async () => {
     await admin.post('/admin', { intent: 'invite_create' });
     const [link] = await links(admin);
-    const [{ expires_at }] = sql('SELECT expires_at FROM invites WHERE used_at IS NULL');
+    const [{ expires_at }] = sql('SELECT expires_at FROM invites WHERE used_at IS NULL ORDER BY expires_at DESC');
     const html = await (await client(base).get(link.pathname + link.search)).text();
     assert.ok(html.includes(formatDateTime(new Date(expires_at))));
   });
