@@ -7,6 +7,9 @@
   --star-300: #b9b0a3;
   --core-gold: #e9b872; /* 取意 M31 核心 */
   --arm-blue: #8fb3d9; /* 取意 M33 旋臂 */
+  --rose-300: #f08a80;
+  --leaf-300: #8fd19e;
+  --night-500: #737789;
 
   --bg: var(--night-900);
   --card: var(--night-800);
@@ -15,6 +18,9 @@
   --muted: var(--star-300);
   --accent: var(--core-gold);
   --cool: var(--arm-blue);
+  --danger: var(--rose-300);
+  --ok: var(--leaf-300);
+  --field-line: var(--night-500);
 
   --radius: 14px;
   --page: 1080px;

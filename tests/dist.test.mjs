@@ -1,48 +1,139 @@
-// 检查构建产物：隐私、体积、调参面板没有混进线上
+// 检查构建产物：隐私、体积、调参面板没有混进线上；静态页与 /agn/ 产物与基线一致
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, extname } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, join, extname } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 
+// @astrojs/cloudflare@15 的产物：客户端静态资源与预渲染页面在 assets/，Worker 服务端包在 bundle/
+const DIST_CLIENT = '.cloudflare/output/v1/workers/default/assets';
+const DIST_SERVER = '.cloudflare/output/v1/workers/default/bundle';
+
 const walk = (dir) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : join(dir, e.name)));
-const dist = walk('dist');
+const client = walk(DIST_CLIENT);
+const server = walk(DIST_SERVER);
 const source = ['src', 'public'].flatMap(walk);
-const isText = (f) => ['.html', '.js', '.css', '.svg', '.txt', '.ts', '.astro', '.md', '.glsl'].includes(extname(f));
+// 本站自研、会被提交的全部文件
+const own = [
+  ...['src', 'public', 'migrations', 'scripts'].flatMap(walk),
+  ...['wrangler.jsonc', 'cloudflare.config.ts', 'drizzle.config.ts', '.dev.vars.example'],
+];
+const isText = (f) =>
+  ['.html', '.js', '.mjs', '.css', '.svg', '.txt', '.ts', '.astro', '.md', '.glsl', '.sql', '.json', '.jsonc'].includes(extname(f)) ||
+  basename(f).startsWith('.dev.vars') ||
+  basename(f) === '_headers';
 const isPhoto = (f) => ['.jpg', '.webp', '.avif'].includes(extname(f));
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+const baseline = JSON.parse(readFileSync('tests/fixtures/static-baseline.json', 'utf8'));
+
+const LOCAL_PATH = /[A-Z]:[\\/](Users|Daily)|\/home\/|\/Users\//;
+const EMAIL = /[\w.+-]+@[\w-]+\.(com|me|cn|org|net)\b/;
 
 test('源码和产物里没有本机路径或邮箱', () => {
-  for (const f of [...dist, ...source].filter(isText)) {
+  for (const f of [...client, ...own].filter(isText)) {
     const text = readFileSync(f, 'utf8');
-    assert.doesNotMatch(text, /[A-Z]:[\\/](Users|Daily)|\/home\/|\/Users\//, f);
-    assert.doesNotMatch(text, /[\w.+-]+@[\w-]+\.(com|me|cn|org|net)\b/, f);
+    assert.doesNotMatch(text, LOCAL_PATH, f);
+    assert.doesNotMatch(text, EMAIL, f);
   }
 });
 
+test('服务端包没有本机路径、本地密钥或未经核准的邮箱字面量', () => {
+  // 服务端包打进了第三方 node_modules 代码，对全部顶级域逐个命中做精确校验：
+  // 只允许已人工核准的两处第三方保留文本（各最多出现 1 次），任何其他邮箱或多余命中一律失败。
+  const SERVER_EMAIL = /[\w.+-]+@[\w-]+(?:\.[a-z]{2,})+/gi;
+  const ALLOWED_VENDOR_EMAILS = [
+    {
+      email: ['bibig', 'me.com'].join('@'),
+      context: new RegExp(`Copyright \\(c\\) 2013 Bibig <${['bibig', 'me\\.com'].join('@')}>`),
+      max: 1,
+      seen: 0,
+    },
+    {
+      email: ['user', 'example.com'].join('@'),
+      context: new RegExp(`example:\\s*"${['user', 'example\\.com'].join('@')}"`),
+      max: 1,
+      seen: 0,
+    },
+  ];
+  const secrets = existsSync('.dev.vars')
+    ? readFileSync('.dev.vars', 'utf8')
+        .split(/\r?\n/)
+        .map((l) => l.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/))
+        .filter((m) => m && m[2].length >= 8 && !['SITE_ORIGIN', 'MAILER', 'TEST_HOOKS'].includes(m[1]))
+        .map((m) => m[2].replace(/^["']|["']$/g, ''))
+    : [];
+  for (const f of server.filter((f) => isText(f) || extname(f) === '.map')) {
+    const text = readFileSync(f, 'utf8');
+    assert.doesNotMatch(text, LOCAL_PATH, f);
+    for (const s of secrets) assert.ok(!text.includes(s), `${f} 含 .dev.vars 中的值`);
+    for (const m of text.matchAll(SERVER_EMAIL)) {
+      const addr = m[0].toLowerCase();
+      const snippet = text.slice(Math.max(0, m.index - 40), m.index + m[0].length + 20);
+      const entry = ALLOWED_VENDOR_EMAILS.find((e) => e.email === addr && e.context.test(snippet));
+      assert.ok(entry, `${f} 含未经核准的邮箱字面量: ${addr}`);
+      entry.seen++;
+      assert.ok(entry.seen <= entry.max, `${f} 中已核准邮箱出现次数超限: ${addr} (${entry.seen})`);
+    }
+  }
+  assert.ok(!server.some((f) => basename(f).startsWith('.dev.vars')), '服务端包里有 .dev.vars');
+});
+
 test('照片不带 EXIF / XMP / GPS', async () => {
-  for (const f of [...dist, ...source].filter(isPhoto)) {
+  for (const f of [...client, ...source].filter(isPhoto)) {
     const meta = await sharp(f).metadata();
     assert.ok(!meta.exif && !meta.xmp && !meta.iptc, f);
   }
 });
 
 test('调参面板不在产物里', () => {
-  for (const f of dist.filter(isText)) assert.doesNotMatch(readFileSync(f, 'utf8'), /star-tuner|sky:config/, f);
+  for (const f of client.filter(isText)) assert.doesNotMatch(readFileSync(f, 'utf8'), /star-tuner|sky:config/, f);
 });
 
 test('没有占位文字', () => {
-  for (const f of dist.filter((f) => f.endsWith('.html')))
+  for (const f of client.filter((f) => f.endsWith('.html')))
     assert.doesNotMatch(readFileSync(f, 'utf8'), /敬请期待|待补充|lorem|TODO/i, f);
 });
 
 test('首页脚本压缩后不超过 15 KB', () => {
-  const html = readFileSync('dist/index.html', 'utf8');
+  const html = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
   const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
-  const files = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => readFileSync(join('dist', m[1]), 'utf8'));
+  const files = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => readFileSync(join(DIST_CLIENT, m[1]), 'utf8'));
   const size = gzipSync([inline, ...files].join('\n')).length;
   assert.ok(size > 0 && size <= 15 * 1024, `${size} 字节`);
+});
+
+test('首页导航末尾有「登录」，脚本集合与基线一致', () => {
+  const html = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
+  const login = [...html.matchAll(/<a\b[^>]*\bhref="\/auth\/login"[^>]*>([\s\S]*?)<\/a>/g)];
+  assert.equal(login.length, 1, '首页应恰好有一个 /auth/login 链接');
+  assert.equal(login[0][1].trim(), '登录');
+  const unhash = (src) => basename(src).replace(/\.[\w-]+(\.\w+)$/, '$1');
+  const externalScripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((m) => unhash(m[1])).sort();
+  const inlineScriptHashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => sha256(m[1])).sort();
+  assert.deepEqual(externalScripts, [...baseline.home.externalScripts].sort());
+  assert.deepEqual(inlineScriptHashes, [...baseline.home.inlineScriptHashes].sort());
+});
+
+test('/agn/ 产物与基线一致', () => {
+  const html = readFileSync(join(DIST_CLIENT, 'agn', 'index.html'), 'utf8');
+  const normalized = html.replace(/\/_astro\/([^/"]+?)\.[^./"]+(\.[a-z0-9]+)/gi, '$1$2');
+  assert.equal(sha256(normalized), baseline.agn.normalizedHtmlSha256, 'agn/index.html');
+  const refs = [
+    ...[...html.matchAll(/<script[^>]*\bsrc="(\/_astro\/[^"]+\.js)"/g)].map((m) => m[1]),
+    ...[...html.matchAll(/<link[^>]*\bhref="(\/_astro\/[^"]+\.css)"/g)].map((m) => m[1]),
+  ];
+  const assets = Object.fromEntries(
+    refs.map((r) => [basename(r).replace(/\.[\w-]+(\.\w+)$/, '$1'), sha256(readFileSync(join(DIST_CLIENT, r)))]),
+  );
+  assert.deepEqual(assets, baseline.agn.assets);
+});
+
+test('动态页没有被预渲染，客户端产物不含 better-auth', () => {
+  for (const dir of ['auth', 'account', 'admin', 'api']) assert.equal(existsSync(join(DIST_CLIENT, dir)), false, dir);
+  for (const f of client.filter(isText)) assert.ok(!readFileSync(f, 'utf8').includes('better-auth'), f);
 });
 
 test('源文件总量不超过 15 MB', () => {
@@ -50,17 +141,22 @@ test('源文件总量不超过 15 MB', () => {
   assert.ok(total < 15 * 1024 * 1024, `${total}`);
 });
 
-test('颜色对比度不低于 4.5', () => {
+test('颜色对比度不低于 4.5，输入框边框不低于 3', () => {
   const css = readFileSync('src/styles/tokens.css', 'utf8');
   const hex = (n) => css.match(new RegExp(`--${n}: (#[0-9a-f]{6})`))[1];
   const lum = (h) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  for (const fg of ['star-100', 'star-300', 'core-gold', 'arm-blue'])
+  const contrast = (fg, bg) => {
+    const [a, b] = [lum(hex(fg)), lum(hex(bg))].sort((x, y) => y - x);
+    return (a + 0.05) / (b + 0.05);
+  };
+  for (const fg of ['star-100', 'star-300', 'core-gold', 'arm-blue', 'rose-300', 'leaf-300'])
     for (const bg of ['night-900', 'night-800']) {
-      const [a, b] = [lum(hex(fg)), lum(hex(bg))].sort((x, y) => y - x);
-      const ratio = (a + 0.05) / (b + 0.05);
+      const ratio = contrast(fg, bg);
       assert.ok(ratio >= 4.5, `${fg} / ${bg} = ${ratio.toFixed(2)}`);
     }
+  const field = contrast('night-500', 'night-800');
+  assert.ok(field >= 3.0, `night-500 / night-800 = ${field.toFixed(2)}`);
 });

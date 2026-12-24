@@ -1,0 +1,47 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import NotFoundBody from '../../components/app/NotFoundBody.astro';
+import NoticeBar from '../../components/app/NoticeBar.astro';
+import Field from '../../components/app/Field.astro';
+import CsrfFields from '../../components/app/CsrfFields.astro';
+import Button from '../../components/app/Button.astro';
+import { pickNotice } from '../../components/app/notice.ts';
+import { loginPage, navFor } from '../../server/pages/index.ts';
+import { PATHS } from '../../config/routes.ts';
+export const prerender = false;
+
+const out = await loginPage(Astro);
+if (out.kind === 'response') return out.response;
+if (out.kind === 'notFound') Astro.response.status = 404;
+else Astro.response.status = out.status;
+const view = out.kind === 'render' ? out.view : null;
+const nav = navFor(Astro.locals, Astro.url.pathname);
+const notice = view ? pickNotice(view.notice, view.result) : null;
+const errors = view?.result?.fieldErrors ?? {};
+const values = view?.result?.values ?? {};
+---
+
+<AppLayout title={view === null ? '没有这个页面' : '登录'} nav={nav}>
+  {
+    view === null ? (
+      <NotFoundBody />
+    ) : (
+      <section class="card auth" aria-labelledby="page-title">
+        <h1 id="page-title">登录</h1>
+        <p class="lede">用邮箱和密码登录。</p>
+        <NoticeBar notice={notice} />
+        <form class="form" method="post" action={PATHS.login}>
+          <CsrfFields csrfToken={view.csrfToken} next={view.next} />
+          <Field name="email" label="邮箱" type="email" autocomplete="username" value={values.email} error={errors.email} />
+          <Field name="password" label="密码" type="password" autocomplete="current-password" error={errors.password} />
+          <Button>登录</Button>
+        </form>
+        <ul class="links">
+          <li><a href={view.links.forgot}>忘记密码？</a></li>
+          <li>还没有账户？<a href={view.links.register}>注册</a></li>
+          <li><a href={view.links.resendVerification}>需要重新发送验证邮件？</a></li>
+        </ul>
+      </section>
+    )
+  }
+</AppLayout>

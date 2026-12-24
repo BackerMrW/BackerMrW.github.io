@@ -1,0 +1,83 @@
+---
+import type { NavView } from '../server/contract.ts';
+import { PATHS } from '../config/routes.ts';
+
+interface Props {
+  nav: NavView;
+}
+const { nav } = Astro.props;
+---
+
+<header class="app-header">
+  <div class="wrap bar">
+    <a class="brand" href={PATHS.home}>BackerMrW</a>
+    <nav aria-label="站点导航">
+      {
+        nav.items.map((item) => (
+          <a href={item.href} aria-current={item.current ? 'page' : undefined}>
+            {item.label}
+          </a>
+        ))
+      }
+      {
+        nav.logout && (
+          <form method="post" action={nav.logout.action}>
+            <input type="hidden" name="_csrf" value={nav.logout.csrfToken} />
+            <button type="submit">退出</button>
+          </form>
+        )
+      }
+    </nav>
+  </div>
+</header>
+
+<style>
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: var(--nav-height);
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font: 500 18px/1 var(--display);
+    text-decoration: none;
+  }
+  nav {
+    display: flex;
+    align-items: center;
+    gap: clamp(4px, 2vw, 20px);
+    margin-right: -6px;
+  }
+  form {
+    display: contents;
+  }
+  nav a,
+  nav button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 9px 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.4;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 0.15s;
+  }
+  nav a:hover,
+  nav button:hover {
+    color: var(--accent);
+  }
+  nav a[aria-current='page'] {
+    color: var(--text);
+  }
+</style>

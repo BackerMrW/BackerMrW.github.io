@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ROUTES, matchRoute, withNext } from '../../src/config/routes.ts';
+test('路由表与跳转参数', () => {
+  const expected = [
+    ['home', '/', 'GET', true, 'public', null],
+    ['agn', '/agn/', 'GET', true, 'public', null],
+    ['notFound', '/404', 'GET', true, 'public', null],
+    ['login', '/auth/login', 'GET,POST', false, 'guest', 'same-origin'],
+    ['register', '/auth/register', 'GET,POST', false, 'guest', 'same-origin'],
+    ['verify', '/auth/verify', 'GET,POST', false, 'public', 'no-referrer'],
+    ['forgot', '/auth/forgot', 'GET,POST', false, 'guest', 'same-origin'],
+    ['reset', '/auth/reset', 'GET,POST', false, 'public', 'no-referrer'],
+    ['logout', '/auth/logout', 'POST', false, 'public', 'same-origin'],
+    ['account', '/account', 'GET,POST', false, 'member', 'same-origin'],
+    ['admin', '/admin', 'GET', false, 'admin', 'same-origin'],
+    ['apiHealth', '/api/health', 'GET', false, 'public', 'same-origin'],
+    ['apiTestMailbox', '/api/test/mailbox', 'GET,POST', false, 'public', 'same-origin'],
+  ];
+  assert.deepEqual(
+    Object.values(ROUTES).map((r) => [
+      r.id,
+      r.path,
+      r.methods.join(','),
+      r.prerender,
+      r.access,
+      r.referrerPolicy,
+    ]),
+    expected,
+  );
+  for (const [id, path] of expected) assert.equal(matchRoute(path + '/'), ROUTES[id]);
+  assert.equal(matchRoute('/account/x'), null);
+  assert.equal(withNext('/x', null), '/x');
+  assert.equal(withNext('/x', '/a'), '/x?next=%2Fa');
+  assert.equal(withNext('/x?q=1', '/a?b=2'), '/x?q=1&next=%2Fa%3Fb%3D2');
+});

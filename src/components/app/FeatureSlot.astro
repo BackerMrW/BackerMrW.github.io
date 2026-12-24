@@ -1,0 +1,26 @@
+---
+import type { SessionUser } from '../../server/contract.ts';
+import type { FeatureManifest } from '../../features/registry.ts';
+
+interface Props {
+  items: readonly FeatureManifest[];
+  user: SessionUser | null;
+  csrfToken: string;
+}
+const { items, user, csrfToken } = Astro.props;
+// 空数组（或无用户）时零输出：不渲染标题、外框或分隔线
+const list = user ? items : [];
+---
+
+{
+  list.length > 0 &&
+    list.map((item) => {
+      const Feature = item.component as unknown as (props: { user: SessionUser; csrfToken: string }) => any;
+      return (
+        <section class="card block" aria-labelledby={`feature-${item.id}`}>
+          <h2 id={`feature-${item.id}`}>{item.title}</h2>
+          <Feature user={user!} csrfToken={csrfToken} />
+        </section>
+      );
+    })
+}

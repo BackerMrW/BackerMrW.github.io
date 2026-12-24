@@ -1,0 +1,33 @@
+---
+// 纯 CSS 静态星空：动态页零 JS，不复用首页的画布星空组件
+---
+
+<div class="static-sky" aria-hidden="true"></div>
+
+<style>
+  .static-sky {
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(1px 1px at 12% 18%, color-mix(in srgb, var(--text) 70%, transparent) 50%, transparent 51%),
+      radial-gradient(1px 1px at 27% 64%, color-mix(in srgb, var(--text) 55%, transparent) 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 41% 32%, color-mix(in srgb, var(--accent) 60%, transparent) 50%, transparent 51%),
+      radial-gradient(1px 1px at 58% 82%, color-mix(in srgb, var(--text) 50%, transparent) 50%, transparent 51%),
+      radial-gradient(1px 1px at 66% 12%, color-mix(in srgb, var(--text) 65%, transparent) 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 79% 46%, color-mix(in srgb, var(--cool) 60%, transparent) 50%, transparent 51%),
+      radial-gradient(1px 1px at 88% 74%, color-mix(in srgb, var(--text) 55%, transparent) 50%, transparent 51%),
+      radial-gradient(1px 1px at 94% 26%, color-mix(in srgb, var(--text) 45%, transparent) 50%, transparent 51%),
+      radial-gradient(1px 1px at 6% 88%, color-mix(in srgb, var(--text) 50%, transparent) 50%, transparent 51%),
+      radial-gradient(1px 1px at 34% 8%, color-mix(in srgb, var(--text) 40%, transparent) 50%, transparent 51%),
+      radial-gradient(ellipse 60% 40% at 80% 0%, color-mix(in srgb, var(--cool) 6%, transparent), transparent 70%),
+      radial-gradient(ellipse 50% 35% at 10% 100%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%);
+    background-size:
+      240px 240px, 300px 300px, 420px 420px, 260px 260px, 340px 340px,
+      460px 460px, 280px 280px, 380px 380px, 320px 320px, 220px 220px,
+      100% 100%, 100% 100%;
+    background-repeat: repeat, repeat, repeat, repeat, repeat, repeat, repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  }
+</style>

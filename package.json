@@ -11,16 +11,32 @@
     "check": "astro check",
     "build": "astro check && astro build",
     "preview": "astro preview",
-    "test": "node --test --test-timeout=120000 tests/*.test.mjs"
+    "test": "node --test --test-timeout=120000 tests/*.test.mjs",
+    "cf-typegen": "wrangler types",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "dev:worker": "astro build && wrangler dev",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:integration": "node --test --test-concurrency=1 --test-timeout=180000 tests/integration/*.test.mjs",
+    "test:ui": "node --test --test-concurrency=1 --test-timeout=180000 tests/ui/*.test.mjs",
+    "admin:grant": "node scripts/grant-admin.mjs",
+    "bench:hash": "node scripts/bench-hash.mjs"
   },
   "dependencies": {
+    "@astrojs/cloudflare": "^15.0.0",
     "@fontsource/literata": "^5.3.1",
-    "astro": "^7.5.3"
+    "astro": "^7.5.3",
+    "better-auth": "^1.7.32",
+    "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "cf": "^1.4.0",
+    "drizzle-kit": "^0.31.11",
     "playwright-core": "^1.66.1",
     "sharp": "^0.35.6",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "wrangler": "^4.177.0"
   }
 }
