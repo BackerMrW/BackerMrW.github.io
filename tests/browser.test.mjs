@@ -463,6 +463,53 @@ describe('其他页面', () => {
     await context.close();
   });
 
+  test('/agn/ 每次等显卡都要多花十几毫秒的设备，也能很快存完光路', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, init: `(${fastGpu})(); window.strips = 0;
+      { const proto = WebGLRenderingContext.prototype, { scissor } = proto;
+        proto.scissor = function (...a) { window.strips++; return scissor.apply(this, a); };
+        proto.readPixels = () => { const end = performance.now() + 15; while (performance.now() < end); }; }` });
+    await clickPlay(page);
+    const strips = await page.evaluate(() => window.strips);
+    await page.waitForFunction(() => window.frames.at(-1)?.endsWith('存好的'));
+    assert.ok(await page.evaluate(() => window.strips) - strips <= 64);
+    await context.close();
+  });
+
+  test('/agn/ 浏览器不能后台编译时，低清预览一出来就点播放，也会变清晰', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1200, height: 700 }, deviceScaleFactor: 2, init: `(${fastGpu})();
+      { const proto = WebGLRenderingContext.prototype, { getExtension } = proto;
+        proto.getExtension = function (n) { return n === 'KHR_parallel_shader_compile' ? null : getExtension.call(this, n); };
+        proto.readPixels = () => { const end = performance.now() + (window.clicked ? 2 : 250); while (performance.now() < end); };
+        const wait = () => { const b = document.getElementById('btnPlay'); if (b && !b.disabled) { window.clicked = document.getElementById('glCanvas').width; b.click(); } else requestAnimationFrame(wait); };
+        requestAnimationFrame(wait); }` });
+    await page.waitForFunction(() => window.clicked, null, { timeout: 60000 });
+    assert.ok(await page.evaluate(() => window.clicked) < 2400); // 确实是在低清预览时点的
+    await page.waitForFunction(() => window.frames.at(-1) === '2400 存好的');
+    await context.close();
+  });
+
+  test('/agn/ 主画面显存不够时先让出光路，暂停后仍是原生分辨率', async () => {
+    const { context, page } = await open('/agn/', { viewport: { width: 1200, height: 700 }, deviceScaleFactor: 2, init: `(${fastGpu})();
+      { const proto = WebGLRenderingContext.prototype, { texImage2D, checkFramebufferStatus } = proto; // 光路贴图在时，放不下更大的主画面
+        let rays = 0, bad = false;
+        proto.texImage2D = function (...a) {
+          if (a.length === 9 && a[8] === null) {
+            const size = a[3] * a[4];
+            if (a[7] === 0x1406) rays = size;
+            bad = a[7] === 0x1401 && size > 3_500_000 && rays > 1;
+          }
+          return texImage2D.apply(this, a);
+        };
+        proto.checkFramebufferStatus = function (t) { return bad ? 0 : checkFramebufferStatus.call(this, t); }; }` });
+    await clickPlay(page);
+    await page.waitForFunction(() => window.frames.at(-1) === '2400 存好的');
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => document.getElementById('btnPlay').click());
+    await waitForSize(page, 2800, 1600);
+    await context.close();
+  });
+
   // 某种类型的大贴图一律分配失败，并记下存光路的贴图先后要了多大
   const noMemory = (type) => `const { texImage2D, checkFramebufferStatus } = proto; let bad = false; window.rayWidths = [];
     proto.texImage2D = function (...a) {
@@ -503,17 +550,25 @@ describe('其他页面', () => {
       proto.getUniformLocation = function (p, n) { const l = getUniformLocation.call(this, p, n); if (n === 'uPhi' && l) phi = l; return l; };
       proto.uniform1f = function (l, v) { if (l && l === phi) window.cachedFrames++; return uniform1f.call(this, l, v); };
     } });
-    await clickPlay(page);
-    await page.waitForFunction(() => Number(document.getElementById('phiSlider').value) > 1 && window.cachedFrames > 0 && document.getElementById('glCanvas').width === 320, null, { timeout: 90000 });
+    await page.waitForFunction(() => !document.getElementById('btnPlay').disabled, null, { timeout: 90000 });
     const [playing, still] = await page.evaluate(async () => {
       const canvas = document.getElementById('glCanvas');
       const badge = document.getElementById('fpsBadge');
       const frame = () => new Promise((r) => requestAnimationFrame(r));
+      const play = document.getElementById('btnPlay');
+      const slider = document.getElementById('phiSlider'); // 换个方位角，转错方向才看得出来
+      slider.value = '60';
+      slider.dispatchEvent(new Event('input'));
       await frame();
+      while (Math.abs(Number(slider.value) - 60) > 0.05 || !badge.title.startsWith('画面静止') || canvas.width !== 320) await frame();
+      window.cachedFrames = 0;
+      play.click();
+      // 软件渲染太慢，过一会儿会降清晰度，所以取前几帧
+      while (window.cachedFrames < 3 && canvas.width === 320) await frame();
       const before = window.cachedFrames;
-      await frame();
-      if (window.cachedFrames === before) throw new Error('这一帧没有用存好的光路');
-      document.getElementById('btnPlay').click(); // 停在刚画完的这一帧
+      while (window.cachedFrames === before) await frame();
+      if (canvas.width !== 320) throw new Error(`已经降到 ${canvas.width} 像素宽，没法对比`);
+      play.click(); // 停在刚画完的这一帧
       const shot = canvas.toDataURL();
       while (!badge.title.startsWith('画面静止')) await frame();
       return [shot, canvas.toDataURL()];

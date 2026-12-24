@@ -171,7 +171,7 @@ vec4 diskEmission(float r, float phi, float proj, float rIn, float rOut) {
   }
 
   float alpha = clamp((texLum * 1.38 + 0.24) * innerFade * outerFade * 0.93, 0.0, 0.96);
-  return vec4(col, alpha);
+  return alpha > 0.001 ? vec4(col, alpha) : vec4(0.0); // 几乎透明的盘缘不发光
 }
 
 // 穿过盘面处的半径、方位角、转动方向与视线的夹角余弦；不在盘的范围内时半径为 0

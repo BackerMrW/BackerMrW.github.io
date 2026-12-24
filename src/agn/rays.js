@@ -8,12 +8,12 @@ import { fitPixels } from './quality.js';
 const MAX_PIXELS = matchMedia('(pointer: coarse)').matches ? 2_000_000 : 4_000_000;
 const RAY_UNITS = [3, 4, 5];
 const VOLUME_UNITS = [6, 7, 8];
-const START_ROWS_PIXELS = 60_000;
+const START_PIXELS = 60_000; // 还没测过速度时，第一块画多少
+const MAX_STRIPS = 64; // 再慢也不分得更碎，否则一直存不完
 
 // 设备不支持时返回 null，调用方继续用逐帧全算的老办法
 // startProgram(用途) 在后台编译，返回 { settled(), ok(), use(视角, 尺寸), set(参数) }
-// parallel：浏览器能不能告诉我们编译完了没有。不能的话，查询结果会卡住页面，只在画面静止时做
-export function createRays(gl, startProgram, { drawQuad, waitForGpu, parallel }) {
+export function createRays(gl, startProgram, { drawQuad, waitForGpu }) {
   const buffers = gl.getExtension('WEBGL_draw_buffers');
   if (!buffers || !gl.getExtension('OES_texture_float') || !gl.getExtension('WEBGL_color_buffer_float')) return null;
   if (gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) < 8 || gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) < 9 || gl.getParameter(buffers.MAX_DRAW_BUFFERS_WEBGL) < 3) return null;
@@ -27,7 +27,8 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu, parallel })
   let builtKey = ''; // 存好的光路对应的视角
   let buildingKey = '';
   let row = 0;
-  let speed = 0; // 追光路的速度，像素/毫秒
+  let strip = START_PIXELS; // 下一块画多少像素
+  let latency = 0; // 等一次显卡本身就要花的时间，手机上可能有十几毫秒，不能算成显卡慢
 
   function createTarget(units, type) {
     const fbo = gl.createFramebuffer();
@@ -83,17 +84,26 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu, parallel })
     builtKey = buildingKey = '';
   }
 
-  // 编译放到第一张画面之后，不拖慢打开速度
-  function prepared(still) {
-    if (failed || (!programs && !parallel && !still)) return false;
-    programs ??= ['RAYS', 'VOLUME', 'COMPOSE'].map(startProgram);
-    if (!programs.every((p) => p.settled())) return false;
+  function prepared() {
+    if (failed || !programs || !programs.every((p) => p.settled())) return false;
     if (programs.every((p) => p.ok())) return true;
     failed = true;
     return false;
   }
 
   return {
+    // 开始编译。第一张画面出来后调用一次，不拖慢打开速度
+    prepare() {
+      programs ??= ['RAYS', 'VOLUME', 'COMPOSE'].map(startProgram);
+    },
+    // 主画面的显存不够了：让出光路占的，这个尺寸以后不再存。返回有没有东西可让
+    giveUp() {
+      const [w, h] = rays.size();
+      if (w * h <= 1) return false;
+      failedPixels = Math.min(failedPixels, w * h);
+      release();
+      return true;
+    },
     // 这台设备、这个窗口能不能用
     usable(screen) {
       const [w, h] = limit(screen);
@@ -103,8 +113,8 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu, parallel })
     limit,
 
     // 追一小块 view 这个视角的光路，约 ms 毫秒的量。key 变了就从头来。返回这次有没有真的画
-    build(key, view, screen, ms, still = false) {
-      if (!prepared(still)) return false;
+    build(key, view, screen, ms) {
+      if (!prepared()) return false;
       if (key !== buildingKey) {
         buildingKey = key;
         builtKey = '';
@@ -117,9 +127,14 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu, parallel })
         }
       }
       const [w, h] = rays.size();
-      const rows = Math.min(h - row, Math.max(4, Math.ceil((speed ? speed * ms : START_ROWS_PIXELS) / w)));
+      const rows = Math.min(h - row, Math.ceil(Math.max(strip, (w * h) / MAX_STRIPS) / w));
       waitForGpu(); // 先等前面的活画完，只量这一块
-      const start = performance.now();
+      let start = performance.now();
+      if (row === 0) {
+        waitForGpu();
+        latency = performance.now() - start;
+        start = performance.now();
+      }
       programs[0].use({ ...view, phi: 0 }, rays.size());
       rays.bind();
       gl.enable(gl.SCISSOR_TEST);
@@ -128,7 +143,10 @@ export function createRays(gl, startProgram, { drawQuad, waitForGpu, parallel })
       gl.disable(gl.SCISSOR_TEST);
       rays.unbind();
       waitForGpu();
-      if (row > 0) speed = (rows * w) / Math.max(performance.now() - start, 0.5); // 第一块常包含编译耗时，不算
+      if (row > 0) { // 第一块常包含编译耗时，不算
+        const spent = Math.max(performance.now() - start - latency, 0.5);
+        strip = rows * w * Math.min(2, ms / spent); // 一次最多加倍，免得偶尔测快了，下一块卡住页面
+      }
       row += rows;
       if (row >= h) builtKey = key;
       return true;
