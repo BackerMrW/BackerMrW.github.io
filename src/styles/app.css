@@ -280,20 +280,20 @@
 ::view-transition-new(.still) {
   animation-duration: 0s;
 }
-/* 页面滚动过时照片要换位置：等旧内容快淡完再换，免得压在上面 */
+/* 页面滚动过时照片要换位置：等旧内容淡完再换，免得压在上面 */
 ::view-transition-group(gate-photo) {
   animation-delay: 0.06s;
 }
-/* 只在一边有的（换了表单、照片消失）：旧的先淡出，新的略晚一点淡入 */
+/* 只在一边有的（换了表单、照片消失）：旧的先淡出，外框变好后新的再淡入 */
 ::view-transition-old(.still):only-child,
 ::view-transition-old(*):only-child {
-  animation-duration: 0.07s;
+  animation-duration: 0.06s;
   animation-delay: 0s; /* 不继承照片换位置的延迟 */
 }
 ::view-transition-new(.still):only-child,
 ::view-transition-new(*):only-child {
-  animation-duration: 0.14s;
-  animation-delay: 0.06s;
+  animation-duration: 0.09s;
+  animation-delay: 0.11s;
 }
 /* 提交失败：提示马上淡入，连续失败也一样；其他提示（如已退出）跟着卡片一起出现 */
 :root:has(.gate .notice[role='alert'])::view-transition-old(notice) {
@@ -303,10 +303,16 @@
   animation-duration: 0.15s;
   animation-delay: 0s;
 }
-/* 卡片外框在旧内容快淡完、新内容刚出现时变化，变大变小都不会把文字露在外面 */
+/* 照片和表单单独成层，外框裁不到：所以外框夹在淡出和淡入之间变化，变大变小都不会把内容露在外面 */
 ::view-transition-group(gate) {
-  animation-duration: 0.1s;
-  animation-delay: 0.03s;
+  animation-duration: 0.07s;
+  animation-delay: 0.05s;
+  animation-timing-function: ease-in-out;
+}
+/* 提交失败时表单立刻到位，外框也要立刻变高 */
+:root:has(.gate .notice[role='alert'])::view-transition-group(gate) {
+  animation-duration: 0s;
+  animation-delay: 0s;
 }
 /* 随宽高拉伸，不留空隙 */
 ::view-transition-old(gate),

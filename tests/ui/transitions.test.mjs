@@ -40,6 +40,34 @@ async function transitionPage({ width = 1280, height = 800, reducedMotion = 'no-
   });
   await context.addInitScript(() => {
     window.__vt = null;
+    // 每 5ms 量一次：看得见的表单或照片有没有伸出卡片外框（表单允许伸出自己的留白，那里没有文字）
+    const outside = (anims) => {
+      const css = (pseudo) => getComputedStyle(document.documentElement, pseudo);
+      const box = (name) => {
+        const c = css(`::view-transition-group(${name})`);
+        const m = new DOMMatrix(c.transform);
+        return { l: m.e, t: m.f, r: m.e + parseFloat(c.width), b: m.f + parseFloat(c.height) };
+      };
+      const has = (pseudo) => anims.some((a) => a.effect.pseudoElement === pseudo);
+      if (!has('::view-transition-old(gate)') || !has('::view-transition-new(gate)')) return [];
+      const padding = parseFloat(getComputedStyle(document.querySelector('.gate-main')).paddingLeft);
+      const layers = anims
+        .map((a) => a.effect.pseudoElement.match(/^::view-transition-(?:old|new)\((gate-photo|form-[a-z]+)\)$/))
+        .filter(Boolean);
+      const found = [];
+      for (let t = 0; t < 200; t += 5) {
+        for (const a of anims) a.currentTime = t;
+        const gate = box('gate');
+        for (const [pseudo, name] of layers) {
+          const opacity = Number(css(pseudo).opacity);
+          const b = box(name);
+          const px = Math.max(gate.l - b.l, gate.t - b.t, b.r - gate.r, b.b - gate.b);
+          if (opacity > 0.1 && px > (name === 'gate-photo' ? 4 : padding))
+            found.push(`${t}ms ${pseudo} 伸出 ${Math.round(px)}px，不透明度 ${opacity.toFixed(2)}`);
+        }
+      }
+      return found;
+    };
     window.addEventListener('pageswap', () => {
       window.__vt = null;
     });
@@ -66,7 +94,11 @@ async function transitionPage({ width = 1280, height = 800, reducedMotion = 'no-
               endTime: Number(t.endTime),
             };
           });
-          for (const a of anims) a.play();
+          entry.outside = outside(anims);
+          for (const a of anims) {
+            a.currentTime = 0;
+            a.play();
+          }
         },
         (err) => {
           entry.error = String(err);
@@ -95,17 +127,14 @@ function assertTransition(vt, label) {
   assert.equal(vt.triggered, true, `${label} 应触发 viewTransition`);
   assert.equal(vt.error, null, `${label} viewTransition 不应出错: ${vt.error}`);
   assert.ok(vt.anims.length > 0, `${label} 应采集到 view-transition 动画`);
+  assert.deepEqual(vt.outside, [], `${label} 有内容露在卡片外`);
   for (const a of vt.anims) {
     assert.ok(
       a.endTime <= 200,
       `${label} 动画 ${a.pseudo} 超过 200ms (delay=${a.delay}, duration=${a.duration}, endTime=${a.endTime})`,
     );
-    // 滚动过的页面里照片和表单不能滑动；外框等旧内容快淡完再变
+    // 滚动过的页面里照片和表单不能滑动
     if (/group\((gate-photo|form-)/.test(a.pseudo)) assert.equal(a.duration, 0, `${label} ${a.pseudo} 不应移动`);
-    // 只在旧页有的内容（换掉的表单、消失的照片）70ms 内淡完；进首页除外，那是整页淡化
-    if (/old\((gate-photo|form-)/.test(a.pseudo) && vt.anims.some((x) => x.pseudo === '::view-transition-new(gate)'))
-      assert.ok(a.endTime <= 70, `${label} ${a.pseudo} 在 ${a.endTime}ms 才淡完`);
-    if (a.pseudo === '::view-transition-group(gate)') assert.deepEqual([a.delay, a.duration], [30, 100], label);
   }
 }
 
@@ -172,85 +201,89 @@ describe('认证页文案、h1 顶边与照片位置大小一致', () => {
 });
 
 describe('跨页过渡与时间线', () => {
-  test('认证页互跳、返回、登录失败、登录进首页、退出均触发过渡且 ≤ 200ms', async () => {
-    const { context, page } = await transitionPage();
-    await page.goto(base + '/auth/login');
-    await readTransition(page);
+  for (const [size, viewport] of [
+    ['桌面 1280', { width: 1280, height: 800 }],
+    ['手机 360', { width: 360, height: 740 }],
+  ])
+    test(`${size}：认证页互跳、返回、登录失败、登录进首页、退出均触发过渡且 ≤ 200ms`, async () => {
+      const { context, page } = await transitionPage(viewport);
+      await page.goto(base + '/auth/login');
+      await readTransition(page);
 
-    // 登录 → 注册（无邀请卡片变小）
-    let vt = await navigate(page, () => page.click('a:has-text("注册需要邀请")'));
-    assertTransition(vt, '登录→注册');
-    assert.equal(findAnim(vt, '::view-transition-old(form-login)')?.duration, 70);
-    assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.delay, 60);
-    assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.duration, 140);
-    assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 0);
+      // 登录 → 注册（无邀请卡片变小）
+      let vt = await navigate(page, () => page.click('a:has-text("注册需要邀请")'));
+      assertTransition(vt, '登录→注册');
+      assert.equal(findAnim(vt, '::view-transition-old(form-login)')?.duration, 60);
+      assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.delay, 110);
+      assert.equal(findAnim(vt, '::view-transition-new(form-register)')?.duration, 90);
+      assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 0);
 
-    // 注册 → 登录（展开到带照片表单）
-    vt = await navigate(page, () => page.click('a:has-text("已有账户，去登录")'));
-    assertTransition(vt, '注册→登录');
+      // 注册 → 登录（展开到带照片表单）
+      vt = await navigate(page, () => page.click('a:has-text("已有账户，去登录")'));
+      assertTransition(vt, '注册→登录');
 
-    // 登录 → 找回密码（窄卡片）
-    vt = await navigate(page, () => page.click('a:has-text("忘记密码？")'));
-    assertTransition(vt, '登录→找回密码');
-    assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 70);
+      // 登录 → 找回密码（窄卡片）
+      vt = await navigate(page, () => page.click('a:has-text("忘记密码？")'));
+      assertTransition(vt, '登录→找回密码');
+      assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 60);
 
-    // 找回密码 → 登录
-    vt = await navigate(page, () => page.click('main a:has-text("登录")'));
-    assertTransition(vt, '找回密码→登录');
+      // 找回密码 → 登录
+      vt = await navigate(page, () => page.click('main a:has-text("登录")'));
+      assertTransition(vt, '找回密码→登录');
 
-    // 登录 → 重发验证邮件
-    vt = await navigate(page, () => page.click('a:has-text("重新发送")'));
-    assertTransition(vt, '登录→重发验证邮件');
+      // 登录 → 重发验证邮件
+      vt = await navigate(page, () => page.click('a:has-text("重新发送")'));
+      assertTransition(vt, '登录→重发验证邮件');
 
-    // 重发验证邮件 → 登录
-    vt = await navigate(page, () => page.click('main a:has-text("登录")'));
-    assertTransition(vt, '重发验证邮件→登录');
+      // 重发验证邮件 → 登录
+      vt = await navigate(page, () => page.click('main a:has-text("登录")'));
+      assertTransition(vt, '重发验证邮件→登录');
 
-    // 浏览器返回
-    vt = await navigate(page, () => page.goBack());
-    assertTransition(vt, '浏览器返回');
-    assert.equal(new URL(page.url()).pathname, '/auth/verify');
+      // 浏览器返回
+      vt = await navigate(page, () => page.goBack());
+      assertTransition(vt, '浏览器返回');
+      assert.equal(new URL(page.url()).pathname, '/auth/verify');
 
-    // 再回登录页，测试登录失败（无重影、邮箱保留、密码清空、焦点在 #notice、提示延迟 0）
-    await navigate(page, () => page.goBack());
-    await page.fill('#email', adminEmail);
-    await page.fill('#password', 'wrong-passphrase-000');
-    vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
-    assertTransition(vt, '登录失败');
-    assert.equal(findAnim(vt, '::view-transition-old(form-login)')?.duration, 0);
-    assert.equal(findAnim(vt, '::view-transition-new(form-login)')?.duration, 0);
-    assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 0);
-    assert.equal(findAnim(vt, '::view-transition-new(notice)')?.delay, 0);
-    assert.equal(findAnim(vt, '::view-transition-new(notice)')?.duration, 150);
-    assert.equal(await page.inputValue('#email'), adminEmail);
-    assert.equal(await page.inputValue('#password'), '');
-    assert.equal(await focusId(page), 'notice');
+      // 再回登录页，测试登录失败（无重影、邮箱保留、密码清空、焦点在 #notice、提示延迟 0）
+      await navigate(page, () => page.goBack());
+      await page.fill('#email', adminEmail);
+      await page.fill('#password', 'wrong-passphrase-000');
+      vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
+      assertTransition(vt, '登录失败');
+      assert.equal(findAnim(vt, '::view-transition-old(form-login)')?.duration, 0);
+      assert.equal(findAnim(vt, '::view-transition-new(form-login)')?.duration, 0);
+      assert.equal(findAnim(vt, '::view-transition-old(gate-photo)')?.duration, 0);
+      assert.equal(findAnim(vt, '::view-transition-new(notice)')?.delay, 0);
+      assert.equal(findAnim(vt, '::view-transition-new(notice)')?.duration, 150);
+      assert.equal(await page.inputValue('#email'), adminEmail);
+      assert.equal(await page.inputValue('#password'), '');
+      assert.equal(await focusId(page), 'notice');
 
-    // 再错一次：旧提示立刻消失，新提示仍马上淡入
-    await page.fill('#password', 'wrong-passphrase-001');
-    vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
-    assertTransition(vt, '连续登录失败');
-    assert.equal(findAnim(vt, '::view-transition-old(notice)')?.duration, 0);
-    assert.equal(findAnim(vt, '::view-transition-new(notice)')?.delay, 0);
-    assert.equal(findAnim(vt, '::view-transition-new(notice)')?.duration, 150);
+      // 再错一次：旧提示立刻消失，新提示仍马上淡入
+      await page.fill('#password', 'wrong-passphrase-001');
+      vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
+      assertTransition(vt, '连续登录失败');
+      assert.equal(findAnim(vt, '::view-transition-old(notice)')?.duration, 0);
+      assert.equal(findAnim(vt, '::view-transition-new(notice)')?.delay, 0);
+      assert.equal(findAnim(vt, '::view-transition-new(notice)')?.duration, 150);
 
-    // 登录成功进首页
-    await page.fill('#password', password);
-    vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
-    assertTransition(vt, '登录成功进首页');
-    assert.equal(new URL(page.url()).pathname, '/');
+      // 登录成功进首页
+      await page.fill('#password', password);
+      vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
+      assertTransition(vt, '登录成功进首页');
+      assert.equal(new URL(page.url()).pathname, '/');
 
-    // 退出登录
-    await navigate(page, () => page.click('nav a[href="/account"]'));
-    vt = await navigate(page, () => page.click('nav button:has-text("退出")'));
-    assertTransition(vt, '退出登录');
-    assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, '/auth/login?notice=logged_out');
-    // 提示不能先于卡片出现
-    for (const name of ['gate', 'gate-photo', 'form-login', 'notice'])
-      assert.equal(findAnim(vt, `::view-transition-new(${name})`)?.delay, 60, name);
+      // 退出登录
+      await navigate(page, () => page.click('nav a[href="/account"]'));
+      vt = await navigate(page, () => page.click('nav button:has-text("退出")'));
+      assertTransition(vt, '退出登录');
+      assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, '/auth/login?notice=logged_out');
+      // 提示不能先于卡片出现
+      for (const name of ['gate', 'gate-photo', 'form-login', 'notice'])
+        assert.equal(findAnim(vt, `::view-transition-new(${name})`)?.delay, 110, name);
 
-    await context.close();
-  });
+      await context.close();
+    });
 
   test('从滚到底的长注册表单回登录：照片在两页都有，不滑动', async () => {
     const { context, page } = await transitionPage({ width: 360, height: 740 });
@@ -284,11 +317,12 @@ describe('跨页过渡与时间线', () => {
       assert.equal(vt.triggered, false, `reduce 模式下 ${label} 不应触发 viewTransition`);
     }
 
-    await page.fill('#email', adminEmail);
+    await page.fill('#email', testEmail('vt-wrong')); // 同一邮箱错 5 次会被锁，这里换一个
     await page.fill('#password', 'wrong-passphrase-000');
     let vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
     assert.equal(vt.triggered, false, 'reduce 模式下登录失败不应触发 viewTransition');
 
+    await page.fill('#email', adminEmail);
     await page.fill('#password', password);
     vt = await navigate(page, () => page.click('button[type="submit"]:has-text("登录")'));
     assert.equal(vt.triggered, false, 'reduce 模式下登录进首页不应触发 viewTransition');
