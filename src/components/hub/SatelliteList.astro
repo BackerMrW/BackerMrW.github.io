@@ -1,15 +1,6 @@
 ---
-import type { ImageMetadata } from 'astro';
-import agnCover from '../../assets/app/agn-entry.webp';
-import astroCover from '../../assets/app/m31-gate.webp';
-import hubCover from '../../assets/hub/meadow-hero.webp';
-import { activeSatellites, type CoverKey } from '../../config/themes';
-
-const COVERS: Record<CoverKey, ImageMetadata> = {
-  hub: hubCover,
-  astro: astroCover,
-  agn: agnCover,
-};
+import { HUB_COVERS } from '../../config/covers';
+import { activeSatellites } from '../../config/themes';
 
 const satellites = activeSatellites();
 ---
@@ -19,7 +10,7 @@ const satellites = activeSatellites();
     <section class="hub-satellites" aria-label="交互示意">
       <ul class="sat-list">
         {satellites.map((s) => {
-          const cover = COVERS[s.coverKey];
+          const cover = HUB_COVERS[s.coverKey];
           return (
             <li>
               <a class="sat-card" href={s.path}>

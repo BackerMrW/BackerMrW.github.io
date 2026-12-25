@@ -41,14 +41,20 @@ export function initMeadow() {
     btn.setAttribute('aria-pressed', String(paused));
   };
 
-  // 模式 A：循环视频背景
+  // 模式 A：循环视频背景（按减少动态偏好与播放结果真实同步按钮状态）
   if (video) {
     const applyVideo = () => {
       syncButton();
       if (paused) {
         video.pause();
       } else {
-        video.play().catch(() => {});
+        const p = video.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            paused = true;
+            syncButton();
+          });
+        }
       }
     };
     btn?.addEventListener('click', () => {
@@ -71,10 +77,42 @@ export function initMeadow() {
 
   const gl = glCanvas.getContext('webgl', { alpha: true, antialias: true });
   if (!gl) {
-    // 无 WebGL 环境：保留清晰静态底图，隐藏开关
     glCanvas.remove();
+    if (btn) btn.hidden = true;
     return;
   }
+
+  let raf = 0;
+  let tornDown = false;
+  let texReady = false;
+  let time = 0;
+  let lastTs = 0;
+  let prog: WebGLProgram | null = null;
+  let buf: WebGLBuffer | null = null;
+  let tex: WebGLTexture | null = null;
+  let vShader: WebGLShader | null = null;
+  let fShader: WebGLShader | null = null;
+
+  const teardown = () => {
+    if (tornDown) return;
+    tornDown = true;
+    texReady = false;
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    window.removeEventListener('resize', resize);
+    document.removeEventListener('visibilitychange', startOrStop);
+    if (!gl.isContextLost()) {
+      if (tex) gl.deleteTexture(tex);
+      if (buf) gl.deleteBuffer(buf);
+      if (prog) gl.deleteProgram(prog);
+      if (vShader) gl.deleteShader(vShader);
+      if (fShader) gl.deleteShader(fShader);
+    }
+    glCanvas.remove();
+    if (btn) btn.hidden = true;
+  };
 
   const vs = `
     attribute vec2 aPos;
@@ -143,26 +181,46 @@ export function initMeadow() {
     if (!s) return null;
     gl.shaderSource(s, src);
     gl.compileShader(s);
-    return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      gl.deleteShader(s);
+      return null;
+    }
+    return s;
   };
-  const vShader = compile(gl.VERTEX_SHADER, vs);
-  const fShader = compile(gl.FRAGMENT_SHADER, fs);
+
+  vShader = compile(gl.VERTEX_SHADER, vs);
+  fShader = compile(gl.FRAGMENT_SHADER, fs);
   if (!vShader || !fShader) {
-    glCanvas.remove();
+    teardown();
     return;
   }
 
-  const prog = gl.createProgram();
-  if (!prog) return;
+  prog = gl.createProgram();
+  if (!prog) {
+    teardown();
+    return;
+  }
   gl.attachShader(prog, vShader);
   gl.attachShader(prog, fShader);
   gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    teardown();
+    return;
+  }
   gl.useProgram(prog);
 
-  const buf = gl.createBuffer();
+  buf = gl.createBuffer();
+  if (!buf) {
+    teardown();
+    return;
+  }
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const aPos = gl.getAttribLocation(prog, 'aPos');
+  if (aPos < 0) {
+    teardown();
+    return;
+  }
   gl.enableVertexAttribArray(aPos);
   gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
@@ -170,12 +228,8 @@ export function initMeadow() {
   const uRes = gl.getUniformLocation(prog, 'uRes');
   const uImgSize = gl.getUniformLocation(prog, 'uImgSize');
 
-  let texReady = false;
-  let raf = 0;
-  let time = 0;
-  let lastTs = 0;
-
   const resize = () => {
+    if (tornDown || gl.isContextLost()) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const r = hero.getBoundingClientRect();
     glCanvas.width = Math.max(1, Math.round(r.width * dpr));
@@ -186,7 +240,10 @@ export function initMeadow() {
   };
 
   const render = (ts: number) => {
-    if (!texReady) return;
+    if (tornDown || !texReady || gl.isContextLost()) {
+      teardown();
+      return;
+    }
     if (!paused && !document.hidden) {
       if (lastTs) time += Math.min((ts - lastTs) / 1000, 0.05);
       lastTs = ts;
@@ -195,7 +252,7 @@ export function initMeadow() {
     }
     gl.uniform1f(uTime, time);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    if (!paused && !document.hidden) {
+    if (!paused && !document.hidden && !tornDown) {
       raf = requestAnimationFrame(render);
     } else {
       raf = 0;
@@ -203,6 +260,10 @@ export function initMeadow() {
   };
 
   const startOrStop = () => {
+    if (tornDown || gl.isContextLost()) {
+      teardown();
+      return;
+    }
     syncButton();
     if (raf) {
       cancelAnimationFrame(raf);
@@ -220,19 +281,32 @@ export function initMeadow() {
   };
 
   const upload = () => {
-    if (!poster.naturalWidth) return;
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, poster);
-    gl.uniform2f(uImgSize, poster.naturalWidth, poster.naturalHeight);
-    texReady = true;
-    resize();
-    startOrStop();
+    if (tornDown || gl.isContextLost() || !poster.naturalWidth) return;
+    try {
+      tex = gl.createTexture();
+      if (!tex) {
+        teardown();
+        return;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, poster);
+      gl.uniform2f(uImgSize, poster.naturalWidth, poster.naturalHeight);
+      texReady = true;
+      resize();
+      startOrStop();
+    } catch {
+      teardown();
+    }
   };
+
+  glCanvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    teardown();
+  });
 
   if (poster.complete && poster.naturalWidth > 0) upload();
   else poster.addEventListener('load', upload, { once: true });
@@ -241,13 +315,14 @@ export function initMeadow() {
   document.addEventListener('visibilitychange', startOrStop);
 
   btn?.addEventListener('click', () => {
+    if (tornDown) return;
     paused = !paused;
     writeSaved(paused);
     startOrStop();
   });
 
   reduceQuery.addEventListener('change', (e) => {
-    if (readSaved() === null) {
+    if (!tornDown && readSaved() === null) {
       paused = e.matches;
       startOrStop();
     }

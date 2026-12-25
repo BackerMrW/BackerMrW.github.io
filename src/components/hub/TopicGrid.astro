@@ -1,16 +1,7 @@
 ---
 import { Image } from 'astro:assets';
-import type { ImageMetadata } from 'astro';
-import astroCover from '../../assets/app/m31-gate.webp';
-import hubCover from '../../assets/hub/meadow-hero.webp';
-import agnCover from '../../assets/app/agn-entry.webp';
-import { activeThemes, type CoverKey } from '../../config/themes';
-
-const COVERS: Record<CoverKey, ImageMetadata> = {
-  hub: hubCover,
-  astro: astroCover,
-  agn: agnCover,
-};
+import { HUB_COVERS } from '../../config/covers';
+import { activeThemes } from '../../config/themes';
 
 const themes = activeThemes();
 const isSingle = themes.length === 1;
@@ -21,7 +12,7 @@ const isSingle = themes.length === 1;
   <ul class:list={['topic-grid', isSingle ? 'single' : 'multi']}>
     {
       themes.map((t) => {
-        const cover = COVERS[t.coverKey];
+        const cover = HUB_COVERS[t.coverKey];
         return (
           <li>
             <a class:list={['topic-card', `skin-${t.skin}`, { single: isSingle }]} href={t.path}>

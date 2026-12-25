@@ -1,5 +1,4 @@
 ---
-import type { ImageMetadata } from 'astro';
 import AppLayout from '../../layouts/AppLayout.astro';
 import NotFoundBody from '../../components/app/NotFoundBody.astro';
 import NoticeBar from '../../components/app/NoticeBar.astro';
@@ -9,18 +8,9 @@ import Button from '../../components/app/Button.astro';
 import FeatureSlot from '../../components/app/FeatureSlot.astro';
 import { pickNotice } from '../../components/app/notice.ts';
 import { accountPage, navFor } from '../../server/pages/index.ts';
-import hubPhoto from '../../assets/hub/meadow-hero.webp';
-import astroPhoto from '../../assets/app/m42-entry.webp';
-import agnPhoto from '../../assets/app/agn-entry.webp';
-import type { CoverKey } from '../../config/themes.ts';
+import { ACCOUNT_COVERS } from '../../config/covers.ts';
 import { PATHS } from '../../config/routes.ts';
 export const prerender = false;
-
-const COVERS: Record<CoverKey, ImageMetadata> = {
-  hub: hubPhoto,
-  astro: astroPhoto,
-  agn: agnPhoto,
-};
 
 const out = await accountPage(Astro);
 if (out.kind === 'response') return out.response;
@@ -54,7 +44,7 @@ const pwErrors = pwResult?.fieldErrors ?? {};
 
         <ul class="entries" aria-label="站点内容">
           {view.entries.map((item) => {
-            const photo = COVERS[item.coverKey];
+            const photo = ACCOUNT_COVERS[item.coverKey];
             return (
               <li>
                 <a class:list={['card', 'entry', `entry-${item.id}`]} href={item.href}>

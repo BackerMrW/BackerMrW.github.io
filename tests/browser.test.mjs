@@ -834,6 +834,36 @@ describe('其他页面', () => {
     await context.close();
   });
 
+  test('/ WebGL 上下文丢失后停止渲染、移除画布并隐藏微风按钮', async () => {
+    const { context, page, errors } = await open('/');
+    await page.waitForSelector('#meadow-gl');
+    await page.waitForSelector('#breeze-toggle:not([hidden])');
+    const drawsAfterLoss = await page.evaluate(async () => {
+      const c = document.getElementById('meadow-gl');
+      const gl = c.getContext('webgl');
+      let draws = 0;
+      const orig = gl.drawArrays.bind(gl);
+      gl.drawArrays = (...args) => {
+        draws++;
+        return orig(...args);
+      };
+      const ext = gl.getExtension('WEBGL_lose_context');
+      if (ext) ext.loseContext();
+      else c.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      await new Promise((r) => setTimeout(r, 150));
+      return {
+        draws,
+        hasCanvas: !!document.getElementById('meadow-gl'),
+        btnHidden: document.getElementById('breeze-toggle')?.hidden ?? false,
+      };
+    });
+    assert.equal(drawsAfterLoss.draws, 0);
+    assert.equal(drawsAfterLoss.hasCanvas, false);
+    assert.equal(drawsAfterLoss.btnHidden, true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   test('不存在的地址显示 404 页', async () => {
     const context = await browser.newContext();
     const page = await context.newPage();
