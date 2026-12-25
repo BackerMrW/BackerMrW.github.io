@@ -1,3 +1,4 @@
+import type { AccountEntry } from '../config/themes.ts';
 import type { APIContext } from 'astro';
 import type { FeatureManifest } from '../features/registry.ts';
 
@@ -99,6 +100,7 @@ export interface AccountView {
     canInvite: boolean;                   // 管理员且为邀请制：显示「管理邀请」
     createdAtText: string;                // 「2026年12月24日」，Asia/Shanghai
   };
+  entries: readonly AccountEntry[];
   sessions: {
     total: number;                        // 未过期的登录总数，含当前
     items: readonly { createdAtText: string; current: boolean }[];   // 当前登录在最前，其余新的在前，最多 5 条

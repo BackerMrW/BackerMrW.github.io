@@ -1,0 +1,8 @@
+/* 跨主题共享结构变量（字号、圆角、容器宽度、字体） */
+:root {
+  --radius: 14px;
+  --page: 1080px;
+  --nav-height: 64px;
+  --sans: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --display: 'Literata', Georgia, serif;
+}

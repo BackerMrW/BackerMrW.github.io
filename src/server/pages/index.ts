@@ -1,3 +1,4 @@
+import { accountEntries } from '../../config/themes.ts';
 import type {
   PageContext,
   PageOutcome,
@@ -212,6 +213,7 @@ ORDER BY is_current DESC,created_at DESC,rowid DESC LIMIT 5`,
         createdAtText: formatDate(user.createdAt),
       },
       notice: result ? alert(result.formError) : noticeFor('account', notice),
+      entries: accountEntries(),
       sessions: {
         total: results[0]?.total ?? 0,
         items: results.map((row) => ({

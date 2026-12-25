@@ -1,0 +1,56 @@
+---
+import { activeThemes } from '../../config/themes';
+import { PATHS } from '../../config/routes';
+
+const themes = activeThemes();
+// 主题数 > 4 时顶栏仅保留核心入口（账户），全量主题由主页橱窗承载
+const navThemes = themes.length <= 4 ? themes : [];
+---
+
+<header class="hub-header">
+  <nav class="hub-nav" aria-label="站点导航">
+    {navThemes.map((t) => <a href={t.path}>{t.title}</a>)}
+    <a class="account-link" href={PATHS.account}>账户</a>
+  </nav>
+</header>
+
+<style>
+  .hub-header {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    justify-content: flex-end;
+    padding: 16px clamp(16px, 4vw, 32px) 0;
+  }
+  .hub-nav {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(251, 248, 242, 0.82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(154, 144, 126, 0.32);
+    box-shadow: 0 4px 18px rgba(45, 52, 46, 0.08);
+  }
+  .hub-nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--text);
+    text-decoration: none;
+    border-radius: 999px;
+    transition: color 0.15s, background-color 0.15s;
+  }
+  .hub-nav a:hover {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+</style>

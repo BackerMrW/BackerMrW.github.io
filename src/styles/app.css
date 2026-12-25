@@ -387,7 +387,7 @@
 }
 .entries {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin: 0 0 28px;
   padding: 0;
@@ -410,6 +410,9 @@
   border-color: var(--accent);
 }
 .entry-home img {
+  object-position: 50% 58%;
+}
+.entry-astro img {
   object-position: 50% 80%;
 }
 .entry::after {
@@ -422,6 +425,15 @@
   color: var(--muted);
   font-size: 15px;
   line-height: 1.6;
+}
+@media (max-width: 719.98px) {
+  .entries {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .entry {
+    min-height: 120px;
+  }
 }
 .entries ~ .block {
   margin-top: 16px;

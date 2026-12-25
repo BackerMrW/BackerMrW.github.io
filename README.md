@@ -1,6 +1,11 @@
 # backermrw.com
 
-个人主页，用 [Astro](https://astro.build) 生成的静态站点。
+多主题个人空间，使用 [Astro](https://astro.build) + Cloudflare Workers + D1 构建。
+
+- `/`：框架主页（暖纸风格，汇总各主题入口）
+- `/astro/`：天文主题（研究、深空摄影、开源工具）
+- `/agn/`：活动星系核交互示意（独立 WebGL 文档）
+- `/auth/*`、`/account`、`/admin`：登录与账户管理（保持深色星空风格）
 
 ## 本地运行
 
@@ -8,33 +13,39 @@
 
 ```bash
 npm install
-npm run dev      # 本地预览，右下角有星空调参面板
-npm run build    # 类型检查并构建到 dist/
-npm test         # 检查 dist/，需要先构建；没有 Chrome 时可设 BROWSER_CHANNEL=msedge
+npm run dev      # 本地预览（跳过登录门槛，/astro/ 右下角有星空调参面板）
+npm run build    # 类型检查并构建到 .cloudflare/
+npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可设 BROWSER_CHANNEL=msedge
 ```
 
 ## 改哪里
 
 | 想改什么 | 文件 |
 | --- | --- |
-| 名字、标语、链接、研究介绍、板块开关和顺序 | `src/config/site.ts` |
+| 主题列表、主页开场与首屏视频槽位 | `src/config/themes.ts` |
+| 天文页名字、标语、链接、研究介绍、板块开关 | `src/config/site.ts` |
 | 星空的数量、亮度、冷暖、光变 | `src/config/starfield.ts` |
-| 颜色、字体、圆角、宽度 | `src/styles/tokens.css` |
-| 照片 | `src/content/photos/`，一张一个文件，图片放 `src/assets/photos/` |
-| 注册和登录页的照片、账户页的两张入口图 | `src/assets/app/`，要先自己压成小图 |
-| 开源项目 | `src/content/projects/`，一个一个文件 |
+| 颜色、字体、圆角、宽度（分 `night` / `hearth`） | `src/styles/tokens/` |
+| 主页首屏底图 | `src/assets/hub/meadow-hero.webp`（无元数据 WebP） |
+| 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/` |
+| 开源项目 | `src/content/projects/` |
 
-照片先导出成长边 2400 像素、不带元数据的 JPEG 再放进来，原片不要提交。
+照片和插画放进来前先清除 EXIF/XMP/IPTC 元数据并压缩，原片不要提交。
 
-## 加一个板块
+## 新增一个主题
 
-1. 在 `src/modules/` 写组件，接收 `id` 和 `title`。
-2. 在 `src/pages/index.astro` 的 `registry` 登记。
-3. 在 `src/config/site.ts` 的 `modules` 加一行，导航会自动更新。
+1. 在 `src/pages/<id>/index.astro` 新建主题页面，使用 `<Base title="..." theme="...">`。
+2. 如需独立色板，在 `src/styles/tokens/<skin>.css` 新增主题变量并在 `src/styles/tokens.css` 引入。
+3. 在 `src/config/themes.ts` 的 `THEMES` 追加一条记录，并在 `src/config/routes.ts` 同步路径，主页入口、顶栏导航、账户页入口与登录门槛会自动生效（Worker 采用默认拦截机制，新主题默认需登录）。
+
+## 替换主页首屏底图或循环视频
+
+- **换底图**：直接替换 `src/assets/hub/meadow-hero.webp`（清除元数据后的 WebP）。
+- **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动切换为 `<video autoplay muted loop playsinline>`，页脚「暂停微风」按钮同步控制播放与暂停。
 
 ## 登录门槛
 
-首页和 `/agn/` 要登录才能看，由 `src/worker.ts` 检查。
+所有非公开静态页面（包括 `/`、`/astro/`、`/agn/` 及未来新增主题）默认由 `src/worker.ts` 拦截，未登录 303 跳转至 `/auth/login`。
 
 ## 注册
 
@@ -42,6 +53,6 @@ npm test         # 检查 dist/，需要先构建；没有 Chrome 时可设 BROW
 
 ## 部署
 
-合并到 `main` 后，GitHub Actions 会构建、测试并发布到 GitHub Pages。仓库 Settings → Pages 的 Source 要保持为 **GitHub Actions**。
+合并到 `main` 后，GitHub Actions 会自动构建、运行全套测试、执行 D1 迁移并部署到 Cloudflare Workers。
 
 `/agn/` 是示意动画，不是数值模拟；其中吸积盘和星空贴图由 AI 图像模型 Nano Banana 生成。

@@ -3,24 +3,27 @@ import '@fontsource/literata/latin-500.css';
 import '../styles/tokens.css';
 import '../styles/global.css';
 import { site } from '../config/site';
+import type { ThemeSkin } from '../config/themes';
 
 interface Props {
   title?: string;
   description?: string;
+  theme?: ThemeSkin;
 }
-const { title, description = site.description } = Astro.props;
+const { title, description = site.description, theme = 'night' } = Astro.props;
 const fullTitle = title ? `${title} · ${site.name}` : site.name;
+const themeColor = theme === 'hearth' ? '#f6f2ea' : '#14161f';
 const url = new URL(Astro.url.pathname, Astro.site);
 ---
 
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme={theme}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#14161f" />
+    <meta name="theme-color" content={themeColor} />
     <link rel="canonical" href={url} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta property="og:type" content="website" />

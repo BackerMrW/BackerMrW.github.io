@@ -1,30 +1,4 @@
-/* 换风格只改这个文件。上半部分是原始颜色，下半部分是用途；组件只引用用途。 */
-:root {
-  --night-900: #14161f;
-  --night-800: #1e212c;
-  --night-600: #343746;
-  --star-100: #f1e9dc;
-  --star-300: #b9b0a3;
-  --core-gold: #e9b872; /* 取意 M31 核心 */
-  --arm-blue: #8fb3d9; /* 取意 M33 旋臂 */
-  --rose-300: #f08a80;
-  --leaf-300: #8fd19e;
-  --night-500: #737789;
-
-  --bg: var(--night-900);
-  --card: var(--night-800);
-  --line: var(--night-600);
-  --text: var(--star-100);
-  --muted: var(--star-300);
-  --accent: var(--core-gold);
-  --cool: var(--arm-blue);
-  --danger: var(--rose-300);
-  --ok: var(--leaf-300);
-  --field-line: var(--night-500);
-
-  --radius: 14px;
-  --page: 1080px;
-  --nav-height: 64px;
-  --sans: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
-  --display: 'Literata', Georgia, serif;
-}
+/* 换风格只改本目录下的主题文件。组件一律引用语义用途变量。 */
+@import './tokens/shared.css';
+@import './tokens/night.css';
+@import './tokens/hearth.css';

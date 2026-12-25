@@ -60,10 +60,92 @@ const clickPlay = async (page) => {
 };
 const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
 
-describe('首页', { concurrency: 4 }, () => {
+describe('框架主页 /', { concurrency: 4 }, () => {
+  test('采用 hearth 暖纸主题，顶栏无重复品牌，主题与交互示意分层清晰', async () => {
+    const { context, page, errors } = await open('/');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'hearth');
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#f6f2ea');
+    assert.equal(await page.locator('header').innerText().then((t) => t.includes('BackerMrW')), false);
+    assert.equal(await page.locator('h1').innerText(), 'BackerMrW');
+    assert.deepEqual(
+      await page.locator('header nav[aria-label="站点导航"] a').evaluateAll((els) => els.map((a) => [a.textContent.trim(), a.getAttribute('href')])),
+      [['天文', '/astro/'], ['账户', '/account']],
+    );
+    assert.deepEqual(
+      await page.locator('.topic-grid a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
+      ['/astro/'],
+    );
+    assert.deepEqual(
+      await page.locator('.hub-satellites a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
+      ['/agn/'],
+    );
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  for (const [width, height] of [[360, 740], [768, 1024], [1440, 900], [844, 390]]) {
+    test(`${width}×${height}：无横向滚动且零控制台错误`, async () => {
+      const { context, page, errors } = await open('/', { viewport: { width, height } });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('手机首次加载不超过 500 KB，且没有第三方请求', async () => {
+    const { context, requests, responses } = await open('/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
+    let total = 0;
+    for (const url of requests) assert.ok(url.startsWith('data:') || new URL(url).origin === base, url);
+    for (const r of responses) {
+      total += Number(r.headers()['content-length'] ?? 0);
+    }
+    assert.ok(total > 0 && total <= 500 * 1024, `${Math.round(total / 1024)} KB`);
+    await context.close();
+  });
+
+  test('微风开关可暂停/恢复并跨刷新记忆', async () => {
+    const { context, page, errors } = await open('/');
+    const toggle = page.locator('#breeze-toggle');
+    await toggle.waitFor({ state: 'visible' });
+    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    await toggle.click();
+    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    await page.reload({ waitUntil: 'networkidle' });
+    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    await toggle.click();
+    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('系统减少动态时微风默认暂停', async () => {
+    const { context, page, errors } = await open('/', { reducedMotion: 'reduce' });
+    const toggle = page.locator('#breeze-toggle');
+    await toggle.waitFor({ state: 'visible' });
+    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('禁用 JS 时底图与主题、示意入口完整可见，无失效开关', async () => {
+    const { context, page } = await open('/', { javaScriptEnabled: false });
+    for (const text of ['BackerMrW', '研究活动星系核与耀变体', '进入天文', '活动星系核示意', '本站不设追踪']) {
+      assert.ok(await page.getByText(text).first().isVisible(), text);
+    }
+    assert.ok(await page.locator('#meadow-poster').evaluate((img) => img.naturalWidth > 0));
+    assert.equal(await page.locator('#breeze-toggle').isVisible(), false);
+    await context.close();
+  });
+});
+
+describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
   for (const [width, height] of [[360, 740], [768, 1024], [1440, 900], [844, 390]]) {
     test(`${width}×${height}：无横向滚动，灯箱照片不变形，关闭按钮在屏幕内`, async () => {
-      const { context, page, errors } = await open('/', { viewport: { width, height } });
+      const { context, page, errors } = await open('/astro/', { viewport: { width, height } });
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'night');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       for (const i of [0, 1, 2]) {
         await page.locator('a[data-photo]').nth(i).click();
@@ -85,7 +167,7 @@ describe('首页', { concurrency: 4 }, () => {
   }
 
   test('手机首次加载不超过 500 KB，且没有第三方请求', async () => {
-    const { context, requests, responses } = await open('/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
+    const { context, requests, responses } = await open('/astro/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
     let total = 0;
     for (const url of requests) assert.ok(url.startsWith('data:') || new URL(url).origin === base, url);
     for (const r of responses) {
@@ -96,7 +178,7 @@ describe('首页', { concurrency: 4 }, () => {
   });
 
   test('灯箱：Esc 关闭并归还焦点，Ctrl+点击不拦截', async () => {
-    const { context, page } = await open();
+    const { context, page } = await open('/astro/');
     const link = page.locator('a[data-photo]').first();
     await link.focus();
     await page.keyboard.press('Enter');
@@ -111,7 +193,7 @@ describe('首页', { concurrency: 4 }, () => {
   });
 
   test('导航跳转后标题不被挡住', async () => {
-    const { context, page } = await open('/', { reducedMotion: 'reduce' });
+    const { context, page } = await open('/astro/', { reducedMotion: 'reduce' });
     for (const id of ['research', 'photos']) {
       await page.click(`nav a[href="#${id}"]`);
       const top = await page.locator(`#${id}-title`).evaluate((h) => h.getBoundingClientRect().top);
@@ -121,7 +203,7 @@ describe('首页', { concurrency: 4 }, () => {
   });
 
   test('星空会动，暂停后静止，刷新后仍暂停', async () => {
-    const { context, page } = await open();
+    const { context, page } = await open('/astro/');
     const first = await canvasData(page);
     await page.waitForTimeout(700);
     assert.notEqual(await canvasData(page), first);
@@ -136,7 +218,7 @@ describe('首页', { concurrency: 4 }, () => {
   });
 
   test('系统减少动态时星空默认静止', async () => {
-    const { context, page } = await open('/', { reducedMotion: 'reduce' });
+    const { context, page } = await open('/astro/', { reducedMotion: 'reduce' });
     const first = await canvasData(page);
     await page.waitForTimeout(500);
     assert.equal(await canvasData(page), first);
@@ -145,7 +227,7 @@ describe('首页', { concurrency: 4 }, () => {
   });
 
   test('之前选过播放，开启减少动态后仍静止', async () => {
-    const { context, page } = await open();
+    const { context, page } = await open('/astro/');
     await page.click('#sky-toggle');
     await page.click('#sky-toggle');
     assert.equal(await page.innerText('#sky-toggle'), '暂停星空');
@@ -158,7 +240,7 @@ describe('首页', { concurrency: 4 }, () => {
   });
 
   test('禁用 JS 时内容完整，照片链接直达图片', async () => {
-    const { context, page } = await open('/', { javaScriptEnabled: false });
+    const { context, page } = await open('/astro/', { javaScriptEnabled: false });
     for (const text of ['BackerMrW', '活动星系核与 TeV 耀变体的光变和偏振', 'siril-ipados']) assert.ok(await page.getByText(text).first().isVisible(), text);
     const response = await page.goto(base + (await page.locator('a[data-photo]').first().getAttribute('href')));
     assert.match(response.headers()['content-type'], /^image\//);
