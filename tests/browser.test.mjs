@@ -83,49 +83,122 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  for (const [width, height] of [[360, 740], [768, 1024], [1440, 900], [844, 390]]) {
-    test(`${width}×${height}：无横向滚动且零控制台错误`, async () => {
+  for (const [width, height] of [[360, 740], [390, 844], [640, 800], [768, 1024], [1280, 720], [1440, 900], [844, 390]]) {
+    test(`${width}×${height}：无横向滚动、胶囊导航与标题无重叠且零控制台错误`, async () => {
       const { context, page, errors } = await open('/', { viewport: { width, height } });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      const navBox = await page.locator('.hub-nav').boundingBox();
+      const copyBox = await page.locator('.hero-copy').boundingBox();
+      assert.ok(navBox && copyBox, '导航或标题边界框缺失');
+      const disjoint =
+        navBox.x + navBox.width <= copyBox.x + 0.5 ||
+        copyBox.x + copyBox.width <= navBox.x + 0.5 ||
+        navBox.y + navBox.height <= copyBox.y + 0.5 ||
+        copyBox.y + copyBox.height <= navBox.y + 0.5;
+      assert.ok(disjoint, `导航与标题重叠: nav=${JSON.stringify(navBox)}, copy=${JSON.stringify(copyBox)}`);
       assert.deepEqual(errors, []);
       await context.close();
     });
   }
 
-  test('手机首次加载不超过 500 KB，且没有第三方请求', async () => {
-    const { context, requests, responses } = await open('/', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
+  test('390×844 手机首次加载不超过 500 KB、无第三方请求且不请求 midground-desktop', async () => {
+    const { context, page, requests, responses, errors } = await open('/', {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+    });
+    await page.waitForSelector('#meadow-canvas.is-ready');
     let total = 0;
     for (const url of requests) assert.ok(url.startsWith('data:') || new URL(url).origin === base, url);
+    assert.equal(
+      requests.some((u) => u.includes('midground-desktop')),
+      false,
+      `移动端不应请求 midground-desktop: ${requests.join(', ')}`,
+    );
+    assert.ok(requests.some((u) => u.includes('midground-mobile')), '移动端应请求 midground-mobile');
     for (const r of responses) {
       total += Number(r.headers()['content-length'] ?? 0);
     }
     assert.ok(total > 0 && total <= 500 * 1024, `${Math.round(total / 1024)} KB`);
-    await context.close();
-  });
-
-  test('微风开关可暂停/恢复并跨刷新记忆', async () => {
-    const { context, page, errors } = await open('/');
-    const toggle = page.locator('#breeze-toggle');
-    await toggle.waitFor({ state: 'visible' });
-    assert.equal((await toggle.innerText()).trim(), '暂停微风');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
-    await toggle.click();
-    assert.equal((await toggle.innerText()).trim(), '恢复微风');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-    await page.reload({ waitUntil: 'networkidle' });
-    assert.equal((await toggle.innerText()).trim(), '恢复微风');
-    await toggle.click();
-    assert.equal((await toggle.innerText()).trim(), '暂停微风');
     assert.deepEqual(errors, []);
     await context.close();
   });
 
-  test('系统减少动态时微风默认暂停', async () => {
-    const { context, page, errors } = await open('/', { reducedMotion: 'reduce' });
+  test('Canvas2D 淡入接管成功，微风开关可暂停定格、resize 不崩溃、恢复并跨刷新记忆', async () => {
+    const { context, page, errors } = await open('/');
+    const canvas = page.locator('#meadow-canvas');
+    const poster = page.locator('#meadow-poster');
+    const toggle = page.locator('#breeze-toggle');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await toggle.waitFor({ state: 'visible' });
+
+    assert.equal(await canvas.getAttribute('aria-hidden'), 'true');
+    assert.equal(await poster.getAttribute('aria-hidden'), 'true');
+    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await toggle.getAttribute('aria-label'), '暂停背景微风动画');
+
+    // 点击暂停微风：定格当前帧，且 resize 后不崩溃
+    await toggle.click();
+    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(await toggle.getAttribute('aria-label'), '恢复背景微风动画');
+
+    const frozen1 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+    await page.waitForTimeout(300);
+    const frozen2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+    assert.equal(frozen2, frozen1, '暂停态应定格在当前帧');
+
+    await page.setViewportSize({ width: 960, height: 640 });
+    await page.waitForTimeout(100);
+    const resized1 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+    await page.waitForTimeout(250);
+    const resized2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+    assert.equal(resized2, resized1, '暂停态 resize 后仍应停留在冻结帧');
+
+    // 跨刷新记忆暂停状态
+    await page.reload({ waitUntil: 'networkidle' });
+    await toggle.waitFor({ state: 'visible' });
+    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(await toggle.getAttribute('aria-label'), '恢复背景微风动画');
+
+    // 再次点击恢复微风：淡入接管并恢复动态
+    await toggle.click();
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await toggle.getAttribute('aria-label'), '暂停背景微风动画');
+
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('prefers-reduced-motion: reduce 优先级高于 localStorage playing，默认静图且不提前拉取分层纹理', async () => {
+    const { context, page, requests, errors } = await open('/', {
+      reducedMotion: 'reduce',
+      init: () => {
+        try {
+          localStorage.setItem('backermrw:breeze', 'playing');
+        } catch {}
+      },
+    });
     const toggle = page.locator('#breeze-toggle');
     await toggle.waitFor({ state: 'visible' });
     assert.equal((await toggle.innerText()).trim(), '恢复微风');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(await toggle.getAttribute('aria-label'), '恢复背景微风动画');
+    assert.equal(
+      await page.locator('#meadow-canvas').evaluate((el) => el.classList.contains('is-ready')),
+      false,
+    );
+    for (const token of ['midground-desktop', 'midground-mobile', 'clouds', 'flora-atlas', 'cat-rig']) {
+      assert.equal(
+        requests.some((u) => u.includes(token)),
+        false,
+        `reduce 模式下不应提前拉取 ${token}`,
+      );
+    }
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -834,35 +907,42 @@ describe('其他页面', () => {
     await context.close();
   });
 
-  test('/ WebGL 上下文丢失后停止渲染、移除画布并隐藏微风按钮', async () => {
-    const { context, page, errors } = await open('/');
-    await page.waitForSelector('#meadow-gl');
-    await page.waitForSelector('#breeze-toggle:not([hidden])');
-    const drawsAfterLoss = await page.evaluate(async () => {
-      const c = document.getElementById('meadow-gl');
-      const gl = c.getContext('webgl');
-      let draws = 0;
-      const orig = gl.drawArrays.bind(gl);
-      gl.drawArrays = (...args) => {
-        draws++;
-        return orig(...args);
-      };
-      const ext = gl.getExtension('WEBGL_lose_context');
-      if (ext) ext.loseContext();
-      else c.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
-      await new Promise((r) => setTimeout(r, 150));
-      return {
-        draws,
-        hasCanvas: !!document.getElementById('meadow-gl'),
+  for (const failedLayer of ['clouds', 'cat-rig']) {
+    test(`/ 分层纹理 ${failedLayer} 加载失败时静默移除画布、隐藏微风按钮、保留静图且不重试`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      const page = await context.newPage();
+      const pageErrors = [];
+      const consoleErrors = [];
+      page.on('pageerror', (e) => pageErrors.push(String(e)));
+      page.on('console', (m) => {
+        if (m.type() === 'error') consoleErrors.push(m.text());
+      });
+      let abortCount = 0;
+      await page.route(new RegExp(failedLayer), (route) => {
+        abortCount++;
+        return route.abort();
+      });
+      await page.goto(base + '/', { waitUntil: 'networkidle' });
+      await page.waitForFunction(() => !document.getElementById('meadow-canvas'));
+      await page.waitForTimeout(300);
+
+      const state = await page.evaluate(() => ({
+        hasCanvas: !!document.getElementById('meadow-canvas'),
         btnHidden: document.getElementById('breeze-toggle')?.hidden ?? false,
-      };
+        posterVisible: (document.getElementById('meadow-poster')?.naturalWidth ?? 0) > 0,
+      }));
+      assert.equal(state.hasCanvas, false);
+      assert.equal(state.btnHidden, true);
+      assert.equal(state.posterVisible, true);
+      assert.equal(abortCount, 1, `不应重试失败的 ${failedLayer} 纹理请求`);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(
+        consoleErrors.filter((e) => !e.includes('Failed to load resource')),
+        [],
+      );
+      await context.close();
     });
-    assert.equal(drawsAfterLoss.draws, 0);
-    assert.equal(drawsAfterLoss.hasCanvas, false);
-    assert.equal(drawsAfterLoss.btnHidden, true);
-    assert.deepEqual(errors, []);
-    await context.close();
-  });
+  }
 
   test('不存在的地址显示 404 页', async () => {
     const context = await browser.newContext();

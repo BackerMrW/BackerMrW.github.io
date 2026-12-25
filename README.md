@@ -38,10 +38,10 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 2. 如需独立色板，在 `src/styles/tokens/<skin>.css` 新增主题变量并在 `src/styles/tokens.css` 引入。
 3. 在 `src/config/themes.ts` 的 `THEMES` 追加一条记录，并在 `src/config/routes.ts` 同步路径，主页入口、顶栏导航、账户页入口与登录门槛会自动生效（Worker 采用默认拦截机制，新主题默认需登录）。
 
-## 替换主页首屏底图或循环视频
+## 替换主页首屏底图、分层素材或循环视频
 
-- **换底图**：直接替换 `src/assets/hub/meadow-hero.webp`（清除元数据后的 WebP）。
-- **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动切换为 `<video autoplay muted loop playsinline>`，页脚「暂停微风」按钮同步控制播放与暂停。
+- **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、4 分件猫咪），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-rig.webp`）。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。
+- **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，页脚「暂停微风」按钮同步控制播放与暂停。
 
 ## 登录门槛
 

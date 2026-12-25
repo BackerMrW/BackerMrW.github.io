@@ -1,10 +1,28 @@
-// 框架主页双模式动态首屏：优先控制可选 <video>，否则运行轻量 WebGL 原画内部风浪着色器（零外贴简笔元素）
-const STORAGE_KEY = 'backermrw:breeze';
+// 框架主页 Canvas2D 五层物理动态引擎（分阶段加载 + 0.25s 淡入 + 暂停定格 + 降级零报错）
+import {
+  CAT_RIG,
+  CLOUD_SPRITES,
+  FLORA_SPRITES,
+  MEADOW_BREAKPOINTS,
+  MEADOW_MOTION,
+  MEADOW_REF,
+  MEADOW_STORAGE_KEY,
+  computeCoverTransform,
+  generateGrassTufts,
+  getFocalPoint,
+  getViewportTier,
+  parseLayerUrls,
+  resolveInitialPaused,
+  sampleCatRigPose,
+  sampleCloudX,
+  type GrassTuftInstance,
+  type ViewportTier,
+} from '../config/meadow-scene';
 
-function readSaved(): boolean | null {
+function readSaved(): 'paused' | 'playing' | null {
   try {
-    const v = localStorage.getItem(STORAGE_KEY);
-    return v === 'paused' ? true : v === 'playing' ? false : null;
+    const v = localStorage.getItem(MEADOW_STORAGE_KEY);
+    return v === 'paused' || v === 'playing' ? v : null;
   } catch {
     return null;
   }
@@ -12,11 +30,62 @@ function readSaved(): boolean | null {
 
 function writeSaved(paused: boolean) {
   try {
-    localStorage.setItem(STORAGE_KEY, paused ? 'paused' : 'playing');
+    localStorage.setItem(MEADOW_STORAGE_KEY, paused ? 'paused' : 'playing');
   } catch {
     // 隐私模式忽略
   }
 }
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(() => resolve(img), () => resolve(img));
+      } else {
+        resolve(img);
+      }
+    };
+    img.onerror = () => reject(new Error('load failed'));
+    img.src = url;
+  });
+}
+
+function waitPoster(poster: HTMLImageElement): Promise<void> {
+  if (poster.complete && poster.naturalWidth > 0) {
+    return typeof poster.decode === 'function'
+      ? poster.decode().catch(() => {})
+      : Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const done = () => {
+      if (typeof poster.decode === 'function') {
+        poster.decode().then(resolve, resolve);
+      } else {
+        resolve();
+      }
+    };
+    poster.addEventListener('load', done, { once: true });
+    poster.addEventListener('error', () => resolve(), { once: true });
+  });
+}
+
+interface LoadedLayers {
+  midground: HTMLImageElement;
+  clouds: HTMLImageElement;
+  floraAtlas: HTMLImageElement;
+  catRig: HTMLImageElement;
+}
+
+const POLLEN = Array.from({ length: 8 }, (_, i) => ({
+  x: (i * 173 + 90) % MEADOW_REF.width,
+  y: 360 + ((i * 89) % 340),
+  vx: 14 + (i % 3) * 5,
+  vy: -2 + (i % 4) * 1.4,
+  r: 1.8 + (i % 3) * 0.7,
+  phase: i * 1.17,
+}));
 
 export function initMeadow() {
   const hero = document.getElementById('meadow-hero');
@@ -24,24 +93,26 @@ export function initMeadow() {
   if (!hero) return;
 
   const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const saved = readSaved();
-  let paused = saved !== null ? saved : reduceQuery.matches;
+  let paused = resolveInitialPaused({
+    prefersReducedMotion: reduceQuery.matches,
+    savedState: readSaved(),
+  });
 
-  const pauseText = btn?.dataset.labelPause || '暂停微风';
-  const resumeText = btn?.dataset.labelResume || '恢复微风';
-
-  const video = document.getElementById('meadow-video') as HTMLVideoElement | null;
-  const poster = document.getElementById('meadow-poster') as HTMLImageElement | null;
-  const glCanvas = document.getElementById('meadow-gl') as HTMLCanvasElement | null;
+  const pauseLabel = btn?.dataset.labelPause || '暂停微风';
+  const resumeLabel = btn?.dataset.labelResume || '恢复微风';
+  const pauseAria = btn?.dataset.ariaPause || '暂停背景微风动画';
+  const resumeAria = btn?.dataset.ariaResume || '恢复背景微风动画';
 
   const syncButton = () => {
     if (!btn) return;
     btn.hidden = false;
-    btn.textContent = paused ? resumeText : pauseText;
+    btn.textContent = paused ? resumeLabel : pauseLabel;
     btn.setAttribute('aria-pressed', String(paused));
+    btn.setAttribute('aria-label', paused ? resumeAria : pauseAria);
   };
 
-  // 模式 A：循环视频背景（按减少动态偏好与播放结果真实同步按钮状态）
+  // 模式 A：循环视频背景最高优先
+  const video = document.getElementById('meadow-video') as HTMLVideoElement | null;
   if (video) {
     const applyVideo = () => {
       syncButton();
@@ -63,291 +134,398 @@ export function initMeadow() {
       applyVideo();
     });
     reduceQuery.addEventListener('change', (e) => {
-      if (readSaved() === null) {
-        paused = e.matches;
-        applyVideo();
-      }
+      paused = resolveInitialPaused({
+        prefersReducedMotion: e.matches,
+        savedState: readSaved(),
+      });
+      applyVideo();
     });
     applyVideo();
     return;
   }
 
-  // 模式 B：WebGL 原画内部风浪着色器（仅对原画草坡与树冠做流畅风动，保护木屋与小猫不变形）
-  if (!poster || !glCanvas) return;
-
-  const gl = glCanvas.getContext('webgl', { alpha: true, antialias: true });
-  if (!gl) {
-    glCanvas.remove();
+  // 模式 B：Canvas2D 五层物理动态引擎
+  const poster = document.getElementById('meadow-poster') as HTMLImageElement | null;
+  const canvas = document.getElementById('meadow-canvas') as HTMLCanvasElement | null;
+  const urls = parseLayerUrls(canvas?.dataset.layers);
+  if (!poster || !canvas || !urls) {
+    canvas?.remove();
     if (btn) btn.hidden = true;
     return;
   }
 
-  let raf = 0;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    canvas.remove();
+    if (btn) btn.hidden = true;
+    return;
+  }
+
   let tornDown = false;
-  let texReady = false;
-  let listenersAttached = false;
-  let time = 0;
+  let ready = false;
+  let loading = false;
+  let inView = true;
+  let raf = 0;
+  let tSec = 0;
   let lastTs = 0;
-  let prog: WebGLProgram | null = null;
-  let buf: WebGLBuffer | null = null;
-  let tex: WebGLTexture | null = null;
-  let vShader: WebGLShader | null = null;
-  let fShader: WebGLShader | null = null;
-  let uTime: WebGLUniformLocation | null = null;
-  let uRes: WebGLUniformLocation | null = null;
-  let uImgSize: WebGLUniformLocation | null = null;
+  let layers: LoadedLayers | null = null;
+  let currentTier: ViewportTier = getViewportTier(window.innerWidth);
+  let tufts: readonly GrassTuftInstance[] = generateGrassTufts(currentTier);
+  let io: IntersectionObserver | null = null;
 
-  function resize() {
-    if (tornDown || !gl || gl.isContextLost() || !glCanvas || !hero) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const r = hero.getBoundingClientRect();
-    glCanvas.width = Math.max(1, Math.round(r.width * dpr));
-    glCanvas.height = Math.max(1, Math.round(r.height * dpr));
-    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
-    gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
-    if (texReady && paused) render(0);
-  }
-
-  function render(ts: number) {
-    if (tornDown || !texReady || !gl || gl.isContextLost()) {
-      teardown();
-      return;
-    }
-    if (!paused && !document.hidden) {
-      if (lastTs) time += Math.min((ts - lastTs) / 1000, 0.05);
-      lastTs = ts;
-    } else {
-      lastTs = 0;
-    }
-    gl.uniform1f(uTime, time);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    if (!paused && !document.hidden && !tornDown) {
-      raf = requestAnimationFrame(render);
-    } else {
-      raf = 0;
-    }
-  }
-
-  function startOrStop() {
-    if (tornDown || !gl || gl.isContextLost()) {
-      teardown();
-      return;
-    }
-    syncButton();
+  const stopRaf = () => {
     if (raf) {
       cancelAnimationFrame(raf);
       raf = 0;
     }
     lastTs = 0;
-    if (texReady) {
-      if (paused || document.hidden) {
-        gl.uniform1f(uTime, time);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      } else {
-        raf = requestAnimationFrame(render);
-      }
-    }
-  }
-
-  function teardown() {
-    if (tornDown) return;
-    tornDown = true;
-    texReady = false;
-    if (raf) {
-      cancelAnimationFrame(raf);
-      raf = 0;
-    }
-    if (listenersAttached) {
-      window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', startOrStop);
-      listenersAttached = false;
-    }
-    if (gl && !gl.isContextLost()) {
-      if (tex) gl.deleteTexture(tex);
-      if (buf) gl.deleteBuffer(buf);
-      if (prog) gl.deleteProgram(prog);
-      if (vShader) gl.deleteShader(vShader);
-      if (fShader) gl.deleteShader(fShader);
-    }
-    glCanvas?.remove();
-    if (btn) btn.hidden = true;
-  }
-
-  const vs = `
-    attribute vec2 aPos;
-    varying vec2 vUv;
-    void main() {
-      vUv = aPos * 0.5 + 0.5;
-      vUv.y = 1.0 - vUv.y;
-      gl_Position = vec4(aPos, 0.0, 1.0);
-    }
-  `;
-  const fs = `
-    precision mediump float;
-    uniform sampler2D uTex;
-    uniform float uTime;
-    uniform vec2 uRes;
-    uniform vec2 uImgSize;
-    varying vec2 vUv;
-
-    vec2 coverUv(vec2 uv) {
-      float sr = uRes.x / max(uRes.y, 1.0);
-      float ir = uImgSize.x / max(uImgSize.y, 1.0);
-      vec2 scale = sr > ir ? vec2(1.0, ir / sr) : vec2(sr / ir, 1.0);
-      return (uv - vec2(0.5, 0.56)) * scale + vec2(0.5, 0.56);
-    }
-
-    void main() {
-      vec2 uv = coverUv(vUv);
-
-      // 下方与右侧草坡区域，精准遮罩保护左侧木屋与门前小猫（x:0.04~0.52, y:0.18~0.84）
-      float meadow = smoothstep(0.55, 0.72, uv.y);
-      float houseGuard = 1.0 - (
-        smoothstep(0.04, 0.12, uv.x) * (1.0 - smoothstep(0.46, 0.54, uv.x)) *
-        smoothstep(0.18, 0.28, uv.y) * (1.0 - smoothstep(0.76, 0.85, uv.y))
-      );
-      float w = meadow * houseGuard;
-
-      float gust = sin(uv.x * 7.5 - uTime * 1.9 + sin(uv.y * 4.5) * 0.85);
-      float gust2 = sin(uv.x * 15.0 - uTime * 2.9 + uv.y * 8.0) * 0.4;
-      vec2 duv = uv;
-      duv.x += (gust + gust2) * 0.0062 * w;
-      duv.y += cos(uv.x * 9.0 - uTime * 2.0) * 0.0018 * w;
-
-      // 木屋旁大树树冠微晃
-      float tree = smoothstep(0.36, 0.44, uv.x) * (1.0 - smoothstep(0.54, 0.62, uv.x))
-                 * smoothstep(0.12, 0.22, uv.y) * (1.0 - smoothstep(0.50, 0.58, uv.y));
-      duv.x += sin(uTime * 1.7 + uv.y * 13.0) * 0.0034 * tree;
-
-      // 上方云层极轻飘移
-      float sky = 1.0 - smoothstep(0.28, 0.46, uv.y);
-      duv.x -= sin(uTime * 0.16) * 0.0045 * sky;
-
-      duv = clamp(duv, vec2(0.002), vec2(0.998));
-      vec4 col = texture2D(uTex, duv);
-
-      // 柔和清透提亮 + 阵风掠过草坡的阳光波纹
-      col.rgb = mix(col.rgb, col.rgb * vec3(1.03, 1.045, 1.015), 0.65);
-      float shimmer = smoothstep(0.2, 0.95, gust) * w * 0.085;
-      col.rgb += vec3(0.99, 0.96, 0.78) * shimmer;
-
-      gl_FragColor = col;
-    }
-  `;
-
-  const compile = (type: number, src: string) => {
-    const s = gl.createShader(type);
-    if (!s) return null;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      gl.deleteShader(s);
-      return null;
-    }
-    return s;
   };
 
-  vShader = compile(gl.VERTEX_SHADER, vs);
-  fShader = compile(gl.FRAGMENT_SHADER, fs);
-  if (!vShader || !fShader) {
-    teardown();
-    return;
-  }
+  const teardown = () => {
+    if (tornDown) return;
+    tornDown = true;
+    ready = false;
+    loading = false;
+    stopRaf();
+    io?.disconnect();
+    io = null;
+    window.removeEventListener('resize', onResize);
+    document.removeEventListener('visibilitychange', onVisibility);
+    canvas.remove();
+    if (btn) btn.hidden = true;
+  };
 
-  prog = gl.createProgram();
-  if (!prog) {
-    teardown();
-    return;
-  }
-  gl.attachShader(prog, vShader);
-  gl.attachShader(prog, fShader);
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    teardown();
-    return;
-  }
-  gl.useProgram(prog);
+  const drawTuft = (tuft: GrassTuftInstance, t: number) => {
+    if (!layers) return;
+    const sp = FLORA_SPRITES[tuft.spriteIndex % FLORA_SPRITES.length];
+    const wave1 = Math.sin(
+      tuft.x * MEADOW_MOTION.windSpaceFreq1 - t * MEADOW_MOTION.windTimeFreq1 + tuft.phase,
+    );
+    const wave2 = Math.sin(
+      tuft.x * MEADOW_MOTION.windSpaceFreq2 - t * MEADOW_MOTION.windTimeFreq2 + tuft.y * 0.01,
+    );
+    const wind = wave1 * 0.68 + wave2 * 0.32;
+    const angleRad = ((wind * tuft.swayAmpDeg + 2.2) * Math.PI) / 180;
+    const skew = Math.tan(angleRad);
+    const pressY = 1 - Math.abs(wind) * 0.045;
 
-  buf = gl.createBuffer();
-  if (!buf) {
-    teardown();
-    return;
-  }
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  const aPos = gl.getAttribLocation(prog, 'aPos');
-  if (aPos < 0) {
-    teardown();
-    return;
-  }
-  gl.enableVertexAttribArray(aPos);
-  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    const w = sp.baseW * tuft.scale;
+    const h = sp.baseH * tuft.scale;
 
-  uTime = gl.getUniformLocation(prog, 'uTime');
-  uRes = gl.getUniformLocation(prog, 'uRes');
-  uImgSize = gl.getUniformLocation(prog, 'uImgSize');
+    ctx.save();
+    ctx.translate(tuft.x, tuft.y);
+    ctx.transform(tuft.flipX, 0, skew, pressY, 0, 0);
+    ctx.globalAlpha = Math.max(0.76, Math.min(1, 0.92 + tuft.brightnessDelta));
+    ctx.drawImage(
+      layers.floraAtlas,
+      sp.src.x,
+      sp.src.y,
+      sp.src.w,
+      sp.src.h,
+      -w * sp.anchorX,
+      -h * sp.anchorY,
+      w,
+      h,
+    );
+    ctx.restore();
+  };
 
-  const upload = () => {
-    if (tornDown || gl.isContextLost() || !poster.naturalWidth) return;
+  const drawCat = (t: number) => {
+    if (!layers) return;
+    const pose = sampleCatRigPose(t);
+    const { body, tail, earL, earR } = CAT_RIG.parts;
+
+    ctx.save();
+    // 整组呼吸变换：严格以坐姿底部中心为原点，不施加刚体偏转
+    ctx.translate(CAT_RIG.baseX, CAT_RIG.baseY);
+    ctx.scale(1, pose.breathScaleY);
+
+    // 1. 独立尾巴（横向 3 段柔弯，自左尾根向右尾尖逐段叠加）
+    ctx.save();
+    ctx.translate(tail.offsetX, tail.offsetY);
+    const segW = tail.src.w / 3;
+    const drawSegW = tail.drawW / 3;
+    const rootX = -tail.drawW * tail.pivotX;
+    ctx.translate(rootX, 0);
+    for (let i = 0; i < 3; i++) {
+      ctx.rotate((pose.tailSegmentDeg[i] * Math.PI) / 180);
+      ctx.drawImage(
+        layers.catRig,
+        tail.src.x + i * segW,
+        tail.src.y,
+        segW + (i < 2 ? 2 : 0),
+        tail.src.h,
+        0,
+        -tail.drawH * tail.pivotY,
+        drawSegW + (i < 2 ? 0.5 : 0),
+        tail.drawH,
+      );
+      ctx.translate(drawSegW, 0);
+    }
+    ctx.restore();
+
+    // 2. 身体基底
+    ctx.drawImage(
+      layers.catRig,
+      body.src.x,
+      body.src.y,
+      body.src.w,
+      body.src.h,
+      body.offsetX - body.drawW * body.pivotX,
+      body.offsetY - body.drawH * body.pivotY,
+      body.drawW,
+      body.drawH,
+    );
+
+    // 3. 左耳与右耳听风微抖
+    for (const [part, deg] of [
+      [earL, -pose.earLDeg],
+      [earR, pose.earRDeg],
+    ] as const) {
+      ctx.save();
+      ctx.translate(part.offsetX, part.offsetY);
+      ctx.rotate((deg * Math.PI) / 180);
+      ctx.drawImage(
+        layers.catRig,
+        part.src.x,
+        part.src.y,
+        part.src.w,
+        part.src.h,
+        -part.drawW * part.pivotX,
+        -part.drawH * part.pivotY,
+        part.drawW,
+        part.drawH,
+      );
+      ctx.restore();
+    }
+
+    ctx.restore();
+  };
+
+  const drawScene = (t: number) => {
+    if (!layers || tornDown) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const rect = hero.getBoundingClientRect();
+    const cw = Math.max(1, Math.round(rect.width * dpr));
+    const ch = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+
+    const focal = getFocalPoint(window.innerWidth);
+    const xf = computeCoverTransform(cw, ch, focal, MEADOW_REF);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.save();
+    ctx.translate(xf.offsetX, xf.offsetY);
+    ctx.scale(xf.scale, xf.scale);
+
+    // L0 晴空天幕 + 极缓暖度呼吸
+    const breath = 0.5 + 0.5 * Math.sin((t * Math.PI * 2) / MEADOW_MOTION.skyBreathPeriodSec);
+    const skyG = ctx.createLinearGradient(0, 0, 0, MEADOW_REF.height * 0.65);
+    skyG.addColorStop(0, '#8db5d7');
+    skyG.addColorStop(0.52, '#d5e4ea');
+    skyG.addColorStop(1, '#f4ecda');
+    ctx.fillStyle = skyG;
+    ctx.fillRect(0, 0, MEADOW_REF.width, MEADOW_REF.height);
+
+    const sunG = ctx.createRadialGradient(280, 290, 20, 280, 290, 480);
+    sunG.addColorStop(0, `rgba(255, 245, 218, ${0.26 + breath * MEADOW_MOTION.skyBreathAmp * 4})`);
+    sunG.addColorStop(1, 'rgba(255, 245, 218, 0)');
+    ctx.fillStyle = sunG;
+    ctx.fillRect(0, 0, MEADOW_REF.width, MEADOW_REF.height * 0.72);
+
+    // L1 双层立体飘云（位于 L2 远山与小屋后方；sampleCloudX 返回中心 X）
+    for (const cloud of CLOUD_SPRITES) {
+      const baseSpeed =
+        cloud.layer === 'far' ? MEADOW_MOTION.farCloudSpeedPx : MEADOW_MOTION.nearCloudSpeedPx;
+      const cx = sampleCloudX(cloud.initialX, baseSpeed * cloud.speedFactor, t, cloud.drawW);
+      const bob = Math.sin(t * 0.45 + cloud.initialX * 0.01) * 1.4;
+      ctx.save();
+      ctx.globalAlpha = cloud.alpha;
+      ctx.drawImage(
+        layers.clouds,
+        cloud.src.x,
+        cloud.src.y,
+        cloud.src.w,
+        cloud.src.h,
+        cx - cloud.drawW / 2,
+        cloud.y + bob,
+        cloud.drawW,
+        cloud.drawH,
+      );
+      ctx.restore();
+    }
+
+    // L2 100% 静止中景骨架（远山 + 草坡底色 + 北欧小屋）
+    ctx.drawImage(layers.midground, 0, 0, MEADOW_REF.width, MEADOW_REF.height);
+
+    // L3a 地面联动云影（严格绑定近云 9.5 px/s）
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    const shX1 = sampleCloudX(120, MEADOW_MOTION.shadowSpeedPx, t, 520);
+    const shX2 = sampleCloudX(780, MEADOW_MOTION.shadowSpeedPx, t, 460);
+    for (const [sx, sy, rx, ry] of [
+      [shX1 + 260, 545, 260, 62],
+      [shX2 + 230, 615, 230, 56],
+    ]) {
+      const g = ctx.createRadialGradient(sx, sy, 20, sx, sy, rx);
+      g.addColorStop(0, 'rgba(72, 92, 76, 0.065)');
+      g.addColorStop(1, 'rgba(72, 92, 76, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // L3b 背景点缀草簇与野花
+    for (const tuft of tufts) {
+      if (!tuft.isForeground) drawTuft(tuft, t);
+    }
+
+    // L3c 极克制暖阳花絮微粒（8 颗）
+    for (const p of POLLEN) {
+      const px = (p.x + t * p.vx + Math.sin(t * 1.1 + p.phase) * 14) % (MEADOW_REF.width + 40) - 20;
+      const py = p.y + Math.sin(t * 0.9 + p.phase) * 12;
+      const a = 0.28 + 0.22 * Math.sin(t * 1.5 + p.phase);
+      ctx.fillStyle = `rgba(255, 248, 224, ${a})`;
+      ctx.beginPath();
+      ctx.arc(px, py, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // L4a 独立可动猫咪（呼吸 + 3 段柔弯摆尾 + 双耳听风）
+    drawCat(t);
+
+    // L4b 4 簇前景压脚草（自然遮挡猫爪底边）
+    for (const tuft of tufts) {
+      if (tuft.isForeground) drawTuft(tuft, t);
+    }
+
+    ctx.restore();
+  };
+
+  const tick = (ts: number) => {
+    if (tornDown || !ready || paused || !inView || document.hidden) {
+      raf = 0;
+      lastTs = 0;
+      return;
+    }
+    if (lastTs) {
+      const dt = Math.min((ts - lastTs) / 1000, MEADOW_MOTION.maxDeltaSec);
+      tSec += dt;
+    }
+    lastTs = ts;
+    drawScene(tSec);
+    raf = requestAnimationFrame(tick);
+  };
+
+  const scheduleLoop = () => {
+    stopRaf();
+    if (!tornDown && ready && !paused && inView && !document.hidden) {
+      raf = requestAnimationFrame(tick);
+    }
+  };
+
+  const onResize = () => {
+    if (tornDown || !ready) return;
+    const nextTier = getViewportTier(window.innerWidth);
+    if (nextTier !== currentTier) {
+      currentTier = nextTier;
+      tufts = generateGrassTufts(currentTier);
+    }
+    // 暂停态下用冻结的 tSec 重绘，绝不推进时间
+    drawScene(tSec);
+  };
+
+  const onVisibility = () => {
+    if (document.hidden) stopRaf();
+    else scheduleLoop();
+  };
+
+  const loadLayeredAssets = async () => {
+    if (tornDown || ready || loading) return;
+    loading = true;
+    const isCompact = window.matchMedia(`(max-width: ${MEADOW_BREAKPOINTS.tabletMax}px)`).matches;
+    const midgroundUrl = isCompact ? urls.midgroundMobile : urls.midgroundDesktop;
     try {
-      while (gl.getError() !== gl.NO_ERROR) {
-        // 清理前置错误状态，确保精准判断本次纹理上传结果
-      }
-      tex = gl.createTexture();
-      if (!tex) {
-        teardown();
-        return;
-      }
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, poster);
-      if (gl.getError() !== gl.NO_ERROR) {
-        teardown();
-        return;
-      }
-      gl.uniform2f(uImgSize, poster.naturalWidth, poster.naturalHeight);
-      texReady = true;
-      resize();
-      startOrStop();
+      const [midground, clouds, floraAtlas, catRig] = await Promise.all([
+        loadImage(midgroundUrl),
+        loadImage(urls.clouds),
+        loadImage(urls.floraAtlas),
+        loadImage(urls.catRig),
+      ]);
+      if (tornDown) return;
+      layers = { midground, clouds, floraAtlas, catRig };
+      ready = true;
+      loading = false;
+      drawScene(tSec);
+      canvas.classList.add('is-ready');
+      syncButton();
+      scheduleLoop();
     } catch {
       teardown();
     }
   };
 
-  glCanvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    teardown();
-  });
+  window.addEventListener('resize', onResize, { passive: true });
+  document.addEventListener('visibilitychange', onVisibility);
 
-  if (poster.complete && poster.naturalWidth > 0) {
-    upload();
-    if (tornDown) return;
-  } else {
-    poster.addEventListener('load', upload, { once: true });
+  if (typeof IntersectionObserver !== 'undefined') {
+    io = new IntersectionObserver(
+      (entries) => {
+        inView = entries.some((e) => e.isIntersecting);
+        if (inView) scheduleLoop();
+        else stopRaf();
+      },
+      { threshold: 0.01 },
+    );
+    io.observe(hero);
   }
-
-  window.addEventListener('resize', resize, { passive: true });
-  document.addEventListener('visibilitychange', startOrStop);
-  listenersAttached = true;
 
   btn?.addEventListener('click', () => {
     if (tornDown) return;
     paused = !paused;
     writeSaved(paused);
-    startOrStop();
-  });
-
-  reduceQuery.addEventListener('change', (e) => {
-    if (!tornDown && readSaved() === null) {
-      paused = e.matches;
-      startOrStop();
+    syncButton();
+    if (paused) {
+      stopRaf();
+      if (ready) drawScene(tSec);
+    } else if (ready) {
+      scheduleLoop();
+    } else {
+      void loadLayeredAssets();
     }
   });
 
-  if (!tornDown && texReady) syncButton();
+  reduceQuery.addEventListener('change', (e) => {
+    if (tornDown) return;
+    paused = resolveInitialPaused({
+      prefersReducedMotion: e.matches,
+      savedState: readSaved(),
+    });
+    syncButton();
+    if (paused) {
+      stopRaf();
+      if (ready) drawScene(tSec);
+    } else if (ready) {
+      scheduleLoop();
+    } else {
+      void loadLayeredAssets();
+    }
+  });
+
+  // Phase 0 → Phase 1 → Phase 2 分阶段启动
+  void waitPoster(poster).then(() => {
+    if (tornDown) return;
+    syncButton();
+    if (!paused) {
+      void loadLayeredAssets();
+    }
+  });
 }
 
 initMeadow();
