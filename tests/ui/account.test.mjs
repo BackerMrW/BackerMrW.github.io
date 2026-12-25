@@ -42,13 +42,18 @@ test('退出其他登录：别处失效，当前保留', async () => {
   await page.context().close();
 });
 
-test('内容入口；开放注册时管理员也没有「管理邀请」', async () => {
+test('内容入口；开放注册时管理员也没有「管理邀请」；宽屏 3 列 / 窄屏 1 列', async () => {
   const { cookies } = await createUser(base, { ip, tag: 'entry', admin: true });
   const page = await open(cookies, 1280);
   assert.deepEqual(
     await page.locator('main a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
-    ['/', '/agn/'],
+    ['/', '/astro/', '/agn/'],
   );
+  const wideCols = await page.locator('.entries li').evaluateAll((els) => new Set(els.map((el) => Math.round(el.getBoundingClientRect().top))).size);
+  assert.equal(wideCols, 1, '宽屏应为单行 3 列');
+  await page.setViewportSize({ width: 360, height: 740 });
+  const narrowRows = await page.locator('.entries li').evaluateAll((els) => new Set(els.map((el) => Math.round(el.getBoundingClientRect().top))).size);
+  assert.equal(narrowRows, 3, '窄屏应为 1 列 3 行');
   await page.goto(base + '/auth/reset?token=x');
   assert.equal(await page.getAttribute('main a', 'href'), '/account');
   await page.context().close();

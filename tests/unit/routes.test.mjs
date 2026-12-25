@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ROUTES, matchRoute, withNext } from '../../src/config/routes.ts';
+import { PATHS, ROUTES, matchRoute, withNext } from '../../src/config/routes.ts';
 test('路由表与跳转参数', () => {
+  for (const id of ['home', 'astro', 'agn']) assert.equal(PATHS[id], ROUTES[id].path);
   const expected = [
-    ['home', '/', 'GET', true, 'public', null],
-    ['agn', '/agn/', 'GET', true, 'public', null],
+    ['home', '/', 'GET', true, 'member', null],
+    ['astro', '/astro/', 'GET', true, 'member', null],
+    ['agn', '/agn/', 'GET', true, 'member', null],
     ['notFound', '/404', 'GET', true, 'public', null],
     ['login', '/auth/login', 'GET,POST', false, 'guest', 'same-origin'],
     ['register', '/auth/register', 'GET,POST', false, 'guest', 'strict-origin'],

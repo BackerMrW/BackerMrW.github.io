@@ -1,40 +1,24 @@
 ---
 import Base from '../layouts/Base.astro';
-import Nav from '../components/Nav.astro';
-import Starfield from '../components/Starfield.astro';
-import StarTuner from '../components/StarTuner.astro';
-import Footer from '../components/Footer.astro';
-import Hero from '../modules/Hero.astro';
-import Research from '../modules/Research.astro';
-import Photos from '../modules/Photos.astro';
-import Projects from '../modules/Projects.astro';
-import { modules, type ModuleId } from '../config/site';
-
-// 新板块：写好组件后在这里登记，再到 config/site.ts 加一行
-const registry: Record<ModuleId, typeof Research> = {
-  research: Research,
-  photos: Photos,
-  projects: Projects,
-};
-const active = modules.filter((m) => m.enabled);
+import MeadowHero from '../components/hub/MeadowHero.astro';
+import TopicGrid from '../components/hub/TopicGrid.astro';
+import SatelliteList from '../components/hub/SatelliteList.astro';
+import HubFooter from '../components/hub/HubFooter.astro';
 ---
 
-<Base>
+<Base theme="hearth">
   <a class="skip" href="#main">跳到正文</a>
-  <Starfield />
-  <div id="top"></div>
-  <Nav />
-  <Hero />
-  <main id="main" class="wrap" tabindex="-1">
-    {
-      active.map((m) => {
-        const Module = registry[m.id];
-        return <Module id={m.id} title={m.title} />;
-      })
-    }
-  </main>
-  <Footer />
-  {import.meta.env.DEV && <StarTuner />}
+  <div class="hub-page" data-hub="true">
+    <MeadowHero />
+    <main id="main" class="wrap hub-main" tabindex="-1">
+      <TopicGrid />
+      <SatelliteList />
+    </main>
+    <HubFooter />
+  </div>
+  <script>
+    import '../scripts/meadow';
+  </script>
 </Base>
 
 <style>
@@ -45,10 +29,40 @@ const active = modules.filter((m) => m.enabled);
     z-index: 10;
     padding: 8px 16px;
     background: var(--card);
+    color: var(--text);
+    border-radius: 8px;
     transform: translateY(-200%);
   }
   .skip:focus {
     transform: none;
+  }
+  .hub-page {
+    position: relative;
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(ellipse 80% 42% at 18% 54%, rgba(246, 224, 182, 0.28), transparent 72%),
+      radial-gradient(ellipse 75% 42% at 86% 78%, rgba(136, 178, 134, 0.22), transparent 72%),
+      linear-gradient(180deg, #f3efe4 0%, #f6f2ea 52%, #efeae0 100%);
+  }
+  /* 极轻和纸肌理，零外部请求 */
+  .hub-page::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.24;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.12'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.16'/%3E%3C/svg%3E");
+  }
+  .hub-main {
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    width: min(840px, 100% - 40px);
   }
   main:focus {
     outline: none;

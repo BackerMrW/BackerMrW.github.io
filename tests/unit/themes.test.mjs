@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  THEMES, SATELLITES, HUB_HERO, activeThemes, activeSatellites, accountEntries, isGatedPath,
+} from '../../src/config/themes.ts';
+
+test('主页首屏与主题、交互示意分组', () => {
+  assert.deepEqual(HUB_HERO, {
+    title: 'BackerMrW',
+    lede: '研究活动星系核与耀变体，也拍深空、写开源工具。下面按主题分开。',
+    video: null,
+    toggleLabel: { pause: '暂停微风', resume: '恢复微风' },
+    footerNote: '本站不设追踪',
+  });
+  assert.deepEqual(activeThemes(), THEMES);
+  assert.deepEqual(activeSatellites(), SATELLITES);
+  assert.equal(THEMES[0].skin, 'night');
+  assert.equal(THEMES[0].cta, '进入天文');
+  assert.equal(SATELLITES[0].cta, '打开示意');
+  assert.deepEqual(accountEntries(), [
+    { id: 'home', href: '/', title: '主页', description: '按主题浏览全站内容', coverKey: 'hub' },
+    { id: 'astro', href: '/astro/', title: '天文', description: '研究、深空摄影与开源工具', coverKey: 'astro' },
+    { id: 'agn', href: '/agn/', title: '活动星系核示意', description: '拖动视角，查看吸积盘、尘埃环与喷流', coverKey: 'agn' },
+  ]);
+});
+
+test('关闭入口时同步隐藏，静态路径仍受保护', () => {
+  for (const [item, active] of [[THEMES[0], activeThemes], [SATELLITES[0], activeSatellites]]) {
+    const enabled = item.enabled;
+    try {
+      item.enabled = false;
+      assert.deepEqual(active(), []);
+      assert.ok(!accountEntries().some(({ id }) => id === item.id));
+      assert.equal(isGatedPath(item.path), true);
+    } finally {
+      item.enabled = enabled;
+    }
+  }
+});
+
+test('仅透传无歧义的公开资产和动态路由', () => {
+  for (const path of ['/_astro/', '/_astro/a.js', '/favicon.svg', '/og.jpg', '/robots.txt'])
+    assert.equal(isGatedPath(path), false, path);
+  for (const root of ['/auth', '/account', '/admin', '/api']) {
+    for (const suffix of ['', '/', '/a/b']) assert.equal(isGatedPath(root + suffix), false);
+    for (const path of [root + 'x', root.toUpperCase(), '/' + root]) assert.equal(isGatedPath(path), true);
+  }
+  for (const root of ['/auth/', '/account/', '/admin/', '/api/', '/_astro/']) {
+    for (const suffix of ['%', '%61', '%2F', '%2e%2e/astro/', '\\', '/a', '.', '..', './a', 'a/../b', '\0', '\n', '\x1f', '\x7f'])
+      assert.equal(isGatedPath(root + suffix), true, root + suffix);
+  }
+  for (const path of [
+    '/', '/index.html', '/index', '//', '/./', '/%2e/', '/agn/..', '/%69ndex.html', '/index.html/',
+    '/future/', '/404', '/_astro', '/_ASTRO/a', '/favicon.svg/', '/OG.jpg', '/robots.txt.bak',
+    '/auth/../astro/', '/_astro/../astro/', '/auth/%2e%2e/astro/',
+  ]) assert.equal(isGatedPath(path), true, path);
+  for (const name of ['astro', 'agn']) {
+    const root = '/' + name;
+    for (const suffix of ['', '/', '/index.html', '/index', '.html', '//', '%2F'])
+      assert.equal(isGatedPath(root + suffix), true);
+    for (const path of ['/' + root, '/.' + root, '/%61' + name.slice(1), root.toUpperCase()])
+      assert.equal(isGatedPath(path + '/'), true, path);
+  }
+});

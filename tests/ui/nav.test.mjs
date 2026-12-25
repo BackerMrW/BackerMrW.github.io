@@ -55,15 +55,45 @@ const readAppNav = (page) =>
 
 const LOGOUT = { text: '退出', type: 'submit', method: 'post', action: '/auth/logout', csrf: true };
 
-describe('首页静态导航', () => {
-  test('末尾是「账户」，指向 /account', async () => {
+describe('静态页导航', () => {
+  test('框架主页 /：悬浮导航无重复品牌，包含主题入口，末尾是「账户」', async () => {
     const { context, page } = await open('/', member.cookies);
-    const last = await page.evaluate(() => {
-      const links = [...document.querySelectorAll('nav[aria-label="页内导航"] a')];
-      const a = links.at(-1);
-      return { text: a.textContent.trim(), href: a.getAttribute('href') };
+    const info = await page.evaluate(() => {
+      const header = document.querySelector('header');
+      const links = [...header.querySelectorAll('nav[aria-label="站点导航"] a')].map((a) => ({
+        text: a.textContent.trim(),
+        href: a.getAttribute('href'),
+      }));
+      return { hasBrand: header.textContent.includes('BackerMrW'), links };
     });
-    assert.deepEqual(last, { text: '账户', href: '/account' });
+    assert.equal(info.hasBrand, false);
+    assert.deepEqual(info.links, [
+      { text: '天文', href: '/astro/' },
+      { text: '账户', href: '/account' },
+    ]);
+    await context.close();
+  });
+
+  test('/astro/ 天文页：面包屑 BackerMrW / 天文，无重复「主页」，末尾是「账户」', async () => {
+    const { context, page } = await open('/astro/', member.cookies);
+    const info = await page.evaluate(() => {
+      const header = document.querySelector('header');
+      const brand = header.querySelector('a.brand');
+      const crumb = header.querySelector('.crumb');
+      const links = [...header.querySelectorAll('nav[aria-label="页内导航"] a')].map((a) => ({
+        text: a.textContent.trim(),
+        href: a.getAttribute('href'),
+      }));
+      return {
+        brand: { text: brand.textContent.trim(), href: brand.getAttribute('href') },
+        crumb: { text: crumb.textContent.trim(), current: crumb.getAttribute('aria-current') },
+        links,
+      };
+    });
+    assert.deepEqual(info.brand, { text: 'BackerMrW', href: '/' });
+    assert.deepEqual(info.crumb, { text: '天文', current: 'page' });
+    assert.equal(info.links.some((l) => l.text === '主页' || l.text === '首页' || l.href === '/'), false);
+    assert.deepEqual(info.links.at(-1), { text: '账户', href: '/account' });
     await context.close();
   });
 });

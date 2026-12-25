@@ -1,15 +1,13 @@
-// Worker 入口。首页和 /agn/ 是预渲染的静态文件，不经过 Astro 中间件，登录门槛只能加在这里；
-// 其余请求原样交给 Astro。这些路径必须列在 runWorkerFirst 里，否则静态层会绕过这里直接返回页面。
+// 预渲染页不经过 Astro 中间件，默认在 Worker 校验会话。
+import { isGatedPath } from './config/themes.ts';
 import { handle } from '@astrojs/cloudflare/handler';
-import { PATHS, withNext } from './config/routes.ts';
+import { PATHS, safeNext, withNext } from './config/routes.ts';
 import { createAuth } from './server/auth/auth.ts';
 import { getEnv } from './server/platform/env.ts';
 
 type Handle = typeof handle;
 
-const GATED: readonly string[] = [PATHS.home, PATHS.agn];
-
-async function gated(path: string, ...[request, env, context]: Parameters<Handle>): Promise<Response> {
+async function gated(url: URL, ...[request, env, context]: Parameters<Handle>): Promise<Response> {
   let response: Response;
   let cookies: string[] = [];
   try {
@@ -20,7 +18,7 @@ async function gated(path: string, ...[request, env, context]: Parameters<Handle
     cookies = session.headers.getSetCookie();
     const page = session.response
       ? await handle(request, env, context)
-      : new Response(null, { status: 303, headers: { Location: withNext(PATHS.login, path) } });
+      : new Response(null, { status: 303, headers: { Location: withNext(PATHS.login, safeNext(url.pathname + url.search)) } });
     response = new Response(page.body, page);
   } catch (error) {
     // 查不了登录状态时不放行
@@ -37,10 +35,10 @@ async function gated(path: string, ...[request, env, context]: Parameters<Handle
 
 export default {
   fetch: ((request, env, context) => {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
     // astro dev 不设门槛，本地改页面不用先建库登录；构建产物里 DEV 恒为 false
-    return !import.meta.env.DEV && GATED.includes(path)
-      ? gated(path, request, env, context)
+    return !import.meta.env.DEV && isGatedPath(url.pathname)
+      ? gated(url, request, env, context)
       : handle(request, env, context);
   }) satisfies Handle,
 };

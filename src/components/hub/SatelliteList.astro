@@ -1,0 +1,117 @@
+---
+import { HUB_COVERS } from '../../config/covers';
+import { activeSatellites } from '../../config/themes';
+
+const satellites = activeSatellites();
+---
+
+{
+  satellites.length > 0 && (
+    <section class="hub-satellites" aria-label="交互示意">
+      <ul class="sat-list">
+        {satellites.map((s) => {
+          const cover = HUB_COVERS[s.coverKey];
+          return (
+            <li>
+              <a class="sat-card" href={s.path}>
+                <div class="sat-thumb" aria-hidden="true">
+                  <img src={cover.src} width={cover.width} height={cover.height} alt="" loading="lazy" decoding="async" />
+                </div>
+                <div class="sat-info">
+                  <span class="sat-meta">天文 · 交互示意</span>
+                  <strong>{s.title}</strong>
+                  <span class="sat-desc">{s.description}</span>
+                </div>
+                <span class="sat-cta">
+                  {s.cta} <span aria-hidden="true">→</span>
+                </span>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  )
+}
+
+<style>
+  .hub-satellites {
+    margin-top: 16px;
+  }
+  .sat-list {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .sat-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 76px;
+    padding: 14px 20px;
+    border-radius: var(--radius);
+    background: rgba(251, 248, 242, 0.86);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--line);
+    box-shadow: 0 6px 20px rgba(45, 52, 46, 0.05);
+    text-decoration: none;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .sat-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-1px);
+  }
+  .sat-thumb {
+    width: 72px;
+    height: 54px;
+    border-radius: 10px;
+    overflow: hidden;
+    flex: none;
+    background: #14161f;
+  }
+  .sat-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .sat-info {
+    flex: 1;
+    min-width: 0;
+  }
+  .sat-meta {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--warm);
+  }
+  .sat-info strong {
+    display: block;
+    font-size: 16px;
+    color: var(--text);
+  }
+  .sat-desc {
+    display: block;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .sat-cta {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  @media (max-width: 520px) {
+    .sat-card {
+      flex-wrap: wrap;
+      padding: 14px 16px;
+    }
+    .sat-cta {
+      width: 100%;
+      padding-top: 2px;
+    }
+  }
+</style>

@@ -8,9 +8,7 @@ export default {
     domains: ['backermrw.com'],
     assets: {
       notFoundHandling: '404-page',
-      // 浏览器导航请求（Sec-Fetch-Mode: navigate）未命中静态资源时，assets 层会直接回 404 页、
-      // 不进 Worker；动态路由必须先交给 Worker。'/' 和 '/agn/' 要先查登录（src/worker.ts）。
-      runWorkerFirst: ['/', '/agn/', '/auth/*', '/account', '/account/*', '/admin', '/admin/*', '/api/*'],
+      runWorkerFirst: ['/*', '!/_astro/*', '!/favicon.svg', '!/og.jpg', '!/robots.txt'],
     },
     env: {
       DB: {

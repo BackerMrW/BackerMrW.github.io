@@ -5,7 +5,6 @@
 }
 html {
   background: var(--bg);
-  color-scheme: dark;
   scroll-padding-top: calc(var(--nav-height) + 16px);
 }
 @media (prefers-reduced-motion: no-preference) {

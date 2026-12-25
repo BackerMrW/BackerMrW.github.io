@@ -1,0 +1,31 @@
+/* 暖纸草地主题（框架主页 / 专用；所有正文对比度 >= 5.7:1，控件边框 >= 3.8:1） */
+[data-theme='hearth'] {
+  color-scheme: light;
+
+  --hearth-bg: #f6f2ea;
+  --hearth-card: #ede7db;
+  --hearth-elev: #fbf8f2;
+  --hearth-line: #d6cebf;
+  --hearth-field-line: #7a7368;
+  --hearth-text: #272420;
+  --hearth-muted: #5a544b;
+  --hearth-accent: #355e4b;
+  --hearth-on-accent: #faf7f2;
+  --hearth-warm: #8a4d32;
+  --hearth-danger: #a6342e;
+  --hearth-ok: #2e6046;
+
+  --bg: var(--hearth-bg);
+  --card: var(--hearth-card);
+  --card-elev: var(--hearth-elev);
+  --line: var(--hearth-line);
+  --text: var(--hearth-text);
+  --muted: var(--hearth-muted);
+  --accent: var(--hearth-accent);
+  --on-accent: var(--hearth-on-accent);
+  --warm: var(--hearth-warm);
+  --cool: var(--hearth-accent);
+  --danger: var(--hearth-danger);
+  --ok: var(--hearth-ok);
+  --field-line: var(--hearth-field-line);
+}

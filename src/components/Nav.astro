@@ -1,14 +1,27 @@
 ---
 import { modules, site } from '../config/site';
+import { PATHS } from '../config/routes';
+
+interface Props {
+  /** 当前主题名（显示在品牌右侧，非链接） */
+  themeTitle?: string;
+}
+const { themeTitle = '天文' } = Astro.props;
 const items = modules.filter((m) => m.enabled);
 ---
 
 <header>
   <div class="wrap bar">
-    <a class="brand" href="#top" aria-label={`${site.name}，返回顶部`}>{site.name}</a>
+    <div class="brand-group">
+      <a class="brand" href={PATHS.home} aria-label={`${site.name}，返回主页`}>{site.name}</a>
+      <span class="sep" aria-hidden="true">/</span>
+      <span class="crumb" aria-current="page">{themeTitle}</span>
+    </div>
     <nav aria-label="页内导航">
-      {items.map((m) => <a href={`#${m.id}`}>{m.nav}</a>)}
-      <a class="login" href="/account">账户</a>
+      <div class="anchors">
+        {items.map((m) => <a href={`#${m.id}`}>{m.nav}</a>)}
+      </div>
+      <a class="login" href={PATHS.account}>账户</a>
     </nav>
   </div>
 </header>
@@ -26,19 +39,47 @@ const items = modules.filter((m) => m.enabled);
   }
   .bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    height: var(--nav-height);
+    column-gap: 16px;
+    min-height: var(--nav-height);
+  }
+  .brand-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
   }
   .brand {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
     font: 500 18px/1 var(--display);
     text-decoration: none;
-    padding: 13px 0;
+  }
+  .brand:hover {
+    color: var(--accent);
+  }
+  .sep {
+    color: var(--line);
+    font-size: 14px;
+    user-select: none;
+  }
+  .crumb {
+    font-size: 15px;
+    color: var(--text);
   }
   nav {
     display: flex;
-    gap: clamp(10px, 3vw, 28px);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px clamp(10px, 2.5vw, 24px);
     margin-right: -6px;
+  }
+  .anchors {
+    display: inline-flex;
+    align-items: center;
+    gap: clamp(6px, 2.5vw, 24px);
   }
   nav a {
     min-height: 44px;
@@ -54,5 +95,35 @@ const items = modules.filter((m) => m.enabled);
   }
   nav a:hover {
     color: var(--accent);
+  }
+  .login {
+    position: relative;
+    padding-left: 14px;
+  }
+  .login::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 1px;
+    height: 14px;
+    background: var(--line);
+    transform: translateY(-50%);
+  }
+  @media (max-width: 640px) {
+    .bar {
+      padding-block: 4px;
+    }
+    nav {
+      width: 100%;
+      justify-content: space-between;
+      margin-right: 0;
+    }
+    .login {
+      padding-left: 6px;
+    }
+    .login::before {
+      display: none;
+    }
   }
 </style>

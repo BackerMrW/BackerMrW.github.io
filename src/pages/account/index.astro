@@ -8,8 +8,7 @@ import Button from '../../components/app/Button.astro';
 import FeatureSlot from '../../components/app/FeatureSlot.astro';
 import { pickNotice } from '../../components/app/notice.ts';
 import { accountPage, navFor } from '../../server/pages/index.ts';
-import homePhoto from '../../assets/app/m42-entry.webp';
-import agnPhoto from '../../assets/app/agn-entry.webp';
+import { ACCOUNT_COVERS } from '../../config/covers.ts';
 import { PATHS } from '../../config/routes.ts';
 export const prerender = false;
 
@@ -44,20 +43,18 @@ const pwErrors = pwResult?.fieldErrors ?? {};
         <NoticeBar notice={notice} />
 
         <ul class="entries" aria-label="站点内容">
-          <li>
-            <a class="card entry entry-home" href={PATHS.home}>
-              <img src={homePhoto.src} width={homePhoto.width} height={homePhoto.height} alt="" />
-              <strong>首页</strong>
-              <span>研究、深空摄影和开源项目</span>
-            </a>
-          </li>
-          <li>
-            <a class="card entry" href={PATHS.agn}>
-              <img src={agnPhoto.src} width={agnPhoto.width} height={agnPhoto.height} alt="" />
-              <strong>活动星系核</strong>
-              <span>可以转动视角的示意动画</span>
-            </a>
-          </li>
+          {view.entries.map((item) => {
+            const photo = ACCOUNT_COVERS[item.coverKey];
+            return (
+              <li>
+                <a class:list={['card', 'entry', `entry-${item.id}`]} href={item.href}>
+                  <img src={photo.src} width={photo.width} height={photo.height} alt="" />
+                  <strong>{item.title}</strong>
+                  <span>{item.description}</span>
+                </a>
+              </li>
+            );
+          })}
         </ul>
 
         <section class="card block" aria-label="昵称">

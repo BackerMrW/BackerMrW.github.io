@@ -1,0 +1,28 @@
+/* 深色夜空主题（/astro/ 与动态认证/账户页默认使用） */
+:root,
+[data-theme='night'] {
+  color-scheme: dark;
+
+  --night-900: #14161f;
+  --night-800: #1e212c;
+  --night-600: #343746;
+  --star-100: #f1e9dc;
+  --star-300: #b9b0a3;
+  --core-gold: #e9b872; /* 取意 M31 核心 */
+  --arm-blue: #8fb3d9; /* 取意 M33 旋臂 */
+  --rose-300: #f08a80;
+  --leaf-300: #8fd19e;
+  --night-500: #737789;
+
+  --bg: var(--night-900);
+  --card: var(--night-800);
+  --line: var(--night-600);
+  --text: var(--star-100);
+  --muted: var(--star-300);
+  --accent: var(--core-gold);
+  --on-accent: var(--night-900);
+  --cool: var(--arm-blue);
+  --danger: var(--rose-300);
+  --ok: var(--leaf-300);
+  --field-line: var(--night-500);
+}

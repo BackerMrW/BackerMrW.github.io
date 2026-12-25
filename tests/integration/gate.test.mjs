@@ -4,10 +4,10 @@ import { request } from 'node:http';
 import { setup, register, verify, moved, email, password } from '../helpers/flow.mjs';
 
 /** 原样发送路径；fetch 会先把 /./ 之类规范化 */
-const raw = (base, path) =>
+const raw = (base, path, cookie) =>
   new Promise((resolve, reject) => {
     const { hostname, port } = new URL(base);
-    request({ hostname, port, path, headers: { 'sec-fetch-mode': 'navigate' } }, (res) => {
+    request({ hostname, port, path, headers: { cookie, 'sec-fetch-mode': 'navigate' } }, (res) => {
       let body = '';
       res.on('data', (b) => (body += b)).on('end', () => resolve({ status: res.statusCode, body }));
     })
@@ -18,8 +18,17 @@ const raw = (base, path) =>
 const PAGES = [
   {
     path: '/',
-    mark: 'id="research"',
+    mark: 'data-theme="hearth"',
     others: ['/?x=1', '/index.html', '/index', '//', '/./', '/%2e/', '/agn/..', '/%69ndex.html', '/index.html/'],
+  },
+  {
+    path: '/astro/',
+    mark: 'id="research"',
+    others: [
+      '/astro/?x=1', '/astro', '/astro/index.html', '/astro/index', '/astro.html', '/astro//',
+      '//astro/', '/./astro/', '/%61stro/', '/astro%2F', '/ASTRO/',
+      '/auth/../astro/', '/_astro/../astro/', '/auth/%2e%2e/astro/',
+    ],
   },
   {
     path: '/agn/',
@@ -28,29 +37,33 @@ const PAGES = [
   },
 ];
 
-test('首页和 /agn/ 要登录才能看', async (t) => {
+test('主页、天文和 /agn/ 要登录才能看', async (t) => {
   const { base, a, b } = await setup(t);
   const gate = (path) => '/auth/login?next=' + encodeURIComponent(path);
-  for (const { path, mark, others } of PAGES) {
+  const checkVariants = async (others, cookie = '') => {
+    for (const other of others) {
+      const r = await raw(base, other, cookie);
+      assert.notEqual(r.status, 200, other);
+      for (const { mark } of PAGES) assert.ok(!r.body.includes(mark), other);
+    }
+  };
+  for (const { path, others } of PAGES) {
     const guest = await moved(a.get(path), gate(path));
     assert.equal(guest.headers.get('cache-control'), 'private, no-store');
     assert.equal(await guest.text(), '');
     await moved(a.get(path, { headers: { cookie: 'bmw.session_token=forged.value' } }), gate(path));
     await moved(a.get(path, { method: 'HEAD' }), gate(path));
-    for (const other of others) {
-      const r = await raw(base, other);
-      assert.notEqual(r.status, 200, other);
-      assert.ok(!r.body.includes(mark), other);
-    }
+    await moved(a.get(path + '?x=1'), gate(path + '?x=1'));
+    await checkVariants(others);
   }
 
   // 登录后回到原来要看的页面
   await register(a);
   await verify(a, base);
-  const blocked = await a.get('/agn/');
+  const blocked = await a.get('/astro/?x=1');
   const next = new URL(blocked.headers.get('location'), base).searchParams.get('next');
-  await moved(a.post('/auth/login', { email, password, next }), '/agn/');
-  for (const { path, mark } of PAGES) {
+  await moved(a.post('/auth/login', { email, password, next }), '/astro/?x=1');
+  for (const { path, mark } of PAGES.flatMap((p) => [p, { ...p, path: p.path + '?x=1' }])) {
     const page = await a.get(path);
     assert.equal(page.status, 200);
     assert.equal(page.headers.get('cache-control'), 'private, no-store');
@@ -60,8 +73,11 @@ test('首页和 /agn/ 要登录才能看', async (t) => {
   }
 
   // 退出后立即失效，其他访客不受影响
+  const oldCookie = Object.entries(a.cookies()).map(([k, v]) => k + '=' + v).join('; ');
+  assert.ok(oldCookie);
   await a.post('/auth/logout');
-  for (const { path } of PAGES) {
+  for (const { path, others } of PAGES) {
+    await checkVariants([path, ...others], oldCookie);
     await moved(a.get(path), gate(path));
     await moved(b.get(path), gate(path));
   }

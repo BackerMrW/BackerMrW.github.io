@@ -97,24 +97,28 @@ test('没有占位文字', () => {
     assert.doesNotMatch(readFileSync(f, 'utf8'), /敬请期待|待补充|lorem|TODO/i, f);
 });
 
-test('首页脚本压缩后不超过 15 KB', () => {
-  const html = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
-  const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
-  const files = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => readFileSync(join(DIST_CLIENT, m[1]), 'utf8'));
-  const size = gzipSync([inline, ...files].join('\n')).length;
-  assert.ok(size > 0 && size <= 15 * 1024, `${size} 字节`);
+test('首页与 /astro/ 脚本压缩后各自不超过 15 KB', () => {
+  for (const [label, rel] of [['/', 'index.html'], ['/astro/', join('astro', 'index.html')]]) {
+    const html = readFileSync(join(DIST_CLIENT, rel), 'utf8');
+    const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
+    const files = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => readFileSync(join(DIST_CLIENT, m[1]), 'utf8'));
+    const size = gzipSync([inline, ...files].join('\n')).length;
+    assert.ok(size > 0 && size <= 15 * 1024, `${label}: ${size} 字节`);
+  }
 });
 
-test('首页导航末尾有「账户」，脚本集合与基线一致', () => {
-  const html = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
-  const account = [...html.matchAll(/<a\b[^>]*\bhref="\/account"[^>]*>([\s\S]*?)<\/a>/g)];
-  assert.equal(account.length, 1, '首页应恰好有一个 /account 链接');
-  assert.equal(account[0][1].trim(), '账户');
+test('首页与 /astro/ 导航末尾有「账户」，脚本集合与基线一致', () => {
   const unhash = (src) => basename(src).replace(/\.[\w-]+(\.\w+)$/, '$1');
-  const externalScripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((m) => unhash(m[1])).sort();
-  const inlineScriptHashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => sha256(m[1])).sort();
-  assert.deepEqual(externalScripts, [...baseline.home.externalScripts].sort());
-  assert.deepEqual(inlineScriptHashes, [...baseline.home.inlineScriptHashes].sort());
+  for (const [key, rel] of [['home', 'index.html'], ['astro', join('astro', 'index.html')]]) {
+    const html = readFileSync(join(DIST_CLIENT, rel), 'utf8');
+    const account = [...html.matchAll(/<a\b[^>]*\bhref="\/account"[^>]*>([\s\S]*?)<\/a>/g)];
+    assert.equal(account.length, 1, `${key} 应恰好有一个 /account 链接`);
+    assert.equal(account[0][1].trim(), '账户');
+    const externalScripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((m) => unhash(m[1])).sort();
+    const inlineScriptHashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => sha256(m[1])).sort();
+    assert.deepEqual(externalScripts, [...baseline[key].externalScripts].sort(), `${key} externalScripts`);
+    assert.deepEqual(inlineScriptHashes, [...baseline[key].inlineScriptHashes].sort(), `${key} inlineScriptHashes`);
+  }
 });
 
 test('/agn/ 产物与基线一致', () => {
@@ -141,22 +145,48 @@ test('源文件总量不超过 15 MB', () => {
   assert.ok(total < 15 * 1024 * 1024, `${total}`);
 });
 
-test('颜色对比度不低于 4.5，输入框边框不低于 3', () => {
-  const css = readFileSync('src/styles/tokens.css', 'utf8');
-  const hex = (n) => css.match(new RegExp(`--${n}: (#[0-9a-f]{6})`))[1];
+test('颜色对比度不低于 4.5，输入框边框不低于 3（night 与 hearth 双主题）', () => {
   const lum = (h) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const contrast = (fg, bg) => {
-    const [a, b] = [lum(hex(fg)), lum(hex(bg))].sort((x, y) => y - x);
-    return (a + 0.05) / (b + 0.05);
-  };
-  for (const fg of ['star-100', 'star-300', 'core-gold', 'arm-blue', 'rose-300', 'leaf-300'])
-    for (const bg of ['night-900', 'night-800']) {
+  const checkPalette = (file, fgs, bgs, fieldPairs) => {
+    const css = readFileSync(file, 'utf8');
+    const hex = (n) => {
+      const m = css.match(new RegExp(`--${n}: (#[0-9a-f]{6})`));
+      assert.ok(m, `${file} 缺少 --${n}`);
+      return m[1];
+    };
+    const contrast = (fg, bg) => {
+      const [a, b] = [lum(hex(fg)), lum(hex(bg))].sort((x, y) => y - x);
+      return (a + 0.05) / (b + 0.05);
+    };
+    for (const fg of fgs)
+      for (const bg of bgs) {
+        const ratio = contrast(fg, bg);
+        assert.ok(ratio >= 4.5, `${file}: ${fg} / ${bg} = ${ratio.toFixed(2)}`);
+      }
+    for (const [fg, bg] of fieldPairs) {
       const ratio = contrast(fg, bg);
-      assert.ok(ratio >= 4.5, `${fg} / ${bg} = ${ratio.toFixed(2)}`);
+      assert.ok(ratio >= 3.0, `${file}: ${fg} / ${bg} = ${ratio.toFixed(2)}`);
     }
-  const field = contrast('night-500', 'night-800');
-  assert.ok(field >= 3.0, `night-500 / night-800 = ${field.toFixed(2)}`);
+  };
+  checkPalette(
+    'src/styles/tokens/night.css',
+    ['star-100', 'star-300', 'core-gold', 'arm-blue', 'rose-300', 'leaf-300'],
+    ['night-900', 'night-800'],
+    [['night-500', 'night-800'], ['night-500', 'night-900']],
+  );
+  checkPalette(
+    'src/styles/tokens/hearth.css',
+    ['hearth-text', 'hearth-muted', 'hearth-accent', 'hearth-warm', 'hearth-danger', 'hearth-ok'],
+    ['hearth-bg', 'hearth-card', 'hearth-elev'],
+    [['hearth-field-line', 'hearth-bg'], ['hearth-field-line', 'hearth-card'], ['hearth-field-line', 'hearth-elev']],
+  );
+  checkPalette(
+    'src/styles/tokens/hearth.css',
+    ['hearth-on-accent'],
+    ['hearth-accent'],
+    [],
+  );
 });

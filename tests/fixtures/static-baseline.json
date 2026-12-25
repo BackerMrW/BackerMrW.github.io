@@ -1,5 +1,11 @@
 {
   "home": {
+    "externalScripts": [
+      "index.astro_astro_type_script_index_0_lang.js"
+    ],
+    "inlineScriptHashes": []
+  },
+  "astro": {
     "externalScripts": [],
     "inlineScriptHashes": [
       "be193157cec34031175299c8dfa14dc793db6ef1c4947eba9e7740f848575255",

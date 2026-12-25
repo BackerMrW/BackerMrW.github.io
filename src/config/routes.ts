@@ -1,10 +1,13 @@
+import { THEMES, SATELLITES, type ThemeId, type SatelliteId } from './themes.ts';
+
 export type Method = 'GET' | 'POST';
 export type Access = 'public' | 'guest' | 'member' | 'admin';
 //  public：任何人；guest：已登录访问则 303 → safeNext(next) ?? DEFAULT_AFTER_LOGIN
 //  member：未登录 303 → /auth/login?next=<当前路径>；admin：非管理员（含未登录）由页面返回 notFound
 export type RouteId =
   | 'home'
-  | 'agn'
+  | ThemeId
+  | SatelliteId
   | 'notFound'
   | 'login'
   | 'register'
@@ -19,7 +22,7 @@ export type RouteId =
 
 export interface RouteDef {
   id: RouteId;
-  path: string; // 规范路径，不带尾斜杠（根与 /agn/ 除外）
+  path: string; // 规范路径，不带尾斜杠（根与静态内容目录 除外）
   methods: readonly Method[];
   prerender: boolean;
   access: Access;
@@ -30,6 +33,7 @@ export interface RouteDef {
 
 export const PATHS = {
   home: '/',
+  astro: '/astro/',
   agn: '/agn/',
   login: '/auth/login',
   register: '/auth/register',
@@ -44,20 +48,18 @@ export const DEFAULT_AFTER_LOGIN = PATHS.home;
 export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
   home: {
     id: 'home',
-    path: '/',
+    path: PATHS.home,
     methods: ['GET'],
     prerender: true,
-    access: 'public',
+    access: 'member',
     referrerPolicy: null,
   },
-  agn: {
-    id: 'agn',
-    path: '/agn/',
-    methods: ['GET'],
-    prerender: true,
-    access: 'public',
-    referrerPolicy: null,
-  },
+  ...Object.fromEntries(
+    [...THEMES, ...SATELLITES].map(({ id, path }) => [
+      id,
+      { id, path, methods: ['GET'], prerender: true, access: 'member', referrerPolicy: null } satisfies RouteDef,
+    ]),
+  ) as unknown as Record<ThemeId | SatelliteId, RouteDef>,
   notFound: {
     id: 'notFound',
     path: '/404',
