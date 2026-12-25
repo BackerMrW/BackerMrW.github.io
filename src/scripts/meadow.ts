@@ -42,7 +42,10 @@ function loadImage(url: string): Promise<HTMLImageElement> {
     img.decoding = 'async';
     img.onload = () => {
       if (typeof img.decode === 'function') {
-        img.decode().then(() => resolve(img), () => resolve(img));
+        img.decode().then(
+          () => resolve(img),
+          () => reject(new Error('decode failed')),
+        );
       } else {
         resolve(img);
       }
@@ -163,6 +166,7 @@ export function initMeadow() {
 
   let tornDown = false;
   let ready = false;
+  let shown = false;
   let loading = false;
   let inView = true;
   let raf = 0;
@@ -181,16 +185,28 @@ export function initMeadow() {
     lastTs = 0;
   };
 
+  const syncTier = () => {
+    const nextTier = getViewportTier(window.innerWidth);
+    if (nextTier !== currentTier) {
+      currentTier = nextTier;
+      tufts = generateGrassTufts(currentTier);
+    }
+  };
+
   const teardown = () => {
     if (tornDown) return;
     tornDown = true;
     ready = false;
+    shown = false;
     loading = false;
+    layers = null;
     stopRaf();
     io?.disconnect();
     io = null;
     window.removeEventListener('resize', onResize);
     document.removeEventListener('visibilitychange', onVisibility);
+    btn?.removeEventListener('click', onToggleClick);
+    reduceQuery.removeEventListener('change', onReduceChange);
     canvas.remove();
     if (btn) btn.hidden = true;
   };
@@ -362,15 +378,20 @@ export function initMeadow() {
     // L2 100% 静止中景骨架（远山 + 草坡底色 + 北欧小屋）
     ctx.drawImage(layers.midground, 0, 0, MEADOW_REF.width, MEADOW_REF.height);
 
-    // L3a 地面联动云影（严格绑定近云 9.5 px/s）
+    // L3a 地面联动云影（严格与近云同源速度 9.5 px/s、同中心坐标与回绕周期）
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
-    const shX1 = sampleCloudX(120, MEADOW_MOTION.shadowSpeedPx, t, 520);
-    const shX2 = sampleCloudX(780, MEADOW_MOTION.shadowSpeedPx, t, 460);
-    for (const [sx, sy, rx, ry] of [
-      [shX1 + 260, 545, 260, 62],
-      [shX2 + 230, 615, 230, 56],
-    ]) {
+    for (const cloud of CLOUD_SPRITES) {
+      if (cloud.layer !== 'near') continue;
+      const sx = sampleCloudX(
+        cloud.initialX,
+        MEADOW_MOTION.shadowSpeedPx * cloud.speedFactor,
+        t,
+        cloud.drawW,
+      );
+      const sy = cloud.id === 'near1' ? 565 : 618;
+      const rx = cloud.drawW * 0.48;
+      const ry = 58;
       const g = ctx.createRadialGradient(sx, sy, 20, sx, sy, rx);
       g.addColorStop(0, 'rgba(72, 92, 76, 0.065)');
       g.addColorStop(1, 'rgba(72, 92, 76, 0)');
@@ -430,20 +451,27 @@ export function initMeadow() {
     }
   };
 
-  const onResize = () => {
-    if (tornDown || !ready) return;
-    const nextTier = getViewportTier(window.innerWidth);
-    if (nextTier !== currentTier) {
-      currentTier = nextTier;
-      tufts = generateGrassTufts(currentTier);
+  const revealAndStart = () => {
+    if (tornDown || !ready || paused) return;
+    syncTier();
+    if (!shown) {
+      drawScene(tSec);
+      canvas.classList.add('is-ready');
+      shown = true;
     }
-    // 暂停态下用冻结的 tSec 重绘，绝不推进时间
-    drawScene(tSec);
+    scheduleLoop();
+  };
+
+  const onResize = () => {
+    if (tornDown) return;
+    syncTier();
+    // 暂停态下用冻结的 tSec 重绘（仅当画布已展示接管后）
+    if (ready && shown) drawScene(tSec);
   };
 
   const onVisibility = () => {
     if (document.hidden) stopRaf();
-    else scheduleLoop();
+    else if (shown) scheduleLoop();
   };
 
   const loadLayeredAssets = async () => {
@@ -462,46 +490,32 @@ export function initMeadow() {
       layers = { midground, clouds, floraAtlas, catRig };
       ready = true;
       loading = false;
-      drawScene(tSec);
-      canvas.classList.add('is-ready');
       syncButton();
-      scheduleLoop();
+      // 若加载中途用户已暂停或系统切换减少动态，保持静态海报不淡入替换，待恢复时再接管
+      if (!paused) {
+        revealAndStart();
+      }
     } catch {
       teardown();
     }
   };
 
-  window.addEventListener('resize', onResize, { passive: true });
-  document.addEventListener('visibilitychange', onVisibility);
-
-  if (typeof IntersectionObserver !== 'undefined') {
-    io = new IntersectionObserver(
-      (entries) => {
-        inView = entries.some((e) => e.isIntersecting);
-        if (inView) scheduleLoop();
-        else stopRaf();
-      },
-      { threshold: 0.01 },
-    );
-    io.observe(hero);
-  }
-
-  btn?.addEventListener('click', () => {
+  const onToggleClick = () => {
     if (tornDown) return;
     paused = !paused;
     writeSaved(paused);
     syncButton();
     if (paused) {
       stopRaf();
-      if (ready) drawScene(tSec);
+      if (ready && shown) drawScene(tSec);
     } else if (ready) {
-      scheduleLoop();
+      revealAndStart();
     } else {
       void loadLayeredAssets();
     }
-  });
+  };
 
-  reduceQuery.addEventListener('change', (e) => {
+  const onReduceChange = (e: MediaQueryListEvent) => {
     if (tornDown) return;
     paused = resolveInitialPaused({
       prefersReducedMotion: e.matches,
@@ -510,13 +524,30 @@ export function initMeadow() {
     syncButton();
     if (paused) {
       stopRaf();
-      if (ready) drawScene(tSec);
+      if (ready && shown) drawScene(tSec);
     } else if (ready) {
-      scheduleLoop();
+      revealAndStart();
     } else {
       void loadLayeredAssets();
     }
-  });
+  };
+
+  window.addEventListener('resize', onResize, { passive: true });
+  document.addEventListener('visibilitychange', onVisibility);
+  btn?.addEventListener('click', onToggleClick);
+  reduceQuery.addEventListener('change', onReduceChange);
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    io = new IntersectionObserver(
+      (entries) => {
+        inView = entries.some((e) => e.isIntersecting);
+        if (inView && shown) scheduleLoop();
+        else stopRaf();
+      },
+      { threshold: 0.01 },
+    );
+    io.observe(hero);
+  }
 
   // Phase 0 → Phase 1 → Phase 2 分阶段启动
   void waitPoster(poster).then(() => {
