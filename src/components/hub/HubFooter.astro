@@ -13,8 +13,12 @@ import { HUB_HERO } from '../../config/themes';
       <button
         type="button"
         id="breeze-toggle"
+        aria-pressed="false"
+        aria-label="暂停背景微风动画"
         data-label-pause={HUB_HERO.toggleLabel.pause}
         data-label-resume={HUB_HERO.toggleLabel.resume}
+        data-aria-pause="暂停背景微风动画"
+        data-aria-resume="恢复背景微风动画"
         hidden
       >
         {HUB_HERO.toggleLabel.pause}

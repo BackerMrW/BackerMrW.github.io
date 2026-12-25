@@ -1,0 +1,86 @@
+import { existsSync } from 'node:fs';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import sharp from 'sharp';
+import { MEADOW_ASSET_BUDGETS as budgets } from '../src/config/meadow-scene.ts';
+
+const { values: { src, out, 'check-only': checkOnly } } = parseArgs({
+  options: {
+    src: { type: 'string' },
+    out: { type: 'string', default: 'src/assets/hub' },
+    'check-only': { type: 'boolean' },
+  },
+});
+if (!checkOnly && !src) {
+  console.error('Usage: node scripts/build-meadow-assets.mjs (--src <sourceDir> | --check-only) [--out <outDir>]');
+  process.exit(1);
+}
+
+function source(name) {
+  for (const extension of ['png', 'webp', 'jpg']) {
+    const path = join(src, name + '.' + extension);
+    if (existsSync(path)) return path;
+  }
+  throw new Error('Missing source: ' + name);
+}
+
+async function encode(input, rule) {
+  const image = sharp(input).autoOrient().resize(rule.width, rule.height, { fit: 'fill' });
+  if (!rule.alpha) image.removeAlpha();
+  let data;
+  for (const quality of [82, 78, 74, 70, 66, 62]) {
+    data = await image.webp({ quality, alphaQuality: 85 }).toBuffer();
+    if (data.length <= rule.maxBytes) break;
+  }
+  return data;
+}
+
+async function inspect(input, rule) {
+  const meta = await sharp(input).metadata();
+  const bytes = Buffer.isBuffer(input) ? input.length : (await stat(input)).size;
+  const clean = !meta.exif && !meta.xmp && !meta.iptc;
+  const pass = clean && meta.format === 'webp' && meta.hasAlpha === rule.alpha &&
+    meta.width === rule.width && meta.height === rule.height && bytes <= rule.maxBytes;
+  return {
+    size: meta.width + '×' + meta.height, format: meta.format, alpha: meta.hasAlpha,
+    bytes, KB: (bytes / 1024).toFixed(2), metadata: clean ? 'clean' : 'present', result: pass ? 'PASS' : 'FAIL',
+  };
+}
+
+const rows = [];
+const sources = { posterDesktop: 'poster', midgroundDesktop: 'midground', midgroundMobile: 'midground',
+  clouds: 'clouds', floraAtlas: 'flora-atlas', catRig: 'cat-rig' };
+const pending = new Map();
+let poster;
+for (const [key, rule] of Object.entries(budgets)) {
+  const path = join(out, rule.filename);
+  const row = { file: rule.filename, maxKB: rule.maxBytes / 1024 };
+  rows.push(row);
+  try {
+    // The 780w poster is only a sample. Astro creates the actual responsive file.
+    const sample = key === 'posterMobile';
+    if (sample && !poster) throw new Error('Desktop poster unavailable');
+    const input = sample ? await encode(poster, rule) : checkOnly ? path : await encode(source(sources[key]), rule);
+    Object.assign(row, await inspect(input, rule));
+    if (key === 'posterDesktop') poster = input;
+    if (!sample && !checkOnly) pending.set(path, { input, rule, row });
+  } catch (error) {
+    Object.assign(row, { result: 'FAIL', error: error.message });
+  }
+}
+
+const passed = () => rows.every(row => row.result === 'PASS');
+if (!checkOnly && passed()) {
+  await mkdir(out, { recursive: true });
+  for (const [path, { input, rule, row }] of pending) {
+    try {
+      await writeFile(path, input);
+      Object.assign(row, await inspect(path, rule));
+    } catch (error) {
+      Object.assign(row, { result: 'FAIL', error: error.message });
+    }
+  }
+}
+console.table(rows);
+if (!passed()) process.exitCode = 1;
