@@ -85,6 +85,7 @@ export function initMeadow() {
   let raf = 0;
   let tornDown = false;
   let texReady = false;
+  let listenersAttached = false;
   let time = 0;
   let lastTs = 0;
   let prog: WebGLProgram | null = null;
@@ -92,8 +93,63 @@ export function initMeadow() {
   let tex: WebGLTexture | null = null;
   let vShader: WebGLShader | null = null;
   let fShader: WebGLShader | null = null;
+  let uTime: WebGLUniformLocation | null = null;
+  let uRes: WebGLUniformLocation | null = null;
+  let uImgSize: WebGLUniformLocation | null = null;
 
-  const teardown = () => {
+  function resize() {
+    if (tornDown || !gl || gl.isContextLost() || !glCanvas || !hero) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = hero.getBoundingClientRect();
+    glCanvas.width = Math.max(1, Math.round(r.width * dpr));
+    glCanvas.height = Math.max(1, Math.round(r.height * dpr));
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
+    if (texReady && paused) render(0);
+  }
+
+  function render(ts: number) {
+    if (tornDown || !texReady || !gl || gl.isContextLost()) {
+      teardown();
+      return;
+    }
+    if (!paused && !document.hidden) {
+      if (lastTs) time += Math.min((ts - lastTs) / 1000, 0.05);
+      lastTs = ts;
+    } else {
+      lastTs = 0;
+    }
+    gl.uniform1f(uTime, time);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (!paused && !document.hidden && !tornDown) {
+      raf = requestAnimationFrame(render);
+    } else {
+      raf = 0;
+    }
+  }
+
+  function startOrStop() {
+    if (tornDown || !gl || gl.isContextLost()) {
+      teardown();
+      return;
+    }
+    syncButton();
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    lastTs = 0;
+    if (texReady) {
+      if (paused || document.hidden) {
+        gl.uniform1f(uTime, time);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      } else {
+        raf = requestAnimationFrame(render);
+      }
+    }
+  }
+
+  function teardown() {
     if (tornDown) return;
     tornDown = true;
     texReady = false;
@@ -101,18 +157,21 @@ export function initMeadow() {
       cancelAnimationFrame(raf);
       raf = 0;
     }
-    window.removeEventListener('resize', resize);
-    document.removeEventListener('visibilitychange', startOrStop);
-    if (!gl.isContextLost()) {
+    if (listenersAttached) {
+      window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', startOrStop);
+      listenersAttached = false;
+    }
+    if (gl && !gl.isContextLost()) {
       if (tex) gl.deleteTexture(tex);
       if (buf) gl.deleteBuffer(buf);
       if (prog) gl.deleteProgram(prog);
       if (vShader) gl.deleteShader(vShader);
       if (fShader) gl.deleteShader(fShader);
     }
-    glCanvas.remove();
+    glCanvas?.remove();
     if (btn) btn.hidden = true;
-  };
+  }
 
   const vs = `
     attribute vec2 aPos;
@@ -224,65 +283,16 @@ export function initMeadow() {
   gl.enableVertexAttribArray(aPos);
   gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
-  const uTime = gl.getUniformLocation(prog, 'uTime');
-  const uRes = gl.getUniformLocation(prog, 'uRes');
-  const uImgSize = gl.getUniformLocation(prog, 'uImgSize');
-
-  const resize = () => {
-    if (tornDown || gl.isContextLost()) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const r = hero.getBoundingClientRect();
-    glCanvas.width = Math.max(1, Math.round(r.width * dpr));
-    glCanvas.height = Math.max(1, Math.round(r.height * dpr));
-    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
-    gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
-    if (texReady && paused) render(0);
-  };
-
-  const render = (ts: number) => {
-    if (tornDown || !texReady || gl.isContextLost()) {
-      teardown();
-      return;
-    }
-    if (!paused && !document.hidden) {
-      if (lastTs) time += Math.min((ts - lastTs) / 1000, 0.05);
-      lastTs = ts;
-    } else {
-      lastTs = 0;
-    }
-    gl.uniform1f(uTime, time);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    if (!paused && !document.hidden && !tornDown) {
-      raf = requestAnimationFrame(render);
-    } else {
-      raf = 0;
-    }
-  };
-
-  const startOrStop = () => {
-    if (tornDown || gl.isContextLost()) {
-      teardown();
-      return;
-    }
-    syncButton();
-    if (raf) {
-      cancelAnimationFrame(raf);
-      raf = 0;
-    }
-    lastTs = 0;
-    if (texReady) {
-      if (paused || document.hidden) {
-        gl.uniform1f(uTime, time);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      } else {
-        raf = requestAnimationFrame(render);
-      }
-    }
-  };
+  uTime = gl.getUniformLocation(prog, 'uTime');
+  uRes = gl.getUniformLocation(prog, 'uRes');
+  uImgSize = gl.getUniformLocation(prog, 'uImgSize');
 
   const upload = () => {
     if (tornDown || gl.isContextLost() || !poster.naturalWidth) return;
     try {
+      while (gl.getError() !== gl.NO_ERROR) {
+        // 清理前置错误状态，确保精准判断本次纹理上传结果
+      }
       tex = gl.createTexture();
       if (!tex) {
         teardown();
@@ -294,6 +304,10 @@ export function initMeadow() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, poster);
+      if (gl.getError() !== gl.NO_ERROR) {
+        teardown();
+        return;
+      }
       gl.uniform2f(uImgSize, poster.naturalWidth, poster.naturalHeight);
       texReady = true;
       resize();
@@ -308,11 +322,16 @@ export function initMeadow() {
     teardown();
   });
 
-  if (poster.complete && poster.naturalWidth > 0) upload();
-  else poster.addEventListener('load', upload, { once: true });
+  if (poster.complete && poster.naturalWidth > 0) {
+    upload();
+    if (tornDown) return;
+  } else {
+    poster.addEventListener('load', upload, { once: true });
+  }
 
   window.addEventListener('resize', resize, { passive: true });
   document.addEventListener('visibilitychange', startOrStop);
+  listenersAttached = true;
 
   btn?.addEventListener('click', () => {
     if (tornDown) return;
@@ -328,7 +347,7 @@ export function initMeadow() {
     }
   });
 
-  syncButton();
+  if (!tornDown && texReady) syncButton();
 }
 
 initMeadow();
