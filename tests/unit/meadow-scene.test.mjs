@@ -5,10 +5,10 @@ import {
   sampleSkyAtmosphere, resolveTitleTone, isDaylightPosterWindow, parseDebugSkyMinutes,
   contrastRatio, compositeOver, hexToRgb, relativeLuminance, skyColorAt, paintSky, sunPosition, moonState,
   TITLE_REGION, SKY_OUTLINE, skyClipPath, readLocalMoment, resolveSkyClock, solarTimes, toSceneMinutes, debugSkyClock, SCENE_DAY,
-  CAT_FOREGROUND_TUFT_ANCHORS, CAT_RIG, CLOUD_SPRITES, FLORA_SPRITES, GRASS_DENSITY_TIERS,
+  CAT_FOREGROUND_TUFT_ANCHORS, CLOUD_SPRITES, FLORA_SPRITES, GRASS_DENSITY_TIERS,
   MEADOW_ASSET_BUDGETS, MEADOW_EXCLUSION_ZONES, MEADOW_GRASS_BOUNDS, MEADOW_MOTION,
   computeCoverTransform, generateGrassTufts, getFocalPoint, getViewportTier,
-  isInExclusionZone, isPointInRect, parseLayerUrls, resolveInitialPaused, sampleCatRigPose, sampleCloudX,
+  isInExclusionZone, isPointInRect, parseLayerUrls, resolveInitialPaused, sampleCloudX,
 } from '../../src/config/meadow-scene.ts';
 import { decodeStars, projectStar } from '../../src/config/meadow-stars.ts';
 import { STAR_COUNT, STAR_DATA } from '../../src/config/star-catalog.ts';
@@ -26,6 +26,12 @@ test('breakpoints and cover match CSS on both crop axes', () => {
       assert.ok(Math.abs(c.offsetY + c.drawHeight * focal.fy - height * focal.fy) < 1e-9);
     }
   }
+  // 宽屏多裁天空：常见宽屏上小猫脚底都在底部渐隐之上
+  assert.deepEqual(getFocalPoint(1920, true), { fx: 0.5, fy: 0.7 });
+  for (const [w, vh, h] of [[1440, 900, 826], [1920, 1080, 1006], [1920, 950, 876], [2560, 1080, 1006], [844, 390, 380], [1366, 650, 576]]) {
+    const c = computeCoverTransform(w, h, getFocalPoint(w, w / vh >= 9 / 5));
+    assert.ok((c.offsetY + 565 * c.scale) / h < 0.84, `${w}×${h}`);
+  }
   assert.deepEqual(computeCoverTransform(100, 50, getFocalPoint(100), { width: 10, height: 10 }),
     { scale: 10, drawWidth: 100, drawHeight: 100, offsetX: 0, offsetY: -18 });
 });
@@ -38,7 +44,7 @@ test('system motion preference overrides playback memory', () => {
 });
 
 test('exclusion zones include the cottage and cat and their borders', () => {
-  assert.ok(isInExclusionZone(854, 530));
+  assert.ok(isInExclusionZone(822, 540));
   assert.ok(isInExclusionZone(978, 509));
   for (const zone of MEADOW_EXCLUSION_ZONES) {
     assert.ok(isInExclusionZone(zone.x, zone.y));
@@ -86,34 +92,13 @@ test('cloud centre wraps outside the viewport and shadows share near speed', () 
   assert.equal(sampleCloudX(-11, 10, 0, 20, 100), 109);
 });
 
-test('atlas rectangles fit their budgets and rig roots overlap', () => {
-  for (const [sprites, rule] of [[CLOUD_SPRITES, MEADOW_ASSET_BUDGETS.clouds],
-    [FLORA_SPRITES, MEADOW_ASSET_BUDGETS.floraAtlas], [Object.values(CAT_RIG.parts), MEADOW_ASSET_BUDGETS.catRig]]) {
+test('atlas rectangles fit their budgets', () => {
+  for (const [sprites, rule] of [[CLOUD_SPRITES, MEADOW_ASSET_BUDGETS.clouds], [FLORA_SPRITES, MEADOW_ASSET_BUDGETS.floraAtlas]]) {
     for (const { src } of sprites) {
       assert.ok(src.x >= 0 && src.y >= 0 && src.w > 0 && src.h > 0);
       assert.ok(src.x + src.w <= rule.width && src.y + src.h <= rule.height);
     }
   }
-  for (const key of ['tail', 'earL', 'earR']) assert.ok(CAT_RIG.parts[key].overlapPx >= 8);
-});
-
-test('pose is seekable and all partial tail rotations stay bounded', () => {
-  assert.equal(sampleCatRigPose(1.9).breathScaleY, 1.014);
-  const initial = sampleCatRigPose(0);
-  const peaks = [0, 0, 0];
-  for (let i = 0; i <= 24000; i++) {
-    const pose = sampleCatRigPose(i / 100);
-    assert.ok(pose.breathScaleY >= 1 && pose.breathScaleY <= 1.014);
-    let angle = 0;
-    for (const segment of pose.tailSegmentDeg) {
-      angle += segment;
-      assert.ok(Math.abs(angle) <= 10);
-    }
-    assert.ok(pose.earLDeg >= 0 && pose.earLDeg <= 8 && pose.earRDeg >= 0 && pose.earRDeg <= 8);
-    [Math.abs(angle), pose.earLDeg, pose.earRDeg].forEach((v, k) => { peaks[k] = Math.max(peaks[k], v); });
-  }
-  assert.ok(peaks.every(v => v > 7));
-  assert.deepEqual(sampleCatRigPose(0), initial);
 });
 
 test('layer parser requires all five local asset paths', () => {
@@ -285,6 +270,15 @@ test('moon never crosses the hero text, whatever the layout', () => {
   }
 });
 
+test('moon stays fully inside the picture when a wide window crops the sky', () => {
+  for (const top of [0, 60, 100, 140]) {
+    for (let m = 0; m < 1440; m++) {
+      const moon = moonState(m, 0.5, TITLE_REGION, top);
+      if (moon.visible) assert.ok(moon.y - 20 >= top, `${top} ${m} ${moon.y}`);
+    }
+  }
+});
+
 test('star catalogue decodes and Orion culminates in the south in winter', () => {
   const stars = decodeStars(STAR_DATA);
   assert.equal(stars.length, STAR_COUNT);
@@ -331,37 +325,5 @@ test('window cores stay inside the cottage', () => {
   assert.deepEqual(COTTAGE_WINDOWS.map(w => w.id), ['main1', 'main2', 'main3', 'main4', 'attic']);
   for (const { x, y, w, h } of COTTAGE_WINDOWS) {
     assert.ok(x >= 867 && y >= 294 && x + w <= 1257 && y + h <= 536);
-  }
-});
-
-test('cat breath counter-scales and only the tail slows to 80% at night', () => {
-  assert.equal(MEADOW_ASSET_BUDGETS.catRig.maxBytes, 28 * 1024);
-  assert.equal(sampleCatRigPose(1.9).breathScaleX, 0.996);
-  assert.deepEqual(sampleCatRigPose(-1), sampleCatRigPose(0));
-  assert.deepEqual(sampleCatRigPose(1), sampleCatRigPose(1, 0));
-  // At one quarter of the swing, smoothstep gives 5/32 of a turn.
-  const angle = 2 * Math.PI * 5 / 32;
-  const normalizedPeak = Math.max(...Array.from({ length: 10001 }, (_, i) => {
-    const x = Math.PI * i / 10000;
-    return 0.82 * Math.sin(x) + 0.18 * Math.sin(2 * x);
-  }));
-  const expected = 2 * (0.82 * Math.sin(angle) + 0.18 * Math.sin(2 * angle)) / normalizedPeak;
-  assert.ok(Math.abs(sampleCatRigPose(0.8).tailSegmentDeg[0] - expected) < 1e-6);
-  assert.notDeepEqual(sampleCatRigPose(1).tailSegmentDeg, sampleCatRigPose(1, 1).tailSegmentDeg);
-  for (let i = 0; i <= 2000; i++) {
-    const t = i / 40;
-    const u = (1 - Math.cos(2 * Math.PI * t / 3.8)) / 2;
-    for (const factor of [-1, 0.5, 1, 2]) {
-      const pose = sampleCatRigPose(t, factor);
-      assert.equal(pose.breathScaleX, 1 - 0.004 * u);
-      assert.equal(pose.breathScaleY, 1 + 0.014 * u);
-      const pace = 1 - 0.2 * Math.min(1, Math.max(0, factor));
-      assert.deepEqual(pose.tailSegmentDeg, sampleCatRigPose(t * pace).tailSegmentDeg);
-      let sum = 0;
-      for (const angle of pose.tailSegmentDeg) {
-        sum += angle;
-        assert.ok(Math.abs(angle) <= 10 && Math.abs(sum) <= 10);
-      }
-    }
   }
 });

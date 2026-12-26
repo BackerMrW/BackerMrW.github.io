@@ -3,6 +3,13 @@
   --radius: 14px;
   --page: 1080px;
   --nav-height: 64px;
+  /* 天文页首屏照片的高度，首页的抬头过渡也按它落位 */
+  --photo-height: clamp(540px, 60vw, 820px);
   --sans: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   --display: 'Literata', Georgia, serif;
+}
+@media (max-width: 680px) {
+  :root {
+    --photo-height: 600px;
+  }
 }

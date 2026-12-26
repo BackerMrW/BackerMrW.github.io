@@ -97,11 +97,40 @@ test('没有占位文字', () => {
     assert.doesNotMatch(readFileSync(f, 'utf8'), /敬请期待|待补充|lorem|TODO/i, f);
 });
 
+/** 脚本连同它静态引入的分块；动态 import 的不算 */
+const withStaticImports = (file, seen = new Set()) => {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  const code = readFileSync(join(DIST_CLIENT, '_astro', file), 'utf8');
+  for (const [, dep] of code.matchAll(/(?:^|[;}\n])\s*(?:import|export)\s*(?:[\w*{}$,\s]+from\s*)?["']\.\/([^"']+\.js)["']/g)) withStaticImports(dep, seen);
+  return seen;
+};
+const gzipOf = (files) => gzipSync(files.map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8')).join('\n')).length;
+
+test('小猫和抬头过渡单独成块、按需加载，各不超过 5 KB', () => {
+  const scripts = readdirSync(join(DIST_CLIENT, '_astro')).filter((f) => f.endsWith('.js'));
+  const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
+  const first = withStaticImports(home.match(/src="\/_astro\/([^"]+\.js)"/)[1]);
+  for (const name of ['meadow-cat', 'sky-flight']) {
+    const file = scripts.find((f) => f.startsWith(name));
+    assert.ok(file, name);
+    assert.ok(!first.has(file), `${name} 不应进首包`);
+    const size = gzipOf([...withStaticImports(file)].filter((f) => !first.has(f)));
+    assert.ok(size <= 5 * 1024, `${name}: ${size} 字节`);
+  }
+});
+
+test('活动星系核示意只在天文页有入口', () => {
+  assert.doesNotMatch(readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8'), /href="\/agn\//);
+  assert.match(readFileSync(join(DIST_CLIENT, 'astro', 'index.html'), 'utf8'), /href="\/agn\/"/);
+});
+
 test('首页与 /astro/ 脚本压缩后各自不超过 15 KB', () => {
   for (const [label, rel] of [['/', 'index.html'], ['/astro/', join('astro', 'index.html')]]) {
     const html = readFileSync(join(DIST_CLIENT, rel), 'utf8');
     const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
-    const files = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => readFileSync(join(DIST_CLIENT, m[1]), 'utf8'));
+    const names = new Set([...html.matchAll(/<script[^>]*src="\/_astro\/([^"]+)"/g)].flatMap((m) => [...withStaticImports(m[1])]));
+    const files = [...names].map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8'));
     const size = gzipSync([inline, ...files].join('\n')).length;
     assert.ok(size > 0 && size <= 15 * 1024, `${label}: ${size} 字节`);
   }

@@ -275,7 +275,7 @@ export interface TextRegion {
 export const TITLE_REGION: TextRegion = { x0: 40, y0: 60, x1: 500, y1: 250 };
 
 /** 月亮按真实月龄落后于太阳：满月整夜可见，上弦月上半夜西沉，新月不出现 */
-export function moonState(minutesOfDay: number, moonAge: number, text: TextRegion = TITLE_REGION): MoonState {
+export function moonState(minutesOfDay: number, moonAge: number, text: TextRegion = TITLE_REGION, viewTop = 0): MoonState {
   const phase = normalize(moonAge * 1440) / 1440;
   const u = (normalize(minutesOfDay - phase * 1440) - 360) / 720;
   const lit = (1 - Math.cos(2 * Math.PI * phase)) / 2;
@@ -283,7 +283,8 @@ export function moonState(minutesOfDay: number, moonAge: number, text: TextRegio
   const beside = text.x1 <= 880;
   const from = beside ? Math.max(560, text.x1 + 50) : 585;
   const to = beside ? 1250 : 865;
-  const peak = beside ? 106 : Math.min(385, Math.max(290, text.y1 + 34));
+  // 宽屏会裁掉一截天空（viewTop），最高点也要整个留在画面里
+  const peak = Math.max(viewTop + 36, beside ? 106 : Math.min(385, Math.max(290, text.y1 + 34)));
   const foot = beside ? 446 : 440;
   return {
     visible: u > -0.03 && u < 1.03 && lit > 0.02,
@@ -396,7 +397,7 @@ export function sampleSkyAtmosphere(
     starAlpha, cloudTop: hex(6), cloudBase: hex(7), cloudAlpha,
     groundMultiply: hex(8), groundGlow,
     cottageWarmLift: nightFactor, windowGlow, catRimGlow: windowGlow * nightFactor, nightFactor,
-    heroFadeMid: hex(9), heroFadeStartPct: 78 - 4 * nightFactor, heroFadeMidPct: 93 - 2 * nightFactor,
+    heroFadeMid: hex(9), heroFadeStartPct: 84 - 3 * nightFactor, heroFadeMidPct: 96 - nightFactor,
   };
   const { x0, x1, y0, y1 } = text;
   const light = { atmo: base as unknown as SkyAtmosphere };

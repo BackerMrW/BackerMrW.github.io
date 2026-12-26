@@ -1,39 +1,16 @@
 ---
 import { getCollection } from 'astro:content';
-import { getImage } from 'astro:assets';
 import { site } from '../config/site';
 import { formatExposure } from '../scripts/format';
-import wide from '../assets/photos/m31.jpg';
-import portrait from '../assets/photos/m31-portrait.jpg';
+import M31Picture from '../components/M31Picture.astro';
 
 const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')!.data;
-const set = (src: ImageMetadata, format: string, widths: number[], quality: number) =>
-  getImage({ src, format, widths, quality, sizes: '100vw' });
-const [wideAvif, wideWebp, tallAvif, tallWebp] = await Promise.all([
-  set(wide, 'avif', [1000, 1600, 2400], 50),
-  set(wide, 'webp', [1000, 1600, 2400], 70),
-  set(portrait, 'avif', [600, 840, 1100], 48),
-  set(portrait, 'webp', [600, 840, 1100], 68),
-]);
-const phone = '(max-width: 680px)';
 ---
 
 <div class="hero">
-  <picture>
-    <source media={phone} type="image/avif" srcset={tallAvif.srcSet.attribute} sizes="100vw" />
-    <source media={phone} type="image/webp" srcset={tallWebp.srcSet.attribute} sizes="100vw" />
-    <source type="image/avif" srcset={wideAvif.srcSet.attribute} sizes="100vw" />
-    <img
-      src={wideWebp.src}
-      srcset={wideWebp.srcSet.attribute}
-      sizes="100vw"
-      width={wide.width}
-      height={wide.height}
-      alt="仙女座星系 M31：明亮的暖白色核心，盘面与尘埃带斜跨画面，周围布满恒星"
-      fetchpriority="high"
-      decoding="async"
-    />
-  </picture>
+  <div class="photo">
+    <M31Picture alt="仙女座星系 M31：明亮的暖白色核心，盘面与尘埃带斜跨画面，周围布满恒星" eager />
+  </div>
   <div class="wrap">
     <div>
       <h1>{site.name}</h1>
@@ -49,24 +26,13 @@ const phone = '(max-width: 680px)';
 <style>
   .hero {
     position: relative;
-    height: clamp(540px, 60vw, 820px);
-    margin-top: calc(-1 * var(--nav-height));
+    height: var(--photo-height);
     overflow: clip;
   }
-  picture,
-  img {
+  .photo {
     position: absolute;
     inset: 0;
-    width: 100%;
-    height: 100%;
-  }
-  picture {
     z-index: -1;
-  }
-  img {
-    object-fit: cover;
-    object-position: 51% 46%;
-    mask-image: linear-gradient(#000 72%, transparent);
   }
   .wrap {
     display: flex;
@@ -110,12 +76,6 @@ const phone = '(max-width: 680px)';
     white-space: nowrap;
   }
   @media (max-width: 680px) {
-    .hero {
-      height: 600px;
-    }
-    img {
-      object-position: 50% 40%;
-    }
     .wrap {
       flex-direction: column;
       align-items: flex-start;

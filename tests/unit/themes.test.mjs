@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  THEMES, SATELLITES, HUB_HERO, activeThemes, activeSatellites, cardThemes, skyTheme, accountEntries, isGatedPath,
+  THEMES, SATELLITES, HUB_HERO, activeThemes, activeSatellites, cardThemes, skyTheme, standaloneSatellites, accountEntries, isGatedPath,
 } from '../../src/config/themes.ts';
 
 test('主页首屏与主题、交互示意分组', () => {
@@ -9,7 +9,7 @@ test('主页首屏与主题、交互示意分组', () => {
     title: 'BackerMrW',
     lede: '研究活动星系核与耀变体，也拍深空、写开源工具。',
     video: null,
-    toggleLabel: { pause: '暂停微风', resume: '恢复微风' },
+    toggleLabel: { pause: '暂停动态', resume: '恢复动态' },
     footerNote: '本站不设追踪',
   });
   assert.deepEqual(activeThemes(), THEMES);
@@ -21,10 +21,12 @@ test('主页首屏与主题、交互示意分组', () => {
   assert.equal(skyTheme().skyHint, '点一下天空，进入天文');
   assert.deepEqual(cardThemes(), []);
   assert.equal(SATELLITES[0].cta, '打开示意');
+  // 活动星系核示意属于天文，只从天文页进入
+  assert.equal(SATELLITES[0].parent, 'astro');
+  assert.deepEqual(standaloneSatellites(), []);
   assert.deepEqual(accountEntries(), [
-    { id: 'home', href: '/', title: '主页', description: '按主题浏览全站内容', coverKey: 'hub' },
+    { id: 'home', href: '/', title: '主页', description: '草地首页，天空随时间变化', coverKey: 'hub' },
     { id: 'astro', href: '/astro/', title: '天文', description: '研究、深空摄影与开源工具', coverKey: 'astro' },
-    { id: 'agn', href: '/agn/', title: '活动星系核示意', description: '拖动视角，查看吸积盘、尘埃环与喷流', coverKey: 'agn' },
   ]);
 });
 
@@ -39,6 +41,17 @@ test('关闭入口时同步隐藏，静态路径仍受保护', () => {
     } finally {
       item.enabled = enabled;
     }
+  }
+});
+
+test('不属于任何主题的示意仍会单独列出', () => {
+  const extra = { ...SATELLITES[0], id: 'other', path: '/other/', parent: undefined };
+  SATELLITES.push(extra);
+  try {
+    assert.deepEqual(standaloneSatellites(), [extra]);
+    assert.ok(accountEntries().some(({ id }) => id === 'other'));
+  } finally {
+    SATELLITES.pop();
   }
 });
 

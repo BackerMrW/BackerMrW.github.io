@@ -4,7 +4,7 @@
 
 - `/`：框架主页（暖纸风格，汇总各主题入口）
 - `/astro/`：天文主题（研究、深空摄影、开源工具）
-- `/agn/`：活动星系核交互示意（独立 WebGL 文档）
+- `/agn/`：活动星系核交互示意（独立 WebGL 文档，属于天文，从 `/astro/` 的「研究」进入）
 - `/auth/*`、`/account`、`/admin`：登录与账户管理（保持深色星空风格）
 
 ## 本地运行
@@ -40,8 +40,10 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 
 ## 替换主页首屏底图、分层素材或循环视频
 
-- **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、4 分件猫咪），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-rig.webp`）。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。
-- **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，页脚「暂停微风」按钮同步控制播放与暂停。
+- **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、会动的小猫），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-rig.webp`）。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。
+- **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，页脚「暂停动态」按钮同步控制播放与暂停。
+- **小猫**：姿势、动作节奏和各部件在图集里的位置都在 `src/config/cat-rig.ts`（纯函数，单元测试直接核对），绘制与逗猫互动在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置（`CAT_ATLAS.base`）或换图集后要重新合成底图，否则动态画面接管时会跳一下。
+- **交互示意归属**：`SATELLITES` 里填了 `parent` 的示意只从所属主题页进入；不填则会单独列在主页和账户页。
 
 ## 首屏天空
 
@@ -50,6 +52,8 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 夜空里的星按真实位置画，数据来自 [Yale Bright Star Catalogue 第 5 版](http://tdc-www.harvard.edu/catalogs/bsc5.html)，由 `scripts/build-star-catalog.mjs` 压成 `src/config/star-catalog.ts`，天黑时才下载。月相是真实的，太阳和月亮在画面里的路径为构图而定。
 
 点击天空的范围由 `src/config/meadow-scene.ts` 的 `SKY_OUTLINE` 决定；换了中景图要同步更新，单元测试会核对它和图片的轮廓。
+
+点天空后的抬头过渡在 `src/scripts/sky-flight.ts`：首屏画完、浏览器空闲时才下载；鼠标停在天空、聚焦或按下时才预取天文页和 M31。终点画面与 `/astro/` 首屏共用 `M31Picture.astro`、`starfield-draw.ts` 和 `--photo-height`，改天文页首屏时一起改这些，浏览器测试会核对两边误差不超过 1 像素。暂停、减少动态、新标签页打开时都是普通跳转。
 
 ## 登录门槛
 

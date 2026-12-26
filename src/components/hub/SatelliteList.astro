@@ -1,8 +1,9 @@
 ---
 import { HUB_COVERS } from '../../config/covers';
-import { activeSatellites } from '../../config/themes';
+import { standaloneSatellites } from '../../config/themes';
 
-const satellites = activeSatellites();
+// 属于某个主题的示意只在那个主题页里出现
+const satellites = standaloneSatellites();
 ---
 
 {
@@ -18,7 +19,7 @@ const satellites = activeSatellites();
                   <img src={cover.src} width={cover.width} height={cover.height} alt="" loading="lazy" decoding="async" />
                 </div>
                 <div class="sat-info">
-                  <span class="sat-meta">天文 · 交互示意</span>
+                  <span class="sat-meta">交互示意</span>
                   <strong>{s.title}</strong>
                   <span class="sat-desc">{s.description}</span>
                 </div>

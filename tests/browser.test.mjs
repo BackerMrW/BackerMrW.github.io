@@ -18,7 +18,9 @@ before(async () => {
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     const found = existsSync(file);
     if (!found) file = join(DIST_CLIENT, '404.html');
-    res.writeHead(found ? 200 : 404, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-length': statSync(file).size });
+    const headers = { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-length': statSync(file).size };
+    if (extname(file) === '.html') headers['cache-control'] = 'private, no-store'; // 和线上一致
+    res.writeHead(found ? 200 : 404, headers);
     createReadStream(file).pipe(res);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -73,10 +75,8 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     );
     assert.equal(await page.locator('.topic-card').count(), 0, '天文不再单独列卡片');
     assert.equal(await page.locator('#sky-link').getAttribute('href'), '/astro/');
-    assert.deepEqual(
-      await page.locator('.hub-satellites a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
-      ['/agn/'],
-    );
+    assert.equal(await page.locator('a[href="/agn/"]').count(), 0, '活动星系核示意归入天文页');
+    assert.equal(await page.locator('main h1').count(), 1);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -85,6 +85,10 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     test(`${width}×${height}：无横向滚动、胶囊导航与标题无重叠且零控制台错误`, async () => {
       const { context, page, errors } = await open('/', { viewport: { width, height } });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      // 首屏撑满整屏，页脚紧跟其后，中间不留空档
+      const fit = await page.evaluate(() => ({ gap: document.querySelector('.hub-footer').getBoundingClientRect().top - document.getElementById('meadow-hero').getBoundingClientRect().bottom, page: document.documentElement.scrollHeight - innerHeight }));
+      assert.ok(Math.abs(fit.gap) <= 1, `空档 ${fit.gap}`);
+      if (height >= 640) assert.ok(fit.page <= 1, `多出 ${fit.page}px`);
       const navBox = await page.locator('.hub-nav').boundingBox();
       const copyBox = await page.locator('.hero-copy').boundingBox();
       assert.ok(navBox && copyBox, '导航或标题边界框缺失');
@@ -122,7 +126,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('Canvas2D 淡入接管成功，微风开关可暂停定格、resize 不崩溃、恢复并跨刷新记忆', async () => {
+  test('Canvas2D 淡入接管成功，动态开关可暂停定格、resize 不崩溃、恢复并跨刷新记忆', async () => {
     const { context, page, errors } = await open('/');
     const canvas = page.locator('#meadow-canvas');
     const poster = page.locator('#meadow-poster');
@@ -132,15 +136,15 @@ describe('框架主页 /', { concurrency: 4 }, () => {
 
     assert.equal(await canvas.getAttribute('aria-hidden'), 'true');
     assert.equal(await poster.getAttribute('aria-hidden'), 'true');
-    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.equal((await toggle.innerText()).trim(), '暂停动态');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
-    assert.equal(await toggle.getAttribute('aria-label'), '暂停背景微风动画');
+    assert.equal(await toggle.getAttribute('aria-label'), '暂停首页动态画面');
 
-    // 点击暂停微风：定格当前帧，且 resize 后不崩溃
+    // 点击暂停：定格当前帧，且 resize 后不崩溃
     await toggle.click();
-    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal((await toggle.innerText()).trim(), '恢复动态');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-    assert.equal(await toggle.getAttribute('aria-label'), '恢复背景微风动画');
+    assert.equal(await toggle.getAttribute('aria-label'), '恢复首页动态画面');
 
     const frozen1 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
     await page.waitForTimeout(300);
@@ -158,16 +162,16 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     // 跨刷新记忆暂停状态
     await page.reload({ waitUntil: 'networkidle' });
     await toggle.waitFor({ state: 'visible' });
-    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal((await toggle.innerText()).trim(), '恢复动态');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-    assert.equal(await toggle.getAttribute('aria-label'), '恢复背景微风动画');
+    assert.equal(await toggle.getAttribute('aria-label'), '恢复首页动态画面');
 
-    // 再次点击恢复微风：淡入接管并恢复动态
+    // 再次点击恢复：淡入接管并恢复动态
     await toggle.click();
     await page.waitForSelector('#meadow-canvas.is-ready');
-    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.equal((await toggle.innerText()).trim(), '暂停动态');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
-    assert.equal(await toggle.getAttribute('aria-label'), '暂停背景微风动画');
+    assert.equal(await toggle.getAttribute('aria-label'), '暂停首页动态画面');
 
     assert.deepEqual(errors, []);
     await context.close();
@@ -186,9 +190,9 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await toggle.waitFor({ state: 'visible' });
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'day');
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'day');
-    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal((await toggle.innerText()).trim(), '恢复动态');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-    assert.equal(await toggle.getAttribute('aria-label'), '恢复背景微风动画');
+    assert.equal(await toggle.getAttribute('aria-label'), '恢复首页动态画面');
     assert.equal(
       await page.locator('#meadow-canvas').evaluate((el) => el.classList.contains('is-ready')),
       false,
@@ -204,7 +208,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('prefers-reduced-motion: reduce 策略 A：白昼窗外（?skyTime=23:00）渲染单帧静态夜景且无持续 rAF，微风开关可恢复动态', async () => {
+  test('prefers-reduced-motion: reduce 策略 A：白昼窗外（?skyTime=23:00）渲染单帧静态夜景且无持续 rAF，动态开关可恢复动态', async () => {
     const { context, page, requests, errors } = await open('/?skyTime=23:00', {
       reducedMotion: 'reduce',
     });
@@ -214,7 +218,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
 
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'night');
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'night');
-    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal((await toggle.innerText()).trim(), '恢复动态');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
     for (const token of ['midground-desktop', 'clouds', 'flora-atlas', 'cat-rig']) {
       assert.ok(
@@ -228,9 +232,9 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     const frame2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
     assert.equal(frame2, frame1, 'reduce 窗外模式渲染 1 帧静态夜景后不应有持续 rAF 推进');
 
-    // 点击微风开关可恢复动态
+    // 点击动态开关可恢复动态
     await toggle.click();
-    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.equal((await toggle.innerText()).trim(), '暂停动态');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
 
     assert.deepEqual(errors, []);
@@ -323,7 +327,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
         const scale = Math.max(hero.width / 1344, hero.height / 756);
         const at = (x, y) => {
           const px = hero.left + (hero.width - 1344 * scale) * (narrow ? 0.62 : 0.5) + x * scale;
-          const py = hero.top + (hero.height - 756 * scale) * 0.36 + y * scale;
+          const py = hero.top + (hero.height - 756 * scale) * (innerWidth / innerHeight >= 9 / 5 ? 0.7 : 0.36) + y * scale;
           return document.elementFromPoint(px, py)?.closest('a')?.id ?? '';
         };
         const h1 = document.querySelector('.hero-copy h1').getBoundingClientRect();
@@ -345,27 +349,368 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     });
   }
 
-  test('点天空转场进入 /astro/，返回后首页复原；键盘与减少动态同样可用', async () => {
-    const { context, page, errors } = await open('/?skyTime=18:30');
+  const FLYING = () => document.documentElement.classList.contains('is-looking-up');
+  /** 等首屏接管、过渡代码也下载好 */
+  const readyToFly = async (page) => {
     await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.includes('sky-flight')));
+  };
+
+  test('点天空抬头进入 /astro/：没碰天空前不取 M31，返回后首页复原；键盘同样可用', async () => {
+    const { context, page, errors, requests } = await open('/?skyTime=18:30');
+    await readyToFly(page);
+    assert.equal(requests.some((u) => /\/m31/.test(u)), false, '没有进入意图时不应请求 M31');
     await page.mouse.click(700, 200);
-    await page.waitForFunction(() => document.documentElement.classList.contains('is-looking-up'));
+    await page.waitForFunction(FLYING);
     await page.waitForURL('**/astro/');
+    assert.equal(await page.evaluate(() => 'fromSky' in document.documentElement.dataset), true, '到达后文字淡入');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('backermrw:from-sky')), null, '标记只用一次');
+    await page.reload();
+    assert.equal(await page.evaluate(() => 'fromSky' in document.documentElement.dataset), false);
     await page.goBack();
     await page.waitForSelector('#meadow-canvas.is-ready');
-    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('is-looking-up')), false);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.body, '::after').opacity), '0');
+    await page.waitForFunction(() => !document.querySelector('.sky-flight'));
+    assert.equal(await page.evaluate(FLYING), false);
+    assert.equal(await page.evaluate(() => document.querySelector('.hub-page').getBoundingClientRect().top), 0);
     await page.locator('#sky-link').focus();
-    assert.match(await page.locator('#sky-link').getAttribute('aria-label'), /进入天文/);
+    assert.equal(await page.locator('#sky-link').getAttribute('aria-label'), '进入天文');
     await page.keyboard.press('Enter');
     await page.waitForURL('**/astro/');
     assert.deepEqual(errors, []);
     await context.close();
+  });
 
-    const calm = await open('/?skyTime=12:30', { reducedMotion: 'reduce' });
-    await calm.page.mouse.click(700, 200);
-    await calm.page.waitForURL('**/astro/');
-    await calm.context.close();
+  for (const [width, height, skyTime] of [[1440, 900, '12:30'], [1920, 1080, '22:00'], [390, 844, '18:30'], [844, 390, '12:30']]) {
+    test(`${width}×${height}：抬头终帧的 M31 和天文页首帧位置、大小、图片文件都一致`, async () => {
+      const { context, page, errors } = await open('/?skyTime=' + skyTime, {
+        viewport: { width, height },
+        init: () => {
+          HTMLScriptElement.supports = () => false; // 不预取，否则瞬间换页，停不到终帧
+          window.readPhoto = (selector) => {
+            const img = document.querySelector(selector);
+            const r = img.getBoundingClientRect();
+            return { box: [r.x, r.y, r.width, r.height], src: img.currentSrc };
+          };
+          // 换页挂起时外面读不了页面，由页面自己记下提示出现那一刻的照片位置
+          setInterval(() => {
+            const tip = document.querySelector('.flight-status')?.textContent;
+            if (tip) sessionStorage.setItem('last', JSON.stringify({ tip, ...window.readPhoto('.flight-photo img') }));
+          }, 50);
+        },
+      });
+      await readyToFly(page);
+      await page.route('**/astro/', async (route) => {
+        await new Promise((done) => setTimeout(done, 1800));
+        await route.continue();
+      });
+      await page.mouse.click(width * 0.5, height * 0.3);
+      await page.waitForURL('**/astro/');
+      await page.waitForFunction(() => document.querySelector('.hero img').complete);
+      const [last, first] = await page.evaluate(() => [JSON.parse(sessionStorage.getItem('last')), window.readPhoto('.hero img')]);
+      assert.equal(last.tip, '正在打开天文…');
+      last.box.forEach((v, k) => assert.ok(Math.abs(v - first.box[k]) <= 1, JSON.stringify({ last, first })));
+      assert.equal(last.src, first.src);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('抬头途中：连点不提前跳，Esc 取消并复原，之后再点一下立即过去', async () => {
+    const { context, page, errors } = await open('/?skyTime=12:30');
+    await readyToFly(page);
+    await page.evaluate(() => { // 连点两下在同一刻发生，不受机器快慢影响
+      const link = document.getElementById('sky-link');
+      new MutationObserver((_, watch) => {
+        if (!document.querySelector('.sky-flight') || !document.documentElement.classList.contains('is-looking-up')) return;
+        watch.disconnect();
+        document.getAnimations().forEach((a) => a.effect.target?.matches('.hub-page, .flight-layer, .flight-photo') && a.pause());
+        link.click();
+      }).observe(document.documentElement, { attributes: true });
+      link.click();
+    });
+    await page.waitForFunction(FLYING);
+    await page.waitForTimeout(300);
+    assert.equal(new URL(page.url()).pathname, '/', '250 毫秒内的第二下不算数');
+    assert.equal(await page.locator('.sky-flight').count(), 1);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.sky-flight'));
+    assert.equal(await page.evaluate(FLYING), false);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hub-page')).transform), 'none');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('backermrw:from-sky')), null);
+
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(FLYING);
+    await page.evaluate(() => document.getAnimations().forEach((a) => a.pause())); // 定住动画：能过去只能是因为又点了一下
+    await page.waitForTimeout(300);
+    await page.mouse.click(500, 300);
+    await page.waitForURL('**/astro/');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('暂停、减少动态、按住修饰键时，点天空是普通跳转', async () => {
+    const noFlight = () => {
+      window.flew = false;
+      addEventListener('DOMContentLoaded', () => new MutationObserver(() => { if (document.querySelector('.sky-flight')) sessionStorage.setItem('flew', '1'); }).observe(document.body, { childList: true }));
+    };
+    const cases = [
+      ['减少动态', { reducedMotion: 'reduce', init: noFlight }, async () => {}],
+      ['暂停', { init: noFlight }, (page) => page.locator('#breeze-toggle').click()],
+    ];
+    await Promise.all(cases.map(async ([name, options, before]) => {
+      const { context, page } = await open('/?skyTime=12:30', options);
+      if (!options.reducedMotion) await readyToFly(page);
+      await before(page);
+      await page.mouse.click(700, 200);
+      await page.waitForURL('**/astro/');
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('flew')), null, name);
+      await context.close();
+    }));
+    const { context, page } = await open('/?skyTime=12:30');
+    await readyToFly(page);
+    const [tab] = await Promise.all([context.waitForEvent('page'), page.mouse.move(700, 200).then(() => page.keyboard.down('Control')).then(() => page.mouse.click(700, 200))]);
+    await tab.waitForURL('**/astro/');
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.equal(await page.evaluate(FLYING), false);
+    await context.close();
+  });
+
+  test('系统要求减少动态时，手动恢复了首页动态也不做整屏移动', async () => {
+    const { context, page } = await open('/?skyTime=12:30', { reducedMotion: 'reduce' });
+    await page.locator('#breeze-toggle').click();
+    await readyToFly(page);
+    await page.evaluate(() => new MutationObserver(() => sessionStorage.setItem('flew', '1')).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }));
+    await page.mouse.click(700, 200);
+    await page.waitForURL('**/astro/');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('flew')), null);
+    await context.close();
+  });
+
+  for (const [name, change] of [
+    ['旋转屏幕', (page) => page.setViewportSize({ width: 390, height: 844 })],
+    ['打开减少动态', (page) => page.emulateMedia({ reducedMotion: 'reduce' })],
+  ]) {
+    test(`抬头途中${name}：不再播放，直接到天文页`, async () => {
+      const { context, page, errors } = await open('/?skyTime=12:30', { viewport: { width: 844, height: 390 } });
+      await readyToFly(page);
+      await page.mouse.click(420, 60);
+      await page.waitForFunction(FLYING);
+      await page.evaluate(() => document.getAnimations().forEach((a) => a.pause())); // 定住动画：能过去只能是因为这次变化
+      await change(page);
+      await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('过渡代码还没到时按 Esc 也能取消；等代码的时间算在“连点”里', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    let release;
+    const arrived = new Promise((done) => (release = done));
+    await page.route(/sky-flight/, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    await page.goto(base + '/?skyTime=12:30');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.evaluate(() => {
+      document.getElementById('sky-link').click();
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    await page.waitForTimeout(500); // 没取消的话 150 毫秒后就跳走了
+    assert.equal(new URL(page.url()).pathname, '/');
+    release();
+    await readyToFly(page);
+    assert.equal(await page.evaluate(FLYING), false);
+
+    await page.evaluate(() => {
+      const link = document.getElementById('sky-link');
+      new MutationObserver((_, watch) => {
+        if (!document.documentElement.classList.contains('is-looking-up')) return;
+        watch.disconnect();
+        document.getAnimations().forEach((a) => a.pause()); // 定住动画：能过去只能是因为第二下
+        link.click();
+      }).observe(document.documentElement, { attributes: true });
+      link.click();
+      const end = performance.now() + 260;
+      while (performance.now() < end);
+    });
+    await page.waitForURL('**/astro/', { timeout: 5000 });
+    await context.close();
+  });
+
+  test('照片来得晚、浏览器又忙时，等它完全显现再换页', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      addEventListener('beforeunload', () => {
+        const photo = document.querySelector('.flight-photo');
+        if (photo) sessionStorage.setItem('opacity', getComputedStyle(photo).opacity);
+      });
+      const real = window.setTimeout;
+      window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 400 ? 8000 : ms, ...rest); // 慢机器上也等得到照片
+      new MutationObserver((_, watch) => {
+        if (!document.querySelector('.flight-photo.is-ready')) return;
+        watch.disconnect();
+        const end = performance.now() + 150;
+        while (performance.now() < end);
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
+    // 点击前就开始下载，移动结束以后才到
+    let release;
+    const arrived = new Promise((done) => (release = done));
+    await page.route(/\/m31/, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    await page.goto(base + '/?skyTime=12:30');
+    await readyToFly(page);
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(() => (window.moves ??= document.getAnimations().filter((a) => a.effect.target?.matches('.flight-layer'))).some((a) => a.playState === 'finished'));
+    release();
+    await page.waitForURL('**/astro/');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('opacity')), '1');
+    await context.close();
+  });
+
+  test('换页没有发生时：再点一下重试；一直没发生就把首页还回来', async () => {
+    const { context, page, errors } = await open('/?skyTime=12:30', {
+      init: () => {
+        HTMLScriptElement.supports = () => false;
+        const real = window.setTimeout;
+        window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 10000 ? 2500 : ms, ...rest); // 不必真等十秒
+      },
+    });
+    await readyToFly(page);
+    let blocked = 1;
+    await page.route('**/astro/', (route) => (blocked-- > 0 ? route.fulfill({ status: 204 }) : route.continue()));
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(() => document.querySelector('.flight-status')?.textContent);
+    await page.mouse.click(600, 300);
+    await page.waitForURL('**/astro/');
+
+    await page.goto(base + '/?skyTime=12:30');
+    await readyToFly(page);
+    blocked = 1;
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(FLYING);
+    await page.waitForFunction(() => !document.querySelector('.sky-flight'));
+    assert.equal(await page.evaluate(FLYING), false);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hub-page')).transform), 'none');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('backermrw:from-sky')), null);
+
+    // 页面只是来得太晚：首页还回去以后不能再突然跳走
+    await page.unroute('**/astro/');
+    await page.route('**/astro/', async (route) => {
+      await new Promise((done) => setTimeout(done, 5500));
+      await route.continue().catch(() => {});
+    });
+    await page.mouse.click(700, 200);
+    await page.waitForTimeout(7500);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.equal(await page.locator('.sky-flight').count(), 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('浏览器把首页整页存着、按返回直接取出时，也完全复原并能再次进入', async () => {
+    // Playwright 默认关掉这个功能，单独开一个浏览器
+    const cached = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', ignoreDefaultArgs: ['--disable-back-forward-cache'] });
+    try {
+      const page = await (await cached.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(base + '/?skyTime=12:30');
+      await readyToFly(page);
+      await page.evaluate(() => addEventListener('pageshow', (e) => { window.restored = e.persisted; }));
+      await page.mouse.click(700, 200);
+      await page.waitForURL('**/astro/');
+      await page.goBack({ waitUntil: 'commit' });
+      await page.waitForFunction(() => window.restored === true);
+      await page.waitForFunction(() => !document.querySelector('.sky-flight'));
+      assert.equal(await page.evaluate(FLYING), false);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hub-page')).transform), 'none');
+      await page.mouse.click(700, 200);
+      await page.waitForFunction(FLYING);
+      await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
+    } finally {
+      await cached.close();
+    }
+  });
+
+  for (const [name, pattern] of [['过渡代码', /sky-flight/], ['M31 照片', /\/m31/]]) {
+    test(`${name}加载失败时，点天空照样到天文页`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.route(pattern, (route) => route.abort());
+      await page.goto(base + '/?skyTime=12:30');
+      await page.waitForSelector('#meadow-canvas.is-ready');
+      await page.mouse.click(700, 200);
+      await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('点小猫会动但不跳转；暂停后点它没有反应', async () => {
+    const { context, page, errors } = await open('/?skyTime=12:30');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    const cat = await page.evaluate(() => {
+      const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+      const k = Math.max(hero.width / 1344, hero.height / 756);
+      const fy = innerWidth / innerHeight >= 9 / 5 ? 0.7 : 0.36;
+      return { x: hero.left + (hero.width - 1344 * k) / 2 + 822 * k, y: hero.top + (hero.height - 756 * k) * fy + 530 * k, k };
+    });
+    // 眼睛一带：背对时是橘色后脑勺，回头后出现深色瞳孔
+    const darkest = () => page.evaluate(({ k }) => {
+      const c = document.getElementById('meadow-canvas');
+      const s = c.width / c.getBoundingClientRect().width;
+      const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+      const fy = innerWidth / innerHeight >= 9 / 5 ? 0.7 : 0.36;
+      const x = (hero.width - 1344 * k) / 2 + 811 * k, y = (hero.height - 756 * k) * fy + 505 * k;
+      const copy = document.createElement('canvas');
+      copy.width = Math.round(16 * k * s);
+      copy.height = Math.round(12 * k * s);
+      const g = copy.getContext('2d');
+      g.drawImage(c, x * s, y * s, copy.width, copy.height, 0, 0, copy.width, copy.height);
+      const d = g.getImageData(0, 0, copy.width, copy.height).data;
+      let min = 999;
+      for (let i = 0; i < d.length; i += 4) min = Math.min(min, d[i] + d[i + 1] + d[i + 2]);
+      return min;
+    }, cat);
+    const calm = await darkest();
+    await page.mouse.click(cat.x, cat.y);
+    let faced = 999;
+    for (let i = 0; i < 40 && faced > calm - 60; i++) {
+      await page.waitForTimeout(50);
+      faced = Math.min(faced, await darkest());
+    }
+    assert.ok(faced <= calm - 60, `点击后没有回头: ${calm} → ${faced}`);
+    assert.equal(new URL(page.url()).pathname, '/');
+    await page.locator('#breeze-toggle').click();
+    const still = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+    await page.mouse.click(cat.x, cat.y);
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL()), still);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('旧链接 /#research 直接到天文页的研究一节，不在历史里留下首页', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    await page.goto(base + '/astro/');
+    await page.goto(base + '/#research');
+    await page.waitForURL('**/astro/#research');
+    await page.waitForFunction(() => Math.abs(document.getElementById('research').getBoundingClientRect().top - 80) < 4);
+    await page.goBack();
+    await page.waitForFunction(() => location.hash === '');
+    assert.equal(new URL(page.url()).pathname, '/astro/');
+    await context.close();
   });
 
   test('按访问者当地时间取天色：北京冬至 17:30 已入夜，夏至 17:30 还是白天', async () => {
@@ -386,7 +731,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     }
   });
 
-  test('刚打开就暂停微风，天空停在此刻，不停在一个多小时前', async () => {
+  test('刚打开就暂停，天空停在此刻，不停在一个多小时前', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, timezoneId: 'Asia/Shanghai' });
     const page = await context.newPage();
     await page.clock.install({ time: new Date('2026-12-22T17:45:00+08:00') });
@@ -398,9 +743,9 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('禁用 JS 时底图与主题、示意入口完整可见，无失效开关', async () => {
+  test('禁用 JS 时底图与主题入口完整可见，无失效开关', async () => {
     const { context, page } = await open('/', { javaScriptEnabled: false });
-    for (const text of ['BackerMrW', '研究活动星系核与耀变体', '进入天文', '活动星系核示意', '本站不设追踪']) {
+    for (const text of ['BackerMrW', '研究活动星系核与耀变体', '进入天文', '本站不设追踪']) {
       assert.ok(await page.getByText(text).first().isVisible(), text);
     }
     assert.ok(await page.locator('#meadow-poster').evaluate((img) => img.naturalWidth > 0));
@@ -1102,8 +1447,8 @@ describe('其他页面', () => {
     await context.close();
   });
 
-  for (const failedLayer of ['clouds', 'cat-rig']) {
-    test(`/ 分层纹理 ${failedLayer} 加载失败时静默移除画布、隐藏微风按钮、保留静图且不重试`, async () => {
+  for (const failedLayer of ['clouds', 'cat-rig', 'meadow-cat']) {
+    test(`/ 分层纹理 ${failedLayer} 加载失败时静默移除画布、隐藏动态开关、保留静图且不重试`, async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       const page = await context.newPage();
       const pageErrors = [];
