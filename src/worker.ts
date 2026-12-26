@@ -7,6 +7,15 @@ import { getEnv } from './server/platform/env.ts';
 
 type Handle = typeof handle;
 
+/** 构建文件原样转发；404 不许缓存，否则部署中晚到的文件会被访客的浏览器记成一年都找不到 */
+async function buildAsset(request: Request): Promise<Response> {
+  const asset = await getEnv().ASSETS.fetch(request);
+  if (asset.status !== 404) return asset;
+  const missing = new Response(asset.body, asset);
+  missing.headers.set('Cache-Control', 'no-store');
+  return missing;
+}
+
 async function gated(url: URL, ...[request, env, context]: Parameters<Handle>): Promise<Response> {
   let response: Response;
   let cookies: string[] = [];
@@ -34,8 +43,9 @@ async function gated(url: URL, ...[request, env, context]: Parameters<Handle>): 
 }
 
 export default {
-  fetch: ((request, env, context) => {
+  fetch: (async (request, env, context) => {
     const url = new URL(request.url);
+    if (!import.meta.env.DEV && url.pathname.startsWith('/_astro/')) return buildAsset(request);
     // astro dev 不设门槛，本地改页面不用先建库登录；构建产物里 DEV 恒为 false
     return !import.meta.env.DEV && isGatedPath(url.pathname)
       ? gated(url, request, env, context)

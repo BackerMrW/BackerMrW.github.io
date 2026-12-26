@@ -10,7 +10,7 @@
     "directory": "./.cloudflare/output/v1/workers/default/assets",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/*", "!/_astro/*", "!/favicon.svg", "!/og.jpg", "!/robots.txt"]
+    "run_worker_first": ["/*", "!/favicon.svg", "!/og.jpg", "!/robots.txt"]
   },
   "d1_databases": [
     {
