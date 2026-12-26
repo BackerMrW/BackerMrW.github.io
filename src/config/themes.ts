@@ -19,7 +19,11 @@ export interface ThemeDef {
   readonly skin: ThemeSkin;
   /** 前端静态图映射键，不直接 import 图片 */
   readonly coverKey: CoverKey;
-  /** 设为 false 时自动从顶栏、主页橱窗与账户入口隐藏 */
+  /** 主页入口：'sky' 点首屏天空进入（最多一个），'card' 在顶栏与橱窗里列出 */
+  readonly entry: 'sky' | 'card';
+  /** entry 为 'sky' 时，标题下的提示文字，也是天空链接的读屏名称 */
+  readonly skyHint?: string;
+  /** 设为 false 时自动从主页与账户入口隐藏 */
   readonly enabled: boolean;
 }
 
@@ -63,7 +67,7 @@ export interface HubHeroConfig {
 
 export const HUB_HERO: HubHeroConfig = {
   title: 'BackerMrW',
-  lede: '研究活动星系核与耀变体，也拍深空、写开源工具。下面按主题分开。',
+  lede: '研究活动星系核与耀变体，也拍深空、写开源工具。',
   video: null,
   toggleLabel: {
     pause: '暂停微风',
@@ -82,6 +86,8 @@ export const THEMES: readonly ThemeDef[] = [
     accountNote: '研究、深空摄影与开源工具',
     skin: 'night',
     coverKey: 'astro',
+    entry: 'sky',
+    skyHint: '点一下天空，进入天文',
     enabled: true,
   },
 ];
@@ -101,6 +107,16 @@ export const SATELLITES: readonly SatelliteDef[] = [
 
 export function activeThemes(): readonly ThemeDef[] {
   return THEMES.filter((item) => item.enabled);
+}
+
+/** 点首屏天空进入的主题 */
+export function skyTheme(): ThemeDef | undefined {
+  return activeThemes().find((item) => item.entry === 'sky');
+}
+
+/** 在顶栏与主页橱窗里单独列出的主题 */
+export function cardThemes(): readonly ThemeDef[] {
+  return activeThemes().filter((item) => item !== skyTheme());
 }
 
 export function activeSatellites(): readonly SatelliteDef[] {

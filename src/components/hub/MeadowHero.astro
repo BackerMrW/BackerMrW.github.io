@@ -6,11 +6,17 @@ import midgroundMobile from '../../assets/hub/midground-mobile.webp';
 import cloudsAtlas from '../../assets/hub/clouds.webp';
 import floraAtlas from '../../assets/hub/flora-atlas.webp';
 import catRig from '../../assets/hub/cat-rig.webp';
-import { HUB_HERO } from '../../config/themes';
-import type { MeadowLayerUrls } from '../../config/meadow-scene';
+import { HUB_HERO, skyTheme } from '../../config/themes';
+import { MEADOW_FOCAL, skyClipPath, type MeadowLayerUrls } from '../../config/meadow-scene';
 import HubNav from './HubNav.astro';
 
 const hasVideo = Boolean(HUB_HERO.video && (HUB_HERO.video.webm || HUB_HERO.video.mp4));
+
+const sky = skyTheme();
+const pct = (v: number) => `${v * 100}`;
+const focalVars = [
+  `--fx-wide:${pct(MEADOW_FOCAL.desktop.fx)}`, `--fx-narrow:${pct(MEADOW_FOCAL.mobile.fx)}`, `--fy:${pct(MEADOW_FOCAL.desktop.fy)}`,
+].join(';');
 
 const layerUrls: MeadowLayerUrls = {
   midgroundDesktop: midgroundDesktop.src,
@@ -21,7 +27,7 @@ const layerUrls: MeadowLayerUrls = {
 };
 ---
 
-<section class="meadow-hero" id="meadow-hero">
+<section class="meadow-hero" id="meadow-hero" data-sky-tone="day" data-sky-phase="day" style={focalVars}>
   <div class="meadow-stage">
     {
       hasVideo ? (
@@ -52,6 +58,7 @@ const layerUrls: MeadowLayerUrls = {
             fetchpriority="high"
             aria-hidden="true"
           />
+          <div class="sky-veil" aria-hidden="true"></div>
           <canvas
             id="meadow-canvas"
             aria-hidden="true"
@@ -64,18 +71,42 @@ const layerUrls: MeadowLayerUrls = {
 
   <HubNav />
 
+  {
+    sky && (
+      <div class="sky-gate">
+        <a
+          id="sky-link"
+          class="sky-link"
+          href={sky.path}
+          aria-label={sky.skyHint}
+          style={`clip-path:${skyClipPath()}`}
+        />
+      </div>
+    )
+  }
+
   <div class="wrap hero-inner">
     <div class="hero-copy">
       <h1>{HUB_HERO.title}</h1>
       <p>{HUB_HERO.lede}</p>
+      {sky && <p class="sky-hint" aria-hidden="true"><span>{sky.skyHint}</span> <b>→</b></p>}
     </div>
   </div>
 </section>
 
 <style>
   .meadow-hero {
+    --hero-title-ink: #272420;
+    --hero-scrim-rgb: 246, 242, 234;
+    --hero-scrim-alpha: 0.5;
+    --hero-fade-mid: #f6f2ea;
+    --hero-fade-start: 78%;
+    --hero-fade-mid-stop: 93%;
+    --sky-veil: none;
+    --fx: var(--fx-wide);
+
     position: relative;
-    min-height: clamp(360px, 52vw, 520px);
+    min-height: clamp(380px, 54vw, 84svh);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -90,7 +121,7 @@ const layerUrls: MeadowLayerUrls = {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    object-position: 50% 54%;
+    object-position: calc(var(--fx) * 1%) calc(var(--fy) * 1%);
     display: block;
   }
   #meadow-canvas {
@@ -101,28 +132,58 @@ const layerUrls: MeadowLayerUrls = {
     display: block;
     pointer-events: none;
     opacity: 0;
-    transition: opacity 0.25s ease-out;
+    transition: opacity 0.7s ease-out;
+  }
+  .sky-veil {
+    position: absolute;
+    inset: 0;
+    background: var(--sky-veil);
+    mix-blend-mode: multiply;
   }
   #meadow-canvas.is-ready {
     opacity: 1;
   }
-  /* 底部无缝溶入暖纸背景，左上角提供极轻柔光护航标题对比度 */
+  /* 底部先降到纸色，再整体淡出，露出正文背景，不留接缝 */
+  .meadow-stage {
+    transform-origin: var(--look-x, 50%) 0;
+    -webkit-mask-image: linear-gradient(180deg, #000 90%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 90%, transparent 100%);
+  }
   .meadow-stage::after {
     content: '';
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background:
-      radial-gradient(ellipse 52% 48% at 18% 24%, rgba(246, 242, 234, 0.56), transparent 72%),
-      linear-gradient(
-        180deg,
-        rgba(246, 242, 234, 0.0) 0%,
-        rgba(246, 242, 234, 0.0) 76%,
-        rgba(246, 242, 234, 0.74) 92%,
-        var(--bg) 100%
-      );
+    background: linear-gradient(
+      180deg,
+      rgba(246, 242, 234, 0) var(--hero-fade-start),
+      var(--hero-fade-mid) var(--hero-fade-mid-stop),
+      var(--bg) 100%
+    );
+  }
+  /* 点击区与画面用同一套 cover 几何：外框随首屏裁切，链接再按山脊和屋顶剪出天空 */
+  .sky-gate {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    overflow: hidden;
+    container-type: size;
+    pointer-events: none;
+  }
+  .sky-link {
+    --w: max(100cqw, 100cqh * 16 / 9);
+    --h: max(100cqh, 100cqw * 9 / 16);
+    position: absolute;
+    left: calc((100cqw - var(--w)) * var(--fx) / 100);
+    top: calc((100cqh - var(--h)) * var(--fy) / 100);
+    width: var(--w);
+    height: var(--h);
+    pointer-events: auto;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
   }
   .hero-inner {
+    pointer-events: none;
     position: relative;
     z-index: 3;
     flex: 1;
@@ -133,45 +194,106 @@ const layerUrls: MeadowLayerUrls = {
     padding-bottom: clamp(48px, 8vw, 88px);
   }
   .hero-copy {
+    position: relative;
     max-width: 390px;
     text-align: left;
+  }
+  /* 跟着文字走的柔光，保证任何天色下都看得清 */
+  .hero-copy::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -130px -340px -130px -380px;
+    background: radial-gradient(
+      closest-side,
+      rgba(var(--hero-scrim-rgb), var(--hero-scrim-alpha)) 0%,
+      rgba(var(--hero-scrim-rgb), calc(var(--hero-scrim-alpha) * 0.94)) 25%,
+      rgba(var(--hero-scrim-rgb), calc(var(--hero-scrim-alpha) * 0.7)) 45%,
+      rgba(var(--hero-scrim-rgb), calc(var(--hero-scrim-alpha) * 0.34)) 65%,
+      rgba(var(--hero-scrim-rgb), calc(var(--hero-scrim-alpha) * 0.1)) 85%,
+      rgba(var(--hero-scrim-rgb), 0) 100%
+    );
   }
   .hero-copy h1 {
     margin: 0 0 8px;
     font: 500 clamp(30px, 4.4vw, 42px) / 1.18 var(--display);
-    color: var(--text);
-    text-shadow: 0 2px 18px rgba(246, 242, 234, 0.94);
+    color: var(--hero-title-ink);
+    text-shadow: 0 2px 18px rgba(var(--hero-scrim-rgb), 0.9);
+    transition: color 0.6s ease, text-shadow 0.6s ease;
   }
   .hero-copy p {
     margin: 0;
     font-size: clamp(14.5px, 1.8vw, 16px);
     line-height: 1.75;
-    color: var(--text);
-    text-shadow: 0 1px 14px rgba(246, 242, 234, 0.96);
+    color: var(--hero-title-ink);
+    text-shadow: 0 1px 14px rgba(var(--hero-scrim-rgb), 0.92);
+    transition: color 0.6s ease, text-shadow 0.6s ease;
+  }
+  .hero-copy .sky-hint {
+    margin-top: 10px;
+    font-weight: 600;
+  }
+  .sky-hint span {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 5px;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    transition: text-decoration-color 0.25s ease;
+  }
+  .sky-hint b {
+    display: inline-block;
+    font-weight: 600;
+    transition: transform 0.25s ease;
+  }
+  .sky-gate:has(.sky-link:hover) ~ .hero-inner .sky-hint span,
+  .sky-gate:has(.sky-link:focus-visible) ~ .hero-inner .sky-hint span {
+    text-decoration-color: currentColor;
+  }
+  .sky-gate:has(.sky-link:hover) ~ .hero-inner .sky-hint b,
+  .sky-gate:has(.sky-link:focus-visible) ~ .hero-inner .sky-hint b {
+    transform: translateX(4px);
+  }
+  .sky-gate:has(.sky-link:focus-visible) ~ .hero-inner .sky-hint {
+    width: fit-content;
+    border-radius: 6px;
+    outline: 2px solid currentColor;
+    outline-offset: 5px;
+  }
+  /* 抬头：地面沉下去，天色落到天文页的底色 */
+  :global(.is-looking-up) .meadow-stage {
+    transform: scale(1.5);
+    transition: transform 0.75s cubic-bezier(0.5, 0, 0.75, 0.6);
+  }
+  :global(.is-looking-up) .hero-inner {
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  :global(body)::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: #14161f;
+    opacity: 0;
+    pointer-events: none;
+  }
+  :global(.is-looking-up body)::after {
+    opacity: 1;
+    transition: opacity 0.6s cubic-bezier(0.4, 0, 0.7, 1);
   }
   @media (max-width: 640px) {
     .meadow-hero {
-      min-height: 380px;
+      --fx: var(--fx-narrow);
+      min-height: clamp(420px, 64svh, 560px);
     }
-    .meadow-media {
-      object-position: 62% 54%;
-    }
-    .meadow-stage::after {
-      background:
-        linear-gradient(
-          180deg,
-          rgba(246, 242, 234, 0.66) 0%,
-          rgba(246, 242, 234, 0.24) 36%,
-          rgba(246, 242, 234, 0.0) 56%,
-          rgba(246, 242, 234, 0.76) 90%,
-          var(--bg) 100%
-        );
+    .hero-copy::before {
+      inset: -150px -260px -140px -260px;
     }
     .hero-inner {
       align-items: flex-start;
       justify-content: flex-start;
       padding-top: 10px;
-      padding-bottom: 140px;
+      padding-bottom: 40px;
     }
     .hero-copy {
       max-width: min(100%, 17rem);
@@ -188,13 +310,22 @@ const layerUrls: MeadowLayerUrls = {
   @media (max-width: 390px) {
     .hero-inner {
       padding-top: 8px;
-      padding-bottom: 150px;
+      padding-bottom: 40px;
     }
     .hero-copy {
       max-width: min(100%, 16rem);
     }
     .hero-copy h1 {
       font-size: 26px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #meadow-canvas,
+    .hero-copy h1,
+    .hero-copy p,
+    .sky-hint span,
+    .sky-hint b {
+      transition: none;
     }
   }
 </style>

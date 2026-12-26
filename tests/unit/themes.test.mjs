@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  THEMES, SATELLITES, HUB_HERO, activeThemes, activeSatellites, accountEntries, isGatedPath,
+  THEMES, SATELLITES, HUB_HERO, activeThemes, activeSatellites, cardThemes, skyTheme, accountEntries, isGatedPath,
 } from '../../src/config/themes.ts';
 
 test('主页首屏与主题、交互示意分组', () => {
   assert.deepEqual(HUB_HERO, {
     title: 'BackerMrW',
-    lede: '研究活动星系核与耀变体，也拍深空、写开源工具。下面按主题分开。',
+    lede: '研究活动星系核与耀变体，也拍深空、写开源工具。',
     video: null,
     toggleLabel: { pause: '暂停微风', resume: '恢复微风' },
     footerNote: '本站不设追踪',
@@ -15,7 +15,11 @@ test('主页首屏与主题、交互示意分组', () => {
   assert.deepEqual(activeThemes(), THEMES);
   assert.deepEqual(activeSatellites(), SATELLITES);
   assert.equal(THEMES[0].skin, 'night');
-  assert.equal(THEMES[0].cta, '进入天文');
+  // 天文从首屏天空进入，不在顶栏和橱窗重复列出
+  assert.equal(skyTheme().id, 'astro');
+  assert.equal(skyTheme().path, '/astro/');
+  assert.equal(skyTheme().skyHint, '点一下天空，进入天文');
+  assert.deepEqual(cardThemes(), []);
   assert.equal(SATELLITES[0].cta, '打开示意');
   assert.deepEqual(accountEntries(), [
     { id: 'home', href: '/', title: '主页', description: '按主题浏览全站内容', coverKey: 'hub' },
@@ -35,6 +39,21 @@ test('关闭入口时同步隐藏，静态路径仍受保护', () => {
     } finally {
       item.enabled = enabled;
     }
+  }
+});
+
+test('以后新增的主题以卡片列出，不抢天空入口', () => {
+  const extra = { ...THEMES[0], id: 'next', path: '/next/', entry: 'card' };
+  THEMES.push(extra);
+  try {
+    assert.equal(skyTheme().id, 'astro');
+    assert.deepEqual(cardThemes(), [extra]);
+    THEMES[0].enabled = false;
+    assert.equal(skyTheme(), undefined);
+    assert.deepEqual(cardThemes(), [extra]);
+  } finally {
+    THEMES[0].enabled = true;
+    THEMES.pop();
   }
 });
 

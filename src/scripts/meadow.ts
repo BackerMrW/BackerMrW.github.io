@@ -1,23 +1,40 @@
-// 框架主页 Canvas2D 五层物理动态引擎（分阶段加载 + 0.25s 淡入 + 暂停定格 + 降级零报错）
+// 框架主页首屏：按访问者当地时间连续变化的天空（日出日落、月相、真实星空）+ 分层草地；点击天空进入天文
 import {
   CAT_RIG,
   CLOUD_SPRITES,
+  COTTAGE_NIGHT_GUARD,
+  COTTAGE_WINDOWS,
   FLORA_SPRITES,
   MEADOW_BREAKPOINTS,
   MEADOW_MOTION,
   MEADOW_REF,
   MEADOW_STORAGE_KEY,
+  SKY_HEIGHT,
   computeCoverTransform,
+  debugSkyClock,
   generateGrassTufts,
   getFocalPoint,
   getViewportTier,
+  isDaylightPosterWindow,
+  moonState,
+  paintSky,
+  parseDebugSkyMinutes,
   parseLayerUrls,
+  readLocalMoment,
+  resolveSkyClock,
   resolveInitialPaused,
   sampleCatRigPose,
   sampleCloudX,
+  sampleSkyAtmosphere,
   type GrassTuftInstance,
+  type MoonState,
+  type SkyAtmosphere,
+  type SkyClock,
+  type SkyTone,
+  type TextRegion,
   type ViewportTier,
 } from '../config/meadow-scene';
+import { STAR_TINTS, decodeStars, makeMilkyWay, projectStar, type SkyStar } from '../config/meadow-stars';
 
 function readSaved(): 'paused' | 'playing' | null {
   try {
@@ -74,6 +91,80 @@ function waitPoster(poster: HTMLImageElement): Promise<void> {
   });
 }
 
+function allowDebugSkyTime(): boolean {
+  if (import.meta.env.DEV) return true;
+  const h = window.location.hostname;
+  return h === '127.0.0.1' || h === 'localhost';
+}
+
+function createBuffer(w: number, h: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+type Ctx = CanvasRenderingContext2D;
+
+function buffer(w: number, h: number): [HTMLCanvasElement, Ctx] | null {
+  const c = createBuffer(w, h);
+  const g = c.getContext('2d');
+  return g ? [c, g] : null;
+}
+
+/** 两档平滑值噪声，给天空一点水彩晕染的浓淡 */
+function makeWash(w: number, h: number): Float32Array {
+  const out = new Float32Array(w * h);
+  const hash = (x: number, y: number) => {
+    const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+    return (v - Math.floor(v)) * 2 - 1;
+  };
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  for (const [cell, amp] of [[26, 0.65], [9, 0.35]]) {
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const x = i / cell, y = (j / cell) * 1.7;
+        const x0 = Math.floor(x), y0 = Math.floor(y);
+        const u = ease(x - x0), v = ease(y - y0);
+        const top = hash(x0, y0) * (1 - u) + hash(x0 + 1, y0) * u;
+        const low = hash(x0, y0 + 1) * (1 - u) + hash(x0 + 1, y0 + 1) * u;
+        out[j * w + i] += (top * (1 - v) + low * v) * amp;
+      }
+    }
+  }
+  return out;
+}
+
+/** 月面：暖白底、几块淡月海，再按月龄切出亮面 */
+function paintMoon(g: Ctx, size: number, moon: MoonState) {
+  const r = size * 0.44;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, size, size);
+  g.translate(size / 2, size / 2);
+  g.scale(moon.waxing ? 1 : -1, 1);
+  // 亮面 = 半圆 + 明暗界线椭圆
+  g.beginPath();
+  g.arc(0, 0, r, -Math.PI / 2, Math.PI / 2);
+  g.ellipse(0, 0, r * Math.abs(1 - 2 * moon.lit), r, 0, Math.PI / 2, Math.PI * 1.5, moon.lit < 0.5);
+  g.fillStyle = '#f6f0df';
+  g.fill();
+  g.globalCompositeOperation = 'source-atop';
+  g.scale(moon.waxing ? 1 : -1, 1);
+  for (const [x, y, s, a] of [[-0.32, -0.3, 0.36, 0.3], [0.2, -0.36, 0.26, 0.26], [0.36, -0.05, 0.24, 0.22], [-0.42, 0.16, 0.34, 0.24], [0.06, 0.42, 0.2, 0.12]]) {
+    const m = g.createRadialGradient(x * r, y * r, 0, x * r, y * r, s * r);
+    m.addColorStop(0, `rgba(150, 150, 158, ${a})`);
+    m.addColorStop(1, 'rgba(150, 150, 158, 0)');
+    g.fillStyle = m;
+    g.fillRect(-r, -r, r * 2, r * 2);
+  }
+  g.globalCompositeOperation = 'source-over';
+}
+
+/** 首次出现时，天空从一个多小时前流到此刻 */
+const ARRIVAL = { minutes: 80, seconds: 5 } as const;
+const SKY_W = 168;
+const SKY_H = 64;
+
 interface LoadedLayers {
   midground: HTMLImageElement;
   clouds: HTMLImageElement;
@@ -96,6 +187,14 @@ export function initMeadow() {
   if (!hero) return;
 
   const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const debugMinutes = allowDebugSkyTime() ? parseDebugSkyMinutes(window.location.search) : null;
+  let arrivalLeft: number = debugMinutes === null ? ARRIVAL.seconds : 0;
+
+  const currentClock = (): SkyClock => {
+    if (debugMinutes !== null) return debugSkyClock(debugMinutes);
+    const lag = ARRIVAL.minutes * (arrivalLeft / ARRIVAL.seconds) ** 3;
+    return resolveSkyClock(readLocalMoment(Date.now() - lag * 60000));
+  };
   let paused = resolveInitialPaused({
     prefersReducedMotion: reduceQuery.matches,
     savedState: readSaved(),
@@ -147,7 +246,7 @@ export function initMeadow() {
     return;
   }
 
-  // 模式 B：Canvas2D 五层物理动态引擎
+  // 模式 B：Canvas2D 五层昼夜物理动态引擎
   const poster = document.getElementById('meadow-poster') as HTMLImageElement | null;
   const canvas = document.getElementById('meadow-canvas') as HTMLCanvasElement | null;
   const urls = parseLayerUrls(canvas?.dataset.layers);
@@ -172,10 +271,38 @@ export function initMeadow() {
   let raf = 0;
   let tSec = 0;
   let lastTs = 0;
+  let lastTone: SkyTone | undefined;
   let layers: LoadedLayers | null = null;
   let currentTier: ViewportTier = getViewportTier(window.innerWidth);
   let tufts: readonly GrassTuftInstance[] = generateGrassTufts(currentTier);
   let io: IntersectionObserver | null = null;
+
+  // 离屏缓冲：低分辨率天空、受光云层、月面、银河，都只在内容变化时重画
+  let cloudCache: ReturnType<typeof buffer> = null;
+  let cloudKey = '';
+  let skyBuf: ReturnType<typeof buffer> = null;
+  let skyImage: ImageData | null = null;
+  let skyKey = '';
+  let wash: Float32Array | null = null;
+  let grain: CanvasPattern | null = null;
+  let moonBuf: ReturnType<typeof buffer> = null;
+  let moonKey = '';
+  let milkyBuf: ReturnType<typeof buffer> = null;
+  let milkyKey = '';
+  let starGlow: HTMLCanvasElement[] | null = null;
+  let stars: SkyStar[] | null = null;
+  let starsRequested = false;
+  const milkyWay = makeMilkyWay();
+  // 鼠标在天空上时，附近的天光或星光微微亮起
+  const pointer = { x: 0, y: 0, want: 0, now: 0 };
+
+  let groundBuf: HTMLCanvasElement | null = null;
+  let groundCtx: CanvasRenderingContext2D | null = null;
+
+  let catBuf: HTMLCanvasElement | null = null;
+  let catCtx: CanvasRenderingContext2D | null = null;
+  let catMaskBuf: HTMLCanvasElement | null = null;
+  let catMaskCtx: CanvasRenderingContext2D | null = null;
 
   const stopRaf = () => {
     if (raf) {
@@ -193,6 +320,39 @@ export function initMeadow() {
     }
   };
 
+  // 文字在参考坐标里的实际位置，决定柔光浓淡和月亮的避让
+  const copy = hero.querySelector('.hero-copy');
+  let textRegion: TextRegion | undefined;
+  const measureText = () => {
+    if (!copy) return;
+    const h = hero.getBoundingClientRect();
+    const c = copy.getBoundingClientRect();
+    const xf = computeCoverTransform(h.width, h.height, getFocalPoint(window.innerWidth), MEADOW_REF);
+    const x = (v: number) => (v - h.left - xf.offsetX) / xf.scale;
+    const y = (v: number) => (v - h.top - xf.offsetY) / xf.scale;
+    textRegion = { x0: x(c.left), y0: y(c.top), x1: x(c.right), y1: y(c.bottom) };
+  };
+  measureText();
+
+  let domKey = '';
+  const applyHeroAtmosphereDom = (atmo: SkyAtmosphere) => {
+    lastTone = atmo.titleTone;
+    const key = [atmo.titleTone, atmo.phase, atmo.heroFadeMid, atmo.heroFadeStartPct, atmo.scrimAlpha, atmo.skyStops].join();
+    if (key === domKey) return;
+    domKey = key;
+    // 分层素材到齐之前，先给白天底图罩上此刻的天色，夜里打开不会闪一下白天
+    hero.style.setProperty('--sky-veil', atmo.nightFactor > 0.02 || atmo.groundMultiply !== '#ffffff'
+      ? `linear-gradient(180deg, ${atmo.skyStops[0]}, ${atmo.skyStops[2]} 48%, ${atmo.groundMultiply} 62%)` : 'none');
+    hero.dataset.skyTone = atmo.titleTone;
+    hero.dataset.skyPhase = atmo.phase;
+    hero.style.setProperty('--hero-title-ink', atmo.titleInk);
+    hero.style.setProperty('--hero-scrim-rgb', atmo.scrimRgb);
+    hero.style.setProperty('--hero-scrim-alpha', String(atmo.scrimAlpha));
+    hero.style.setProperty('--hero-fade-mid', atmo.heroFadeMid);
+    hero.style.setProperty('--hero-fade-start', `${atmo.heroFadeStartPct}%`);
+    hero.style.setProperty('--hero-fade-mid-stop', `${atmo.heroFadeMidPct}%`);
+  };
+
   const teardown = () => {
     if (tornDown) return;
     tornDown = true;
@@ -200,10 +360,20 @@ export function initMeadow() {
     shown = false;
     loading = false;
     layers = null;
+    cloudCache = skyBuf = moonBuf = milkyBuf = null;
+    skyImage = null;
+    wash = null;
+    clearInterval(clockTimer);
+    groundBuf = null;
+    groundCtx = null;
+    catBuf = null;
+    catCtx = null;
     stopRaf();
     io?.disconnect();
     io = null;
     window.removeEventListener('resize', onResize);
+    skyLink?.removeEventListener('pointermove', onPointerMove);
+    skyLink?.removeEventListener('pointerleave', onPointerLeave);
     document.removeEventListener('visibilitychange', onVisibility);
     btn?.removeEventListener('click', onToggleClick);
     reduceQuery.removeEventListener('change', onReduceChange);
@@ -211,7 +381,200 @@ export function initMeadow() {
     if (btn) btn.hidden = true;
   };
 
-  const drawTuft = (tuft: GrassTuftInstance, t: number) => {
+  /** 云顶映天光、云底映日光：整体乘色后按原透明度裁回 */
+  const getLitClouds = (atmo: SkyAtmosphere, source: HTMLImageElement): HTMLImageElement | HTMLCanvasElement => {
+    if (atmo.cloudTop === '#ffffff' && atmo.cloudBase === '#ffffff') return source;
+    cloudCache ??= buffer(1024, 256);
+    if (!cloudCache) return source;
+    const [c, g] = cloudCache;
+    const key = atmo.cloudTop + atmo.cloudBase;
+    if (key !== cloudKey) {
+      cloudKey = key;
+      g.globalCompositeOperation = 'source-over';
+      g.clearRect(0, 0, 1024, 256);
+      g.drawImage(source, 0, 0, 1024, 256);
+      g.globalCompositeOperation = 'multiply';
+      for (const { src } of CLOUD_SPRITES) {
+        const light = g.createLinearGradient(0, src.y + src.h * 0.12, 0, src.y + src.h * 0.85);
+        light.addColorStop(0, atmo.cloudTop);
+        light.addColorStop(1, atmo.cloudBase);
+        g.fillStyle = light;
+        g.fillRect(src.x, src.y, src.w, src.h);
+      }
+      g.globalCompositeOperation = 'destination-in';
+      g.drawImage(source, 0, 0, 1024, 256);
+    }
+    return c;
+  };
+
+  const drawSky = (atmo: SkyAtmosphere, moon: MoonState, moonAlpha: number) => {
+    skyBuf ??= buffer(SKY_W, SKY_H);
+    if (!skyBuf) return;
+    const [c, g] = skyBuf;
+    const strength = 0.34 * moon.lit * moonAlpha;
+    const key = [atmo.minutesOfDay.toFixed(1), strength.toFixed(3)].join();
+    if (key !== skyKey) {
+      skyKey = key;
+      skyImage ??= g.createImageData(SKY_W, SKY_H);
+      wash ??= makeWash(SKY_W, SKY_H);
+      paintSky({ atmo, moon: { x: moon.x, y: moon.y, strength } }, SKY_W, SKY_H, skyImage.data, wash);
+      g.putImageData(skyImage, 0, 0);
+    }
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(c, 0, 0, MEADOW_REF.width, SKY_HEIGHT);
+    // 细颗粒：打散 8 位色阶的条带，也接近画纸质感
+    if (!grain) {
+      const tile = buffer(128, 128);
+      if (tile) {
+        const img = tile[1].createImageData(128, 128);
+        for (let i = 0; i < img.data.length; i += 4) {
+          img.data[i] = img.data[i + 1] = img.data[i + 2] = 128 + (Math.random() + Math.random() - 1) * 110;
+          img.data[i + 3] = 255;
+        }
+        tile[1].putImageData(img, 0, 0);
+        grain = ctx.createPattern(tile[0], 'repeat');
+      }
+    }
+    if (grain) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = 0.06;
+      ctx.fillStyle = grain;
+      ctx.fillRect(0, 0, MEADOW_REF.width, SKY_HEIGHT);
+      ctx.restore();
+    }
+  };
+
+  const drawStars = (atmo: SkyAtmosphere, clock: SkyClock, t: number, still: boolean) => {
+    if (!stars || atmo.starAlpha < 0.01) return;
+    if (!starGlow) {
+      starGlow = STAR_TINTS.map((tint) => {
+        const c = createBuffer(32, 32);
+        const g = c.getContext('2d');
+        if (g) {
+          const { r, g: gg, b } = { r: parseInt(tint.slice(1, 3), 16), g: parseInt(tint.slice(3, 5), 16), b: parseInt(tint.slice(5, 7), 16) };
+          const halo = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+          halo.addColorStop(0, `rgba(${r}, ${gg}, ${b}, 0.9)`);
+          halo.addColorStop(0.22, `rgba(${r}, ${gg}, ${b}, 0.28)`);
+          halo.addColorStop(1, `rgba(${r}, ${gg}, ${b}, 0)`);
+          g.fillStyle = halo;
+          g.fillRect(0, 0, 32, 32);
+        }
+        return c;
+      });
+    }
+    const sinL = Math.sin(clock.siderealRad), cosL = Math.cos(clock.siderealRad);
+    const at = { x: 0, y: 0, sinAlt: 0 };
+
+    // 银河：先叠进低分辨率小图，再整张淡淡提亮
+    milkyBuf ??= buffer(336, 128);
+    if (milkyBuf && atmo.starAlpha > 0.35) {
+      const [c, g] = milkyBuf;
+      const key = clock.siderealRad.toFixed(3);
+      if (key !== milkyKey) {
+        milkyKey = key;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, 336, 128);
+        g.globalCompositeOperation = 'lighter';
+        g.scale(0.25, 0.25);
+        for (const p of milkyWay) {
+          if (!projectStar(p, sinL, cosL, at, p.size)) continue;
+          g.globalAlpha = 0.16 * p.glow * Math.min(1, at.sinAlt * 2.2);
+          const s = p.size * 2;
+          // 用柔光星芒贴图放大当云斑
+          g.drawImage(starGlow[1], at.x - s, at.y - s, s * 2, s * 2);
+        }
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.62 * ((atmo.starAlpha - 0.35) / 0.65) ** 1.5;
+      ctx.drawImage(c, 0, 0, MEADOW_REF.width, SKY_HEIGHT);
+      ctx.restore();
+    }
+
+    ctx.save();
+    for (let i = 0; i < stars.length; i++) {
+      const star = stars[i];
+      if (!projectStar(star, sinL, cosL, at)) continue;
+      // 暮色里亮星先出现；越近地平线越暗、越闪
+      const emerge = Math.min(1, Math.max(0, atmo.starAlpha * 7 - star.mag - 0.6));
+      if (emerge <= 0) continue;
+      const extinction = Math.min(1, 0.25 + at.sinAlt * 2);
+      const twinkle = still ? 1 : 1 - (0.05 + 0.2 * (1 - at.sinAlt)) * (0.5 + 0.5 * Math.sin(t * (1.1 + (i % 7) * 0.23) + i * 2.4));
+      let lift = 1;
+      if (pointer.now > 0.01) {
+        const d2 = ((at.x - pointer.x) ** 2 + (at.y - pointer.y) ** 2) / 150 ** 2;
+        lift = 1 + 0.75 * pointer.now * Math.exp(-d2);
+      }
+      const bright = 1.12 - star.mag * 0.155;
+      ctx.globalAlpha = Math.min(1, bright * emerge * extinction * twinkle * lift);
+      const r = Math.max(0.62, 1.95 - star.mag * 0.29) * (0.6 + 0.4 * lift);
+      if (star.mag < 2.6) {
+        const h = r * (star.mag < 1 ? 5.4 : 4.2);
+        ctx.drawImage(starGlow[star.tint], at.x - h, at.y - h, h * 2, h * 2);
+      }
+      ctx.fillStyle = STAR_TINTS[star.tint];
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, r * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const drawSunAndMoon = (atmo: SkyAtmosphere, clock: SkyClock, moon: MoonState, moonAlpha: number) => {
+    const { x, y } = atmo.sun;
+    if (y < 470 && y > -120 && atmo.nightFactor < 0.7) {
+      const low = Math.min(1, Math.max(0, (y - 90) / 340));
+      const r = 17 + 7 * low;
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const bloom = ctx.createRadialGradient(x, y, r * 0.6, x, y, r * 7);
+      bloom.addColorStop(0, atmo.sunColor);
+      bloom.addColorStop(0.3, `${atmo.sunColor}55`);
+      bloom.addColorStop(1, `${atmo.sunColor}00`);
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = bloom;
+      ctx.fillRect(x - r * 7, y - r * 7, r * 14, r * 14);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.96;
+      // 日轮永远比周围的霞光亮，只在边缘柔化，低空时略带暖黄
+      const warm = Math.round(low * 38);
+      const face = `255, ${251 - warm / 2}, ${238 - warm * 1.6}`;
+      const disc = ctx.createRadialGradient(x, y, 0, x, y, r * 1.12);
+      disc.addColorStop(0, `rgba(${face}, 1)`);
+      disc.addColorStop(0.78, `rgba(${face}, 0.98)`);
+      disc.addColorStop(1, `rgba(${face}, 0)`);
+      ctx.fillStyle = disc;
+      ctx.fillRect(x - r * 1.2, y - r * 1.2, r * 2.4, r * 2.4);
+      ctx.restore();
+    }
+    if (moonAlpha > 0.01) drawMoon(clock, moon, moonAlpha);
+  };
+
+  const drawMoon = (clock: SkyClock, moon: MoonState, alpha: number, veiled = false) => {
+    moonBuf ??= buffer(112, 112);
+    if (!moonBuf) return;
+    const key = clock.moonAge.toFixed(3);
+    if (key !== moonKey) {
+      moonKey = key;
+      paintMoon(moonBuf[1], 112, moon);
+    }
+    ctx.save();
+    // 暮色里的月亮是叠在天光上的，用 screen 才不会比天空还灰
+    if (alpha < 0.98 && !veiled) ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = alpha;
+    ctx.translate(moon.x, moon.y);
+    ctx.rotate(moon.tilt);
+    ctx.drawImage(moonBuf[0], -20, -20, 40, 40);
+    ctx.restore();
+  };
+
+  const drawTuftTo = (
+    target: CanvasRenderingContext2D,
+    tuft: GrassTuftInstance,
+    t: number,
+    nightFactor: number,
+  ) => {
     if (!layers) return;
     const sp = FLORA_SPRITES[tuft.spriteIndex % FLORA_SPRITES.length];
     const wave1 = Math.sin(
@@ -228,11 +591,12 @@ export function initMeadow() {
     const w = sp.baseW * tuft.scale;
     const h = sp.baseH * tuft.scale;
 
-    ctx.save();
-    ctx.translate(tuft.x, tuft.y);
-    ctx.transform(tuft.flipX, 0, skew, pressY, 0, 0);
-    ctx.globalAlpha = Math.max(0.76, Math.min(1, 0.92 + tuft.brightnessDelta));
-    ctx.drawImage(
+    target.save();
+    target.translate(tuft.x, tuft.y);
+    target.transform(tuft.flipX, 0, skew, pressY, 0, 0);
+    // 夜晚略压低高光草簇对比，融进夜色草海
+    target.globalAlpha = Math.max(0.7, Math.min(1, 0.92 + tuft.brightnessDelta - nightFactor * 0.1));
+    target.drawImage(
       layers.floraAtlas,
       sp.src.x,
       sp.src.y,
@@ -243,29 +607,73 @@ export function initMeadow() {
       w,
       h,
     );
+    target.restore();
+  };
+
+  const drawCottageWindows = (atmo: SkyAtmosphere, t: number) => {
+    if (atmo.windowGlow <= 0.01) return;
+    const flicker = 0.96 + 0.04 * Math.sin(t * 1.7 + 0.5);
+    const intensity = atmo.windowGlow * flicker;
+
+    ctx.save();
+    for (const win of COTTAGE_WINDOWS) {
+      const cx = win.x + win.w / 2;
+      const cy = win.y + win.h / 2;
+
+      // 外层柔和暖黄溢光（screen 混合，绝不发脏）
+      ctx.globalCompositeOperation = 'screen';
+      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, win.glowRadius);
+      glow.addColorStop(0, `rgba(255, 212, 118, ${0.42 * intensity})`);
+      glow.addColorStop(0.45, `rgba(255, 184, 77, ${0.18 * intensity})`);
+      glow.addColorStop(1, 'rgba(255, 184, 77, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, win.glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 内层暖黄灯芯
+      ctx.globalCompositeOperation = 'source-over';
+      const core = ctx.createLinearGradient(win.x, win.y, win.x, win.y + win.h);
+      core.addColorStop(0, `rgba(255, 234, 168, ${0.88 * intensity})`);
+      core.addColorStop(1, `rgba(255, 185, 82, ${0.76 * intensity})`);
+      ctx.fillStyle = core;
+      ctx.fillRect(win.x, win.y, win.w, win.h);
+    }
     ctx.restore();
   };
 
-  const drawCat = (t: number) => {
+  const drawCatWithLighting = (t: number, atmo: SkyAtmosphere) => {
     if (!layers) return;
-    const pose = sampleCatRigPose(t);
+    if (!catBuf) {
+      catBuf = createBuffer(160, 160);
+      catCtx = catBuf.getContext('2d');
+    }
+    if (!catCtx) return;
+
+    const pose = sampleCatRigPose(t, atmo.nightFactor);
     const { body, tail, earL, earR } = CAT_RIG.parts;
+    // 在 160×160 离屏画布中以 2x 精度绘制小猫（锚点位于 (80, 128)）
+    const scale = 2;
+    const ax = 80;
+    const ay = 128;
 
-    ctx.save();
-    // 整组呼吸变换：严格以坐姿底部中心为原点，不施加刚体偏转
-    ctx.translate(CAT_RIG.baseX, CAT_RIG.baseY);
-    ctx.scale(1, pose.breathScaleY);
+    catCtx.setTransform(1, 0, 0, 1, 0, 0);
+    catCtx.globalCompositeOperation = 'source-over';
+    catCtx.clearRect(0, 0, 160, 160);
 
-    // 1. 独立尾巴（横向 3 段柔弯，自左尾根向右尾尖逐段叠加）
-    ctx.save();
-    ctx.translate(tail.offsetX, tail.offsetY);
+    catCtx.save();
+    catCtx.translate(ax, ay);
+    catCtx.scale(scale * pose.breathScaleX, scale * pose.breathScaleY);
+
+    // 1. 独立尾巴（横向 3 段双谐波柔弯）
+    catCtx.save();
+    catCtx.translate(tail.offsetX, tail.offsetY);
     const segW = tail.src.w / 3;
     const drawSegW = tail.drawW / 3;
-    const rootX = -tail.drawW * tail.pivotX;
-    ctx.translate(rootX, 0);
+    catCtx.translate(-tail.drawW * tail.pivotX, 0);
     for (let i = 0; i < 3; i++) {
-      ctx.rotate((pose.tailSegmentDeg[i] * Math.PI) / 180);
-      ctx.drawImage(
+      catCtx.rotate((pose.tailSegmentDeg[i] * Math.PI) / 180);
+      catCtx.drawImage(
         layers.catRig,
         tail.src.x + i * segW,
         tail.src.y,
@@ -276,12 +684,12 @@ export function initMeadow() {
         drawSegW + (i < 2 ? 0.5 : 0),
         tail.drawH,
       );
-      ctx.translate(drawSegW, 0);
+      catCtx.translate(drawSegW, 0);
     }
-    ctx.restore();
+    catCtx.restore();
 
     // 2. 身体基底
-    ctx.drawImage(
+    catCtx.drawImage(
       layers.catRig,
       body.src.x,
       body.src.y,
@@ -298,10 +706,10 @@ export function initMeadow() {
       [earL, -pose.earLDeg],
       [earR, pose.earRDeg],
     ] as const) {
-      ctx.save();
-      ctx.translate(part.offsetX, part.offsetY);
-      ctx.rotate((deg * Math.PI) / 180);
-      ctx.drawImage(
+      catCtx.save();
+      catCtx.translate(part.offsetX, part.offsetY);
+      catCtx.rotate((deg * Math.PI) / 180);
+      catCtx.drawImage(
         layers.catRig,
         part.src.x,
         part.src.y,
@@ -312,14 +720,57 @@ export function initMeadow() {
         part.drawW,
         part.drawH,
       );
-      ctx.restore();
+      catCtx.restore();
+    }
+    catCtx.restore();
+
+    // 4. 离屏 true multiply 昼夜环境光着色 + destination-in 回乘原 Alpha（零溢出，保留水彩毛发层次）
+    if (atmo.groundMultiply !== '#ffffff') {
+      if (!catMaskBuf) {
+        catMaskBuf = createBuffer(160, 160);
+        catMaskCtx = catMaskBuf.getContext('2d');
+      }
+      if (catMaskCtx) {
+        catMaskCtx.setTransform(1, 0, 0, 1, 0, 0);
+        catMaskCtx.clearRect(0, 0, 160, 160);
+        catMaskCtx.drawImage(catBuf, 0, 0);
+
+        catCtx.save();
+        catCtx.globalCompositeOperation = 'multiply';
+        catCtx.fillStyle = atmo.groundMultiply;
+        catCtx.globalAlpha = 0.92;
+        catCtx.fillRect(0, 0, 160, 160);
+        catCtx.globalCompositeOperation = 'destination-in';
+        catCtx.globalAlpha = 1;
+        catCtx.drawImage(catMaskBuf, 0, 0);
+        catCtx.restore();
+      }
     }
 
-    ctx.restore();
+    // 5. 夜晚面向小屋右侧极轻暖黄侧轮廓光（峰值 <= 0.24 * catRimGlow）
+    if (atmo.catRimGlow > 0.01) {
+      catCtx.save();
+      catCtx.globalCompositeOperation = 'source-atop';
+      const rim = catCtx.createLinearGradient(86, 68, 124, 118);
+      rim.addColorStop(0, 'rgba(255, 206, 120, 0)');
+      rim.addColorStop(1, `rgba(255, 210, 128, ${0.24 * atmo.catRimGlow})`);
+      catCtx.fillStyle = rim;
+      catCtx.fillRect(0, 0, 160, 160);
+      catCtx.restore();
+    }
+
+    ctx.drawImage(catBuf, CAT_RIG.baseX - ax / scale, CAT_RIG.baseY - ay / scale, 160 / scale, 160 / scale);
   };
 
-  const drawScene = (t: number) => {
+  const drawScene = (t: number, still = false) => {
     if (!layers || tornDown) return;
+    const clock = currentClock();
+    const atmo = sampleSkyAtmosphere(clock.sceneMinutes, lastTone, textRegion);
+    applyHeroAtmosphereDom(atmo);
+    requestStars(atmo);
+    const moon = moonState(clock.sceneMinutes, clock.moonAge, textRegion);
+    const moonAlpha = moon.visible ? Math.min(1, Math.max(0, (atmo.nightFactor - 0.6) / 0.16)) : 0;
+
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const rect = hero.getBoundingClientRect();
     const cw = Math.max(1, Math.round(rect.width * dpr));
@@ -338,31 +789,29 @@ export function initMeadow() {
     ctx.translate(xf.offsetX, xf.offsetY);
     ctx.scale(xf.scale, xf.scale);
 
-    // L0 晴空天幕 + 极缓暖度呼吸
-    const breath = 0.5 + 0.5 * Math.sin((t * Math.PI * 2) / MEADOW_MOTION.skyBreathPeriodSec);
-    const skyG = ctx.createLinearGradient(0, 0, 0, MEADOW_REF.height * 0.65);
-    skyG.addColorStop(0, '#8db5d7');
-    skyG.addColorStop(0.52, '#d5e4ea');
-    skyG.addColorStop(1, '#f4ecda');
-    ctx.fillStyle = skyG;
-    ctx.fillRect(0, 0, MEADOW_REF.width, MEADOW_REF.height);
+    // L0 天空 → 星空 → 日月，都在云的后面
+    drawSky(atmo, moon, moonAlpha);
+    drawStars(atmo, clock, t, still);
+    drawSunAndMoon(atmo, clock, moon, moonAlpha);
+    if (pointer.now > 0.01) {
+      const halo = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 190);
+      halo.addColorStop(0, `rgba(255, 246, 224, ${pointer.now * (0.3 - 0.21 * atmo.nightFactor)})`);
+      halo.addColorStop(1, 'rgba(255, 246, 224, 0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(pointer.x - 190, pointer.y - 190, 380, 380);
+    }
 
-    const sunG = ctx.createRadialGradient(280, 290, 20, 280, 290, 480);
-    sunG.addColorStop(0, `rgba(255, 245, 218, ${0.26 + breath * MEADOW_MOTION.skyBreathAmp * 4})`);
-    sunG.addColorStop(1, 'rgba(255, 245, 218, 0)');
-    ctx.fillStyle = sunG;
-    ctx.fillRect(0, 0, MEADOW_REF.width, MEADOW_REF.height * 0.72);
-
-    // L1 双层立体飘云（位于 L2 远山与小屋后方；sampleCloudX 返回中心 X）
+    // L1 双层飘云，位于远山与小屋后方
+    const cloudSrc = getLitClouds(atmo, layers.clouds);
     for (const cloud of CLOUD_SPRITES) {
       const baseSpeed =
         cloud.layer === 'far' ? MEADOW_MOTION.farCloudSpeedPx : MEADOW_MOTION.nearCloudSpeedPx;
       const cx = sampleCloudX(cloud.initialX, baseSpeed * cloud.speedFactor, t, cloud.drawW);
       const bob = Math.sin(t * 0.45 + cloud.initialX * 0.01) * 1.4;
       ctx.save();
-      ctx.globalAlpha = cloud.alpha;
+      ctx.globalAlpha = cloud.alpha * atmo.cloudAlpha;
       ctx.drawImage(
-        layers.clouds,
+        cloudSrc,
         cloud.src.x,
         cloud.src.y,
         cloud.src.w,
@@ -375,55 +824,133 @@ export function initMeadow() {
       ctx.restore();
     }
 
-    // L2 100% 静止中景骨架（远山 + 草坡底色 + 北欧小屋）
-    ctx.drawImage(layers.midground, 0, 0, MEADOW_REF.width, MEADOW_REF.height);
+    // 月光透过薄云
+    if (moonAlpha > 0.98) drawMoon(clock, moon, 0.7, true);
 
-    // L3a 地面联动云影（严格与近云同源速度 9.5 px/s、同中心坐标与回绕周期）
-    ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    for (const cloud of CLOUD_SPRITES) {
-      if (cloud.layer !== 'near') continue;
-      const sx = sampleCloudX(
-        cloud.initialX,
-        MEADOW_MOTION.shadowSpeedPx * cloud.speedFactor,
-        t,
-        cloud.drawW,
-      );
-      const sy = cloud.id === 'near1' ? 565 : 618;
-      const rx = cloud.drawW * 0.48;
-      const ry = 58;
-      const g = ctx.createRadialGradient(sx, sy, 20, sx, sy, rx);
-      g.addColorStop(0, 'rgba(72, 92, 76, 0.065)');
-      g.addColorStop(1, 'rgba(72, 92, 76, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+    // L2 + L3：白昼跳过离屏 multiply；黄昏/夜晚用透明离屏 multiply + destination-in 100% 保护山脊羽化与天空
+    const isDaySkip = atmo.groundMultiply === '#ffffff';
+    const drawGroundLayers = (target: CanvasRenderingContext2D) => {
+      // L2 静止中景骨架
+      target.drawImage(layers!.midground, 0, 0, MEADOW_REF.width, MEADOW_REF.height);
+
+      // L3a 地面联动云影（夜晚随日光自然消隐）
+      const shadowAlpha = 0.065 * (1 - atmo.nightFactor);
+      if (shadowAlpha > 0.005) {
+        target.save();
+        target.globalCompositeOperation = 'multiply';
+        for (const cloud of CLOUD_SPRITES) {
+          if (cloud.layer !== 'near') continue;
+          const sx = sampleCloudX(
+            cloud.initialX,
+            MEADOW_MOTION.shadowSpeedPx * cloud.speedFactor,
+            t,
+            cloud.drawW,
+          );
+          const sy = cloud.id === 'near1' ? 565 : 618;
+          const rx = cloud.drawW * 0.72;
+          const ry = 58;
+          const g = target.createRadialGradient(sx, sy, 20, sx, sy, rx);
+          g.addColorStop(0, `rgba(72, 92, 76, ${shadowAlpha})`);
+          g.addColorStop(1, 'rgba(72, 92, 76, 0)');
+          target.fillStyle = g;
+          target.beginPath();
+          target.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+          target.fill();
+        }
+        target.restore();
+      }
+
+      // L3b 背景点缀草簇与野花
+      for (const tuft of tufts) {
+        if (!tuft.isForeground) drawTuftTo(target, tuft, t, atmo.nightFactor);
+      }
+    };
+
+    if (isDaySkip) {
+      drawGroundLayers(ctx);
+    } else {
+      if (!groundBuf) {
+        groundBuf = createBuffer(MEADOW_REF.width, MEADOW_REF.height);
+        groundCtx = groundBuf.getContext('2d');
+      }
+      if (groundCtx) {
+        groundCtx.setTransform(1, 0, 0, 1, 0, 0);
+        groundCtx.globalCompositeOperation = 'source-over';
+        groundCtx.clearRect(0, 0, MEADOW_REF.width, MEADOW_REF.height);
+        drawGroundLayers(groundCtx);
+
+        // 仅在离屏内对 L2+L3 像素执行 multiply，再以原 Alpha 裁回，绝对保护天空与 1.5px 山脊羽化
+        groundCtx.globalCompositeOperation = 'multiply';
+        groundCtx.fillStyle = atmo.groundMultiply;
+        groundCtx.fillRect(0, 0, MEADOW_REF.width, MEADOW_REF.height);
+
+        groundCtx.globalCompositeOperation = 'destination-in';
+        groundCtx.drawImage(layers.midground, 0, 0, MEADOW_REF.width, MEADOW_REF.height);
+        // 同步保留草尖超出中景的像素不透明
+        groundCtx.globalCompositeOperation = 'source-over';
+
+        // 低角度日光擦过山脊
+        if (atmo.groundGlow > 0.01) {
+          const { x: sx } = atmo.sun;
+          groundCtx.save();
+          groundCtx.globalCompositeOperation = 'source-atop';
+          groundCtx.translate(sx, 440);
+          groundCtx.scale(1, 0.34);
+          const rimLight = groundCtx.createRadialGradient(0, 0, 0, 0, 0, 430);
+          rimLight.addColorStop(0, `${atmo.sunColor}8c`);
+          rimLight.addColorStop(0.4, `${atmo.sunColor}38`);
+          rimLight.addColorStop(1, `${atmo.sunColor}00`);
+          groundCtx.globalAlpha = atmo.groundGlow;
+          groundCtx.fillStyle = rimLight;
+          groundCtx.fillRect(-430, -430, 860, 860);
+          groundCtx.restore();
+        }
+
+        // M3 小屋白墙暖中性微提亮（防冷靛 multiply 把白墙乘青，椭圆缩放径向渐变零硬边）
+        if (atmo.cottageWarmLift > 0.01) {
+          const cg = COTTAGE_NIGHT_GUARD;
+          groundCtx.save();
+          groundCtx.globalCompositeOperation = 'source-atop';
+          groundCtx.translate(cg.cx, cg.cy);
+          groundCtx.scale(1, cg.ry / cg.rx);
+          const lg = groundCtx.createRadialGradient(0, 0, 16, 0, 0, cg.rx);
+          lg.addColorStop(0, cg.color);
+          lg.addColorStop(1, 'rgba(255, 244, 224, 0)');
+          groundCtx.globalAlpha = Math.min(cg.maxAlpha, atmo.cottageWarmLift * cg.maxAlpha * 0.72);
+          groundCtx.fillStyle = lg;
+          groundCtx.beginPath();
+          groundCtx.arc(0, 0, cg.rx, 0, Math.PI * 2);
+          groundCtx.fill();
+          groundCtx.restore();
+        }
+
+        ctx.drawImage(groundBuf, 0, 0);
+      } else {
+        drawGroundLayers(ctx);
+      }
     }
-    ctx.restore();
 
-    // L3b 背景点缀草簇与野花
-    for (const tuft of tufts) {
-      if (!tuft.isForeground) drawTuft(tuft, t);
-    }
+    // 小屋 5 扇暖黄窗灯与柔和溢光（绘于 multiply 之后，保持温暖透亮）
+    drawCottageWindows(atmo, t);
 
-    // L3c 极克制暖阳花絮微粒（8 颗）
+    // L3c 极克制微粒（白天暖阳花絮，夜晚极淡微光）
     for (const p of POLLEN) {
-      const px = (p.x + t * p.vx + Math.sin(t * 1.1 + p.phase) * 14) % (MEADOW_REF.width + 40) - 20;
+      const px =
+        ((p.x + t * p.vx + Math.sin(t * 1.1 + p.phase) * 14) % (MEADOW_REF.width + 40)) - 20;
       const py = p.y + Math.sin(t * 0.9 + p.phase) * 12;
-      const a = 0.28 + 0.22 * Math.sin(t * 1.5 + p.phase);
-      ctx.fillStyle = `rgba(255, 248, 224, ${a})`;
+      const a = (0.28 + 0.22 * Math.sin(t * 1.5 + p.phase)) * (1 - atmo.nightFactor * 0.45);
+      ctx.fillStyle = atmo.nightFactor > 0.5 ? `rgba(255, 232, 168, ${a})` : `rgba(255, 248, 224, ${a})`;
       ctx.beginPath();
-      ctx.arc(px, py, p.r, 0, Math.PI * 2);
+      ctx.arc(px, py, p.r * 0.55, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // L4a 独立可动猫咪（呼吸 + 3 段柔弯摆尾 + 双耳听风）
-    drawCat(t);
+    // L4a 精细水彩小猫（160×160 离屏 source-atop 吃环境光 + 窗侧暖轮廓光）
+    drawCatWithLighting(t, atmo);
 
-    // L4b 4 簇前景压脚草（自然遮挡猫爪底边）
+    // L4b 4 簇前景压脚草
     for (const tuft of tufts) {
-      if (tuft.isForeground) drawTuft(tuft, t);
+      if (tuft.isForeground) drawTuftTo(ctx, tuft, t, atmo.nightFactor);
     }
 
     ctx.restore();
@@ -438,9 +965,11 @@ export function initMeadow() {
     if (lastTs) {
       const dt = Math.min((ts - lastTs) / 1000, MEADOW_MOTION.maxDeltaSec);
       tSec += dt;
+      arrivalLeft = Math.max(0, arrivalLeft - dt);
+      pointer.now += (pointer.want - pointer.now) * Math.min(1, dt * 7);
     }
     lastTs = ts;
-    drawScene(tSec);
+    drawScene(tSec, false);
     raf = requestAnimationFrame(tick);
   };
 
@@ -451,30 +980,66 @@ export function initMeadow() {
     }
   };
 
-  const revealAndStart = () => {
-    if (tornDown || !ready || paused) return;
+  const revealCanvas = (startAnimation: boolean) => {
+    if (tornDown || !ready) return;
     syncTier();
     if (!shown) {
-      drawScene(tSec);
+      drawScene(tSec, !startAnimation);
       canvas.classList.add('is-ready');
       shown = true;
     }
-    scheduleLoop();
+    if (startAnimation && !paused) {
+      scheduleLoop();
+    }
   };
 
   const onResize = () => {
     if (tornDown) return;
     syncTier();
-    // 暂停态下用冻结的 tSec 重绘（仅当画布已展示接管后）
-    if (ready && shown) drawScene(tSec);
+    measureText();
+    if (ready && shown) drawScene(tSec, paused);
   };
 
   const onVisibility = () => {
     if (document.hidden) stopRaf();
-    else if (shown) scheduleLoop();
+    else if (shown && !paused) scheduleLoop();
   };
 
-  const loadLayeredAssets = async () => {
+  // 星表只在天色够暗时才下载，白天访问不多花流量
+  const requestStars = (atmo: SkyAtmosphere) => {
+    if (starsRequested || atmo.starAlpha < 0.01) return;
+    starsRequested = true;
+    import('../config/star-catalog').then(
+      ({ STAR_DATA }) => {
+        stars = decodeStars(STAR_DATA);
+        if (shown && !raf) drawScene(tSec, paused);
+      },
+      () => {}, // 取不到就只是少了星星
+    );
+  };
+
+  const skyLink = document.getElementById('sky-link');
+  const onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse') return;
+    const rect = hero.getBoundingClientRect();
+    const xf = computeCoverTransform(rect.width, rect.height, getFocalPoint(window.innerWidth), MEADOW_REF);
+    pointer.x = (e.clientX - rect.left - xf.offsetX) / xf.scale;
+    pointer.y = (e.clientY - rect.top - xf.offsetY) / xf.scale;
+    pointer.want = 1;
+  };
+  const onPointerLeave = () => {
+    pointer.want = 0;
+  };
+
+  // 暂停或减少动态时画面不动，但时间照走：每分钟换一次天色
+  const clockTimer = setInterval(() => {
+    if (tornDown || document.hidden || !paused || debugMinutes !== null) return;
+    const clock = currentClock();
+    if (ready && shown) drawScene(tSec, true);
+    else if (!isDaylightPosterWindow(clock.sceneMinutes)) void loadLayeredAssets(true);
+  }, 60000);
+
+  const loadLayeredAssets = async (staticSingleFrame = false) => {
     if (tornDown || ready || loading) return;
     loading = true;
     const isCompact = window.matchMedia(`(max-width: ${MEADOW_BREAKPOINTS.tabletMax}px)`).matches;
@@ -491,9 +1056,12 @@ export function initMeadow() {
       ready = true;
       loading = false;
       syncButton();
-      // 若加载中途用户已暂停或系统切换减少动态，保持静态海报不淡入替换，待恢复时再接管
       if (!paused) {
-        revealAndStart();
+        revealCanvas(true);
+      } else if (staticSingleFrame) {
+        arrivalLeft = 0;
+        // 减动效窗外时刻：精准渲染 1 帧静态昼夜画面，绝不启动 rAF
+        revealCanvas(false);
       }
     } catch {
       teardown();
@@ -507,11 +1075,11 @@ export function initMeadow() {
     syncButton();
     if (paused) {
       stopRaf();
-      if (ready && shown) drawScene(tSec);
+      if (ready && shown) drawScene(tSec, true);
     } else if (ready) {
-      revealAndStart();
+      revealCanvas(true);
     } else {
-      void loadLayeredAssets();
+      void loadLayeredAssets(false);
     }
   };
 
@@ -524,15 +1092,17 @@ export function initMeadow() {
     syncButton();
     if (paused) {
       stopRaf();
-      if (ready && shown) drawScene(tSec);
+      if (ready && shown) drawScene(tSec, true);
     } else if (ready) {
-      revealAndStart();
+      revealCanvas(true);
     } else {
-      void loadLayeredAssets();
+      void loadLayeredAssets(false);
     }
   };
 
   window.addEventListener('resize', onResize, { passive: true });
+  skyLink?.addEventListener('pointermove', onPointerMove, { passive: true });
+  skyLink?.addEventListener('pointerleave', onPointerLeave);
   document.addEventListener('visibilitychange', onVisibility);
   btn?.addEventListener('click', onToggleClick);
   reduceQuery.addEventListener('change', onReduceChange);
@@ -541,7 +1111,7 @@ export function initMeadow() {
     io = new IntersectionObserver(
       (entries) => {
         inView = entries.some((e) => e.isIntersecting);
-        if (inView && shown) scheduleLoop();
+        if (inView && shown && !paused) scheduleLoop();
         else stopRaf();
       },
       { threshold: 0.01 },
@@ -549,14 +1119,43 @@ export function initMeadow() {
     io.observe(hero);
   }
 
-  // Phase 0 → Phase 1 → Phase 2 分阶段启动
+  // 先把此刻的天色交给 CSS，再等底图解码、拉分层素材；减少动态时白昼直接用底图
+  if (paused) arrivalLeft = 0;
+  const clock = currentClock();
+  applyHeroAtmosphereDom(sampleSkyAtmosphere(clock.sceneMinutes, lastTone, textRegion));
   void waitPoster(poster).then(() => {
     if (tornDown) return;
+    measureText();
     syncButton();
     if (!paused) {
-      void loadLayeredAssets();
+      void loadLayeredAssets(false);
+    } else if (!isDaylightPosterWindow(clock.sceneMinutes)) {
+      void loadLayeredAssets(true);
     }
   });
 }
 
+/** 点天空：镜头抬起、天色沉下去，接到天文页的星空。新标签页等操作保持浏览器默认行为 */
+export function initSkyLink() {
+  const link = document.getElementById('sky-link') as HTMLAnchorElement | null;
+  const hero = document.getElementById('meadow-hero');
+  if (!link || !hero) return;
+  const root = document.documentElement;
+  link.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    e.preventDefault();
+    if (root.classList.contains('is-looking-up')) return;
+    const rect = hero.getBoundingClientRect();
+    // 键盘触发时没有坐标，从画面中间抬头
+    const x = e.detail === 0 ? 50 : ((e.clientX - rect.left) / rect.width) * 100;
+    hero.style.setProperty('--look-x', `${x.toFixed(1)}%`);
+    root.classList.add('is-looking-up');
+    setTimeout(() => window.location.assign(link.href), 620);
+  });
+  // 从天文页按返回键回来时复原
+  window.addEventListener('pageshow', () => root.classList.remove('is-looking-up'));
+}
+
+initSkyLink();
 initMeadow();

@@ -1,6 +1,9 @@
 // src/config/meadow-scene.ts
 // 纯 TS 场景契约与数学逻辑（禁止 import 图片、CSS、Astro 或 DOM API；仅用 Node 22 可擦除 TS 语法）
 
+export * from './meadow-sky.ts';
+export * from './meadow-clock.ts';
+
 export interface SceneSize {
   readonly width: number;
   readonly height: number;
@@ -37,7 +40,7 @@ export interface CoverTransform {
 export interface CloudSpriteDef {
   readonly id: string;
   readonly layer: 'far' | 'near';
-  /** 在 clouds.webp (512×256) 中的像素矩形 */
+  /** 在 clouds.webp (1024×256) 中的像素矩形 */
   readonly src: Rect;
   /** 在 1344×756 参考坐标系中的绘制宽/高与初始坐标 */
   readonly drawW: number;
@@ -45,7 +48,7 @@ export interface CloudSpriteDef {
   readonly initialX: number;
   readonly y: number;
   readonly alpha: number;
-  /** 速度倍率（乘以层基准速度；近云主云为 1.0 保证与云影 9.5 px/s 严格绑定） */
+  /** 速度倍率（乘以层基准速度；近云主云为 1.0 保证与云影严格绑定） */
   readonly speedFactor: number;
 }
 
@@ -128,6 +131,7 @@ export interface BreezePreferenceInput {
 export interface CatRigPose {
   /** 整组呼吸缩放 [1.000, 1.014] */
   readonly breathScaleY: number;
+  readonly breathScaleX: number;
   /** 尾巴 3 段柔弯角度（度），总和及每段叠加均受 ±10° 约束 */
   readonly tailSegmentDeg: readonly [number, number, number];
   /** 左耳听风轻抖角度（度），范围 [0, 8] */
@@ -167,9 +171,26 @@ export const MEADOW_BREAKPOINTS = {
 
 /** 海报 CSS object-position 与 Canvas2D 共享焦点 */
 export const MEADOW_FOCAL: Readonly<{ desktop: FocalPoint; mobile: FocalPoint }> = {
-  desktop: { fx: 0.50, fy: 0.54 },
-  mobile: { fx: 0.62, fy: 0.54 },
+  desktop: { fx: 0.50, fy: 0.36 },
+  mobile: { fx: 0.62, fy: 0.36 },
 } as const;
+
+/**
+ * 可点击天空的下沿：沿山脊、屋顶、树冠从左到右（参考坐标）。
+ * 由 midground-desktop.webp 的透明边界简化而来，整体上收几像素，点到屋顶和草地不会跳走。
+ */
+export const SKY_OUTLINE: readonly (readonly [number, number])[] = [
+  [0, 412], [60, 409], [105, 403], [145, 398], [180, 399], [240, 421], [285, 424], [325, 435], [440, 426],
+  [520, 440], [600, 448], [660, 436], [720, 428], [795, 440], [868, 429], [878, 408], [960, 338],
+  [1144, 303], [1200, 364], [1228, 390], [1246, 366], [1268, 342], [1290, 336], [1344, 354],
+];
+
+/** 整片天空的 clip-path，百分比坐标随画面缩放 */
+export function skyClipPath(): string {
+  const pct = (v: number, full: number) => `${Math.round((v / full) * 10000) / 100}%`;
+  return `polygon(0% 0%, 100% 0%, ${[...SKY_OUTLINE].reverse()
+    .map(([x, y]) => `${pct(x, MEADOW_REF.width)} ${pct(y, MEADOW_REF.height)}`).join(', ')})`;
+}
 
 /** 动效核心参数（参考坐标系 1344×756） */
 export const MEADOW_MOTION = {
@@ -177,10 +198,10 @@ export const MEADOW_MOTION = {
   skyBreathPeriodSec: 18,
   skyBreathAmp: 0.015,
   /** L1 远云速度（与近云互质比，避免机械同频） */
-  farCloudSpeedPx: 3.7,
+  farCloudSpeedPx: 2.6,
   /** L1 近云与 L3 地面云影严格同源速度（px/s） */
-  nearCloudSpeedPx: 9.5,
-  shadowSpeedPx: 9.5,
+  nearCloudSpeedPx: 5.2,
+  shadowSpeedPx: 5.2,
   /** L3 行波风场参数 */
   windTimeFreq1: 1.85,
   windSpaceFreq1: 0.0085,
@@ -234,10 +255,11 @@ export const CAT_FOREGROUND_TUFT_ANCHORS: readonly {
 ];
 
 export const CLOUD_SPRITES: readonly CloudSpriteDef[] = [
-  { id: 'far1', layer: 'far', src: { x: 0, y: 0, w: 256, h: 128 }, drawW: 420, drawH: 210, initialX: 625, y: 204, alpha: 0.78, speedFactor: 1 },
-  { id: 'far2', layer: 'far', src: { x: 256, y: 0, w: 256, h: 128 }, drawW: 360, drawH: 180, initialX: 1210, y: 192, alpha: 0.78, speedFactor: 1 },
-  { id: 'near1', layer: 'near', src: { x: 0, y: 128, w: 256, h: 128 }, drawW: 540, drawH: 270, initialX: 938, y: 158, alpha: 0.94, speedFactor: 1 },
-  { id: 'near2', layer: 'near', src: { x: 256, y: 128, w: 256, h: 128 }, drawW: 260, drawH: 130, initialX: -84, y: 145, alpha: 0.94, speedFactor: 1 },
+  { id: 'wisp1', layer: 'far', src: { x: 752, y: 0, w: 160, h: 80 }, drawW: 190, drawH: 95, initialX: 610, y: 84, alpha: 0.7, speedFactor: 1 },
+  { id: 'wisp2', layer: 'far', src: { x: 752, y: 84, w: 140, h: 60 }, drawW: 200, drawH: 86, initialX: 1120, y: 120, alpha: 0.72, speedFactor: 1.2 },
+  { id: 'far1', layer: 'far', src: { x: 344, y: 0, w: 200, h: 120 }, drawW: 216, drawH: 130, initialX: 560, y: 290, alpha: 0.86, speedFactor: 1 },
+  { id: 'near1', layer: 'near', src: { x: 0, y: 0, w: 340, h: 250 }, drawW: 360, drawH: 265, initialX: 880, y: 158, alpha: 0.96, speedFactor: 1 },
+  { id: 'near2', layer: 'near', src: { x: 548, y: 0, w: 200, h: 120 }, drawW: 230, drawH: 138, initialX: 1290, y: 196, alpha: 0.94, speedFactor: 1 },
 ];
 
 export const FLORA_SPRITES: readonly FloraSpriteDef[] = [
@@ -273,9 +295,9 @@ export const MEADOW_ASSET_BUDGETS: Readonly<Record<
   posterMobile: { filename: 'meadow-hero-780.webp', width: 780, height: 439, maxBytes: 85 * 1024, alpha: false },
   midgroundDesktop: { filename: 'midground-desktop.webp', ...MEADOW_REF, maxBytes: 220 * 1024, alpha: true },
   midgroundMobile: { filename: 'midground-mobile.webp', width: 780, height: 439, maxBytes: 120 * 1024, alpha: true },
-  clouds: { filename: 'clouds.webp', width: 512, height: 256, maxBytes: 30 * 1024, alpha: true },
+  clouds: { filename: 'clouds.webp', width: 1024, height: 256, maxBytes: 56 * 1024, alpha: true },
   floraAtlas: { filename: 'flora-atlas.webp', width: 512, height: 256, maxBytes: 35 * 1024, alpha: true },
-  catRig: { filename: 'cat-rig.webp', width: 384, height: 384, maxBytes: 25 * 1024, alpha: true },
+  catRig: { filename: 'cat-rig.webp', width: 384, height: 384, maxBytes: 28 * 1024, alpha: true },
 };
 
 export function getViewportTier(viewportWidth: number): ViewportTier {
@@ -367,13 +389,22 @@ const tailCycle = timeline(73, motion.tailSwingSec + motion.tailPauseMinSec, mot
 const earCycle = timeline(19, motion.earIntervalMinSec, motion.earIntervalMaxSec);
 const smooth = (x: number) => x * x * (3 - 2 * x);
 
-export function sampleCatRigPose(tSec: number): CatRigPose {
+// 0.82 sin(x) + 0.18 sin(2x) 在 0.72 cos²(x) + 0.82 cos(x) - 0.36 = 0 时达到峰值。
+const peakAngle = Math.acos((Math.sqrt(0.82 ** 2 + 4 * 0.72 * 0.36) - 0.82) / 1.44);
+const wave = (angle: number) => 0.82 * Math.sin(angle) + 0.18 * Math.sin(2 * angle);
+const tailPeak = wave(peakAngle);
+
+export function sampleCatRigPose(tSec: number, nightFactor = 0): CatRigPose {
   const t = Math.max(0, tSec);
+  const pace = 1 - 0.2 * Math.min(1, Math.max(0, nightFactor));
+  const breath = (1 - Math.cos(tau * t / motion.catBreathPeriodSec)) / 2;
   const bend = (segment: number, weight: number) => {
-    const time = t - segment * motion.tailPhaseLagSec;
+    const time = t * pace - segment * motion.tailPhaseLagSec;
     if (time <= 0) return 0;
     const phase = tailCycle(time).age / motion.tailSwingSec;
-    return phase >= 1 ? 0 : weight * motion.tailMaxDeg * Math.sin(tau * smooth(phase));
+    if (phase >= 1) return 0;
+    const swing = wave(tau * smooth(phase)) / tailPeak;
+    return weight * motion.tailMaxDeg * Math.max(-1, Math.min(1, swing));
   };
   const { age, index } = earCycle(t);
   const twitch = (ms: number) => {
@@ -382,7 +413,8 @@ export function sampleCatRigPose(tSec: number): CatRigPose {
       (motion.earTwitchMs - ms) / (motion.earTwitchMs - motion.earFlickMs));
   };
   return {
-    breathScaleY: 1 + motion.catBreathAmp / 2 * (1 - Math.cos(tau * t / motion.catBreathPeriodSec)),
+    breathScaleY: 1 + motion.catBreathAmp * breath,
+    breathScaleX: 1 - 0.004 * breath,
     tailSegmentDeg: [bend(0, 0.2), bend(1, 0.35), bend(2, 0.45)],
     earLDeg: index % 3 === 1 ? 0 : twitch(age * 1000),
     earRDeg: index % 3 === 2 ? 0 : twitch(age * 1000 - (index % 3 === 0 ? 70 : 0)),

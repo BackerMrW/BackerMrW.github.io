@@ -1,14 +1,14 @@
 ---
-import { activeThemes } from '../../config/themes';
+import { cardThemes } from '../../config/themes';
 import { PATHS } from '../../config/routes';
 
-const themes = activeThemes();
+const themes = cardThemes();
 // 主题数 > 4 时顶栏仅保留核心入口（账户），全量主题由主页橱窗承载
 const navThemes = themes.length <= 4 ? themes : [];
 ---
 
 <header class="hub-header">
-  <nav class="hub-nav" aria-label="站点导航">
+  <nav class:list={["hub-nav", { solo: navThemes.length === 0 }]} aria-label="站点导航">
     {navThemes.map((t) => <a href={t.path}>{t.title}</a>)}
     <a class="account-link" href={PATHS.account}>账户</a>
   </nav>
@@ -34,6 +34,7 @@ const navThemes = themes.length <= 4 ? themes : [];
     -webkit-backdrop-filter: blur(12px);
     border: 1px solid rgba(154, 144, 126, 0.32);
     box-shadow: 0 4px 18px rgba(45, 52, 46, 0.08);
+    transition: background-color 0.6s ease, border-color 0.6s ease, box-shadow 0.6s ease;
   }
   .hub-nav a {
     display: inline-flex;
@@ -47,10 +48,34 @@ const navThemes = themes.length <= 4 ? themes : [];
     color: var(--text);
     text-decoration: none;
     border-radius: 999px;
-    transition: color 0.15s, background-color 0.15s;
+    transition: color 0.6s ease, background-color 0.15s ease;
+  }
+  .hub-nav.solo {
+    padding: 1px;
+  }
+  .hub-nav.solo a {
+    padding: 0 22px;
   }
   .hub-nav a:hover {
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  :global(.meadow-hero[data-sky-tone='night']) .hub-nav {
+    background: rgba(18, 28, 46, 0.72);
+    border-color: rgba(246, 242, 234, 0.22);
+    box-shadow: 0 4px 20px rgba(6, 12, 24, 0.28);
+  }
+  :global(.meadow-hero[data-sky-tone='night']) .hub-nav a {
+    color: #f6f2ea;
+  }
+  :global(.meadow-hero[data-sky-tone='night']) .hub-nav a:hover {
+    color: #ffe8a6;
+    background: rgba(246, 242, 234, 0.12);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hub-nav,
+    .hub-nav a {
+      transition: none;
+    }
   }
 </style>
