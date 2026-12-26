@@ -1147,20 +1147,24 @@ export function initSkyLink(scene: MeadowScene | undefined) {
   link.addEventListener('pointerdown', warm);
   link.addEventListener('focus', warm);
 
-  let waiting = false;
+  let pressed = 0; // 点下去的时刻；0 表示没有在等过渡代码
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') pressed = 0;
+  });
   link.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !scene.live()) return;
     e.preventDefault();
-    if (waiting) return;
-    waiting = true;
+    if (pressed) return;
+    const mine = (pressed = performance.now());
     // 键盘触发时没有坐标，不画光晕
     const at = e.detail === 0 ? null : { x: e.clientX, y: e.clientY };
     void Promise.race([load(), new Promise<null>((done) => setTimeout(done, 150, null))]).then((flight) => {
-      waiting = false;
+      if (pressed !== mine) return;
+      pressed = 0;
       const view = flight && scene.live() ? scene.lookUp() : null;
       try {
         if (!flight || !view) throw new Error('not ready');
-        flight.fly(view, at);
+        flight.fly(view, at, mine);
       } catch {
         window.location.assign(link.href);
       }

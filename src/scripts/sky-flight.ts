@@ -22,7 +22,6 @@ const DEEP_BLUE: Rgb = [27, 49, 99];
 const FLAG = 'backermrw:from-sky';
 const EASE = 'cubic-bezier(.6, 0, .2, 1)';
 const LIFT_OFF = 140;
-const PHOTO_FADE = 260;
 /** 换页迟迟没有发生（被停止加载、断网）时，过这么久就把首页还给用户 */
 const GIVE_UP = 10000;
 
@@ -169,7 +168,8 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
     return day;
   };
 
-  const fly = (scene: FlightScene, at: { x: number; y: number } | null) => {
+  /** pressed：点下去的时刻（performance.now），等代码下载的时间也算在内 */
+  const fly = (scene: FlightScene, at: { x: number; y: number } | null, pressed: number) => {
     if (stop) return;
     warm();
     const { node, ready } = loadPhoto();
@@ -192,9 +192,10 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
     };
     let animations: Animation[] = [];
     let phase: 'fly' | 'leave' | 'back' = 'fly';
-    const born = performance.now();
+    let timers: number[] = [];
 
     const reset = (fadeMs: number) => {
+      timers.forEach(clearTimeout);
       removeEventListener('keydown', onKey, true);
       removeEventListener('click', onClick, true);
       removeEventListener('pageshow', onShow);
@@ -213,6 +214,18 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
     };
     stop = reset;
 
+    const go = () => {
+      timers.forEach(clearTimeout); // 重试时重新计时，不然新的换页会被上一次的时限停掉
+      location.assign(link.href);
+      timers = [
+        window.setTimeout(() => (status.textContent = '正在打开天文…'), 1000),
+        window.setTimeout(() => {
+          window.stop(); // 首页还回去以后，迟到的页面不能再突然跳出来
+          forget();
+          reset(200);
+        }, GIVE_UP),
+      ];
+    };
     const leave = () => {
       if (phase !== 'fly') return;
       phase = 'leave';
@@ -221,21 +234,14 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       } catch {
         // 存不了就只是文字不淡入
       }
-      location.assign(link.href);
-      setTimeout(() => {
-        if (phase === 'leave' && stop === reset) status.textContent = '正在打开天文…';
-      }, 1000);
-      setTimeout(() => {
-        if (phase !== 'leave' || stop !== reset) return;
-        forget();
-        reset(200);
-      }, GIVE_UP);
+      go();
     };
 
     const cancel = () => {
       if (phase === 'back') return;
       if (phase === 'leave') window.stop();
       phase = 'back';
+      timers.forEach(clearTimeout);
       forget();
       root.classList.remove('is-looking-up');
       animations.forEach((a) => {
@@ -264,8 +270,8 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       e.preventDefault();
       e.stopPropagation();
       // 连点两下不算催促；看够了再点一下就直接过去
-      if (performance.now() - born <= 250) return;
-      if (phase === 'leave') location.assign(link.href); // 上一次换页可能被停掉了，再试一次
+      if (performance.now() - pressed <= 250) return;
+      if (phase === 'leave') go(); // 上一次换页可能被停掉了，再试一次
       else leave();
     };
     const onShow = (e: PageTransitionEvent) => {
@@ -274,7 +280,12 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
     addEventListener('keydown', onKey, true);
     addEventListener('click', onClick, true);
     // 终帧和天文页第一帧本来就一样，再叠全站的淡入淡出反而会闪一下
-    const onSwap = (e: Event) => (e as Event & { viewTransition?: { skipTransition(): void } | null }).viewTransition?.skipTransition();
+    const onSwap = (e: Event) => {
+      const fade = (e as Event & { viewTransition?: ViewTransition | null }).viewTransition;
+      if (!fade) return;
+      fade.ready.catch(() => {}); // 跳过时它必然落空，不算错误
+      fade.skipTransition();
+    };
     addEventListener('pageshow', onShow);
     addEventListener('pageswap', onSwap);
     addEventListener('resize', onResize);
@@ -310,17 +321,18 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       // 照片比天空远，落得慢一点
       frame.animate([y(-vh * 0.12), y(0)], timing),
     ];
-    let readyAt = 0;
-    void ready.then((ok) => {
+    let shown: Promise<unknown> | undefined;
+    const arrived = ready.then((ok) => {
       if (!ok) return;
-      readyAt = performance.now();
       frame.classList.add('is-ready');
+      // 按浏览器真正播完淡入算，不按时间估：主线程忙的时候淡入会晚开始
+      const fades = frame.getAnimations().filter((a) => a instanceof CSSTransition);
+      shown = Promise.all(fades.map((a) => a.finished)).catch(() => {});
     });
     Promise.all(animations.map((a) => a.finished)).then(async () => {
       if (phase !== 'fly') return;
-      if (!readyAt) await Promise.race([ready, wait(400)]);
-      // 照片要完全显现，和天文页的第一帧才一样
-      if (readyAt) await wait(PHOTO_FADE - (performance.now() - readyAt));
+      if (!shown) await Promise.race([arrived, wait(400)]);
+      await shown; // 照片要完全显现，和天文页的第一帧才一样
       leave();
     }, () => {});
   };

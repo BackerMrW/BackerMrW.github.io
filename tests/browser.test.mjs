@@ -18,7 +18,9 @@ before(async () => {
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     const found = existsSync(file);
     if (!found) file = join(DIST_CLIENT, '404.html');
-    res.writeHead(found ? 200 : 404, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-length': statSync(file).size });
+    const headers = { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-length': statSync(file).size };
+    if (extname(file) === '.html') headers['cache-control'] = 'private, no-store'; // 和线上一致
+    res.writeHead(found ? 200 : 404, headers);
     createReadStream(file).pipe(res);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -501,14 +503,61 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     });
   }
 
-  test('照片来得晚时，等它完全显现再换页', async () => {
+  test('过渡代码还没到时按 Esc 也能取消；等代码的时间算在“连点”里', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
-    await page.addInitScript(() => addEventListener('beforeunload', () => {
-      const photo = document.querySelector('.flight-photo');
-      if (photo) sessionStorage.setItem('opacity', getComputedStyle(photo).opacity);
-    }));
-    // 点击前就开始下载，在移动快结束时才到
+    let release;
+    const arrived = new Promise((done) => (release = done));
+    await page.route(/sky-flight/, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    await page.goto(base + '/?skyTime=12:30');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.evaluate(() => {
+      document.getElementById('sky-link').click();
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    await page.waitForTimeout(500); // 没取消的话 150 毫秒后就跳走了
+    assert.equal(new URL(page.url()).pathname, '/');
+    release();
+    await readyToFly(page);
+    assert.equal(await page.evaluate(FLYING), false);
+
+    await page.evaluate(() => {
+      const link = document.getElementById('sky-link');
+      new MutationObserver((_, watch) => {
+        if (!document.documentElement.classList.contains('is-looking-up')) return;
+        watch.disconnect();
+        document.getAnimations().forEach((a) => a.pause()); // 定住动画：能过去只能是因为第二下
+        link.click();
+      }).observe(document.documentElement, { attributes: true });
+      link.click();
+      const end = performance.now() + 260;
+      while (performance.now() < end);
+    });
+    await page.waitForURL('**/astro/', { timeout: 5000 });
+    await context.close();
+  });
+
+  test('照片来得晚、浏览器又忙时，等它完全显现再换页', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      addEventListener('beforeunload', () => {
+        const photo = document.querySelector('.flight-photo');
+        if (photo) sessionStorage.setItem('opacity', getComputedStyle(photo).opacity);
+      });
+      const real = window.setTimeout;
+      window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 400 ? 8000 : ms, ...rest); // 慢机器上也等得到照片
+      new MutationObserver((_, watch) => {
+        if (!document.querySelector('.flight-photo.is-ready')) return;
+        watch.disconnect();
+        const end = performance.now() + 150;
+        while (performance.now() < end);
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
+    // 点击前就开始下载，移动结束以后才到
     let release;
     const arrived = new Promise((done) => (release = done));
     await page.route(/\/m31/, async (route) => {
@@ -518,7 +567,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.goto(base + '/?skyTime=12:30');
     await readyToFly(page);
     await page.mouse.click(700, 200);
-    await page.waitForFunction(() => (window.moves ??= document.getAnimations().filter((a) => a.effect.target?.matches('.flight-layer'))).some((a) => a.effect.getComputedTiming().progress > 0.9));
+    await page.waitForFunction(() => (window.moves ??= document.getAnimations().filter((a) => a.effect.target?.matches('.flight-layer'))).some((a) => a.playState === 'finished'));
     release();
     await page.waitForURL('**/astro/');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('opacity')), '1');
@@ -550,6 +599,17 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     assert.equal(await page.evaluate(FLYING), false);
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hub-page')).transform), 'none');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('backermrw:from-sky')), null);
+
+    // 页面只是来得太晚：首页还回去以后不能再突然跳走
+    await page.unroute('**/astro/');
+    await page.route('**/astro/', async (route) => {
+      await new Promise((done) => setTimeout(done, 5500));
+      await route.continue().catch(() => {});
+    });
+    await page.mouse.click(700, 200);
+    await page.waitForTimeout(7500);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.equal(await page.locator('.sky-flight').count(), 0);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -559,6 +619,8 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     const cached = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', ignoreDefaultArgs: ['--disable-back-forward-cache'] });
     try {
       const page = await (await cached.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
       await page.goto(base + '/?skyTime=12:30');
       await readyToFly(page);
       await page.evaluate(() => addEventListener('pageshow', (e) => { window.restored = e.persisted; }));
@@ -572,6 +634,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
       await page.mouse.click(700, 200);
       await page.waitForFunction(FLYING);
       await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
     } finally {
       await cached.close();
     }
