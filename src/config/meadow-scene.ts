@@ -65,34 +65,6 @@ export interface FloraSpriteDef {
   readonly anchorY: number;
 }
 
-export type CatPartKey = 'body' | 'tail' | 'earL' | 'earR';
-
-export interface CatPartDef {
-  readonly key: CatPartKey;
-  /** 在 cat-rig.webp (384×384) 中的像素矩形 */
-  readonly src: Rect;
-  /** 在 1344×756 参考坐标系中的绘制宽/高 */
-  readonly drawW: number;
-  readonly drawH: number;
-  /** 部件自身枢轴（归一化 [0, 1]，呼吸原点/尾根/耳根） */
-  readonly pivotX: number;
-  readonly pivotY: number;
-  /** 相对于 cat-rig 根锚点 (baseX, baseY) 的偏移（参考坐标系 px） */
-  readonly offsetX: number;
-  readonly offsetY: number;
-  /** 向内重叠区像素（tail/earL/earR 必须 >= 8，防极限角露缝） */
-  readonly overlapPx: number;
-  /** 允许最大旋转角（度）：body=0, tail=10, earL/earR=8 */
-  readonly maxAngleDeg: number;
-}
-
-export interface CatRigSpec {
-  /** 猫咪坐姿底部中心在 1344×756 参考坐标系中的锚点（整组呼吸变换原点） */
-  readonly baseX: number;
-  readonly baseY: number;
-  readonly parts: Readonly<Record<CatPartKey, CatPartDef>>;
-}
-
 export interface GrassTuftInstance {
   readonly spriteIndex: number;
   /** 底部根部中心在 1344×756 参考坐标系中的位置 */
@@ -128,18 +100,6 @@ export interface BreezePreferenceInput {
   readonly savedState: 'paused' | 'playing' | null;
 }
 
-export interface CatRigPose {
-  /** 整组呼吸缩放 [1.000, 1.014] */
-  readonly breathScaleY: number;
-  readonly breathScaleX: number;
-  /** 尾巴 3 段柔弯角度（度），总和及每段叠加均受 ±10° 约束 */
-  readonly tailSegmentDeg: readonly [number, number, number];
-  /** 左耳听风轻抖角度（度），范围 [0, 8] */
-  readonly earLDeg: number;
-  /** 右耳听风轻抖角度（度），范围 [0, 8] */
-  readonly earRDeg: number;
-}
-
 /** MeadowHero.astro 通过 data-layers JSON 传给 meadow.ts 的分层资源 URL */
 export interface MeadowLayerUrls {
   readonly midgroundDesktop: string;
@@ -170,9 +130,11 @@ export const MEADOW_BREAKPOINTS = {
 } as const;
 
 /** 海报 CSS object-position 与 Canvas2D 共享焦点 */
-export const MEADOW_FOCAL: Readonly<{ desktop: FocalPoint; mobile: FocalPoint }> = {
+export const MEADOW_FOCAL: Readonly<{ desktop: FocalPoint; mobile: FocalPoint; wideFy: number }> = {
   desktop: { fx: 0.50, fy: 0.36 },
   mobile: { fx: 0.62, fy: 0.36 },
+  /** 视口宽高比 ≥ 9/5 时多裁一点天空，小猫和草地才不会落进底部渐隐 */
+  wideFy: 0.7,
 } as const;
 
 /**
@@ -207,21 +169,6 @@ export const MEADOW_MOTION = {
   windSpaceFreq1: 0.0085,
   windTimeFreq2: 2.9,
   windSpaceFreq2: 0.014,
-  /** L4 猫咪整组呼吸（无上身刚体偏转） */
-  catBreathPeriodSec: 3.8,
-  catBreathAmp: 0.014,
-  /** L4 尾巴 3 段柔弯慢摆 */
-  tailMaxDeg: 10,
-  tailSwingSec: 3.2,
-  tailPauseMinSec: 2.5,
-  tailPauseMaxSec: 4.5,
-  tailPhaseLagSec: 0.18,
-  /** L4 双耳听风轻抖 */
-  earMaxDeg: 8,
-  earTwitchMs: 260,
-  earFlickMs: 90,
-  earIntervalMinSec: 3.5,
-  earIntervalMaxSec: 7.5,
   /** 单帧步进保护上限（秒） */
   maxDeltaSec: 0.05,
   /** Canvas 首帧淡入时长（ms） */
@@ -238,7 +185,7 @@ export const GRASS_DENSITY_TIERS: Readonly<Record<ViewportTier, GrassDensityTier
 export const MEADOW_GRASS_BOUNDS: Rect = { x: 20, y: 523, w: 1304, h: 227 };
 export const MEADOW_EXCLUSION_ZONES: readonly ExclusionZone[] = [
   { id: 'cottage', x: 867, y: 294, w: 390, h: 242 },
-  { id: 'cat', x: 826, y: 479, w: 70, h: 72 },
+  { id: 'cat', x: 798, y: 490, w: 76, h: 80 },
 ];
 
 export const CAT_FOREGROUND_TUFT_ANCHORS: readonly {
@@ -248,10 +195,10 @@ export const CAT_FOREGROUND_TUFT_ANCHORS: readonly {
   readonly flipX: 1 | -1;
   readonly spriteIndex: number;
 }[] = [
-  { x: 839, y: 538, scale: 0.48, flipX: 1, spriteIndex: 0 },
-  { x: 848, y: 540, scale: 0.4, flipX: -1, spriteIndex: 1 },
-  { x: 864, y: 539, scale: 0.44, flipX: 1, spriteIndex: 2 },
-  { x: 881, y: 541, scale: 0.5, flipX: -1, spriteIndex: 0 },
+  { x: 805, y: 565, scale: 0.66, flipX: 1, spriteIndex: 0 },
+  { x: 820, y: 567, scale: 0.55, flipX: -1, spriteIndex: 1 },
+  { x: 837, y: 568, scale: 0.68, flipX: 1, spriteIndex: 2 },
+  { x: 856, y: 568, scale: 0.62, flipX: -1, spriteIndex: 0 },
 ];
 
 export const CLOUD_SPRITES: readonly CloudSpriteDef[] = [
@@ -272,21 +219,6 @@ export const FLORA_SPRITES: readonly FloraSpriteDef[] = [
   anchorX: 0.5, anchorY: 0.96,
 }));
 
-// Offsets locate each pivot relative to the seated cat's feet.
-export const CAT_RIG: CatRigSpec = {
-  baseX: 854, baseY: 537,
-  parts: {
-    body: { key: 'body', src: { x: 0, y: 0, w: 256, h: 320 }, drawW: 32, drawH: 40,
-      pivotX: 0.5, pivotY: 1, offsetX: 0, offsetY: 0, overlapPx: 0, maxAngleDeg: 0 },
-    tail: { key: 'tail', src: { x: 0, y: 320, w: 192, h: 64 }, drawW: 24, drawH: 8,
-      pivotX: 0.125, pivotY: 0.5, offsetX: 10, offsetY: -2, overlapPx: 24, maxAngleDeg: 10 },
-    earL: { key: 'earL', src: { x: 256, y: 0, w: 64, h: 80 }, drawW: 8, drawH: 10,
-      pivotX: 0.5, pivotY: 0.8, offsetX: -11, offsetY: -38, overlapPx: 16, maxAngleDeg: 8 },
-    earR: { key: 'earR', src: { x: 320, y: 0, w: 64, h: 80 }, drawW: 8, drawH: 10,
-      pivotX: 0.5, pivotY: 0.8, offsetX: -3, offsetY: -38, overlapPx: 16, maxAngleDeg: 8 },
-  },
-};
-
 export const MEADOW_ASSET_BUDGETS: Readonly<Record<
   'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'clouds' | 'floraAtlas' | 'catRig',
   AssetBudgetRule
@@ -297,7 +229,7 @@ export const MEADOW_ASSET_BUDGETS: Readonly<Record<
   midgroundMobile: { filename: 'midground-mobile.webp', width: 780, height: 439, maxBytes: 120 * 1024, alpha: true },
   clouds: { filename: 'clouds.webp', width: 1024, height: 256, maxBytes: 56 * 1024, alpha: true },
   floraAtlas: { filename: 'flora-atlas.webp', width: 512, height: 256, maxBytes: 35 * 1024, alpha: true },
-  catRig: { filename: 'cat-rig.webp', width: 384, height: 384, maxBytes: 28 * 1024, alpha: true },
+  catRig: { filename: 'cat-rig.webp', width: 512, height: 288, maxBytes: 48 * 1024, alpha: true },
 };
 
 export function getViewportTier(viewportWidth: number): ViewportTier {
@@ -305,8 +237,9 @@ export function getViewportTier(viewportWidth: number): ViewportTier {
   return viewportWidth <= MEADOW_BREAKPOINTS.tabletMax ? 'tablet' : 'desktop';
 }
 
-export function getFocalPoint(viewportWidth: number): FocalPoint {
-  return viewportWidth <= MEADOW_BREAKPOINTS.tabletMax ? MEADOW_FOCAL.mobile : MEADOW_FOCAL.desktop;
+export function getFocalPoint(viewportWidth: number, wide = false): FocalPoint {
+  const focal = viewportWidth <= MEADOW_BREAKPOINTS.tabletMax ? MEADOW_FOCAL.mobile : MEADOW_FOCAL.desktop;
+  return wide ? { fx: focal.fx, fy: MEADOW_FOCAL.wideFy } : focal;
 }
 
 export function computeCoverTransform(
@@ -366,59 +299,6 @@ export function sampleCloudX(initialX: number, speedPx: number, tSec: number, sp
   const span = refWidth + spriteWidth;
   const position = (initialX + speedPx * tSec + spriteWidth / 2) % span;
   return (position < 0 ? position + span : position) - spriteWidth / 2;
-}
-
-// Precompute irregular intervals so seeking to any frame has bounded cost.
-function timeline(seed: number, min: number, max: number) {
-  const random = randomSequence(seed);
-  const starts: number[] = [];
-  let period = 0;
-  for (let i = 0; i < 32; i++) {
-    starts.push(period);
-    period += min + random() * (max - min);
-  }
-  return (seconds: number) => {
-    const t = seconds % period;
-    const index = starts.findLastIndex(start => start <= t);
-    return { age: t - starts[index], index };
-  };
-}
-
-const motion = MEADOW_MOTION;
-const tailCycle = timeline(73, motion.tailSwingSec + motion.tailPauseMinSec, motion.tailSwingSec + motion.tailPauseMaxSec);
-const earCycle = timeline(19, motion.earIntervalMinSec, motion.earIntervalMaxSec);
-const smooth = (x: number) => x * x * (3 - 2 * x);
-
-// 0.82 sin(x) + 0.18 sin(2x) 在 0.72 cos²(x) + 0.82 cos(x) - 0.36 = 0 时达到峰值。
-const peakAngle = Math.acos((Math.sqrt(0.82 ** 2 + 4 * 0.72 * 0.36) - 0.82) / 1.44);
-const wave = (angle: number) => 0.82 * Math.sin(angle) + 0.18 * Math.sin(2 * angle);
-const tailPeak = wave(peakAngle);
-
-export function sampleCatRigPose(tSec: number, nightFactor = 0): CatRigPose {
-  const t = Math.max(0, tSec);
-  const pace = 1 - 0.2 * Math.min(1, Math.max(0, nightFactor));
-  const breath = (1 - Math.cos(tau * t / motion.catBreathPeriodSec)) / 2;
-  const bend = (segment: number, weight: number) => {
-    const time = t * pace - segment * motion.tailPhaseLagSec;
-    if (time <= 0) return 0;
-    const phase = tailCycle(time).age / motion.tailSwingSec;
-    if (phase >= 1) return 0;
-    const swing = wave(tau * smooth(phase)) / tailPeak;
-    return weight * motion.tailMaxDeg * Math.max(-1, Math.min(1, swing));
-  };
-  const { age, index } = earCycle(t);
-  const twitch = (ms: number) => {
-    if (t < motion.earIntervalMinSec || ms < 0 || ms >= motion.earTwitchMs) return 0;
-    return motion.earMaxDeg * smooth(ms < motion.earFlickMs ? ms / motion.earFlickMs :
-      (motion.earTwitchMs - ms) / (motion.earTwitchMs - motion.earFlickMs));
-  };
-  return {
-    breathScaleY: 1 + motion.catBreathAmp * breath,
-    breathScaleX: 1 - 0.004 * breath,
-    tailSegmentDeg: [bend(0, 0.2), bend(1, 0.35), bend(2, 0.45)],
-    earLDeg: index % 3 === 1 ? 0 : twitch(age * 1000),
-    earRDeg: index % 3 === 2 ? 0 : twitch(age * 1000 - (index % 3 === 0 ? 70 : 0)),
-  };
 }
 
 export function parseLayerUrls(raw: string | undefined | null): MeadowLayerUrls | null {

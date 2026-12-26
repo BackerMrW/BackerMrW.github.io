@@ -396,7 +396,7 @@ export function sampleSkyAtmosphere(
     starAlpha, cloudTop: hex(6), cloudBase: hex(7), cloudAlpha,
     groundMultiply: hex(8), groundGlow,
     cottageWarmLift: nightFactor, windowGlow, catRimGlow: windowGlow * nightFactor, nightFactor,
-    heroFadeMid: hex(9), heroFadeStartPct: 78 - 4 * nightFactor, heroFadeMidPct: 93 - 2 * nightFactor,
+    heroFadeMid: hex(9), heroFadeStartPct: 84 - 3 * nightFactor, heroFadeMidPct: 96 - nightFactor,
   };
   const { x0, x1, y0, y1 } = text;
   const light = { atmo: base as unknown as SkyAtmosphere };

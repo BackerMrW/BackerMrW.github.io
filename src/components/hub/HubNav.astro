@@ -16,13 +16,16 @@ const navThemes = themes.length <= 4 ? themes : [];
 
 <style>
   .hub-header {
-    position: relative;
+    position: absolute;
+    inset: 0 0 auto;
     z-index: 5;
+    pointer-events: none;
     display: flex;
     justify-content: flex-end;
     padding: 16px clamp(16px, 4vw, 32px) 0;
   }
   .hub-nav {
+    pointer-events: auto;
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
@@ -60,15 +63,15 @@ const navThemes = themes.length <= 4 ? themes : [];
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
-  :global(.meadow-hero[data-sky-tone='night']) .hub-nav {
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .hub-nav {
     background: rgba(18, 28, 46, 0.72);
     border-color: rgba(246, 242, 234, 0.22);
     box-shadow: 0 4px 20px rgba(6, 12, 24, 0.28);
   }
-  :global(.meadow-hero[data-sky-tone='night']) .hub-nav a {
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .hub-nav a {
     color: #f6f2ea;
   }
-  :global(.meadow-hero[data-sky-tone='night']) .hub-nav a:hover {
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .hub-nav a:hover {
     color: #ffe8a6;
     background: rgba(246, 242, 234, 0.12);
   }

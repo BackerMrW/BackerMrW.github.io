@@ -11,7 +11,7 @@ const items = modules.filter((m) => m.enabled);
 ---
 
 <header>
-  <div class="wrap bar">
+  <div class="band"><div class="wrap bar">
     <div class="brand-group">
       <a class="brand" href={PATHS.home} aria-label={`${site.name}，返回主页`}>{site.name}</a>
       <span class="sep" aria-hidden="true">/</span>
@@ -23,7 +23,7 @@ const items = modules.filter((m) => m.enabled);
       </div>
       <a class="login" href={PATHS.account}>账户</a>
     </nav>
-  </div>
+  </div></div>
 </header>
 
 <style>
@@ -31,6 +31,10 @@ const items = modules.filter((m) => m.enabled);
     position: sticky;
     top: 0;
     z-index: 5;
+    /* 不占高度：手机上导航有两行，照片也总是从最顶上开始 */
+    height: 0;
+  }
+  .band {
     background: linear-gradient(
       color-mix(in srgb, var(--bg) 95%, transparent),
       color-mix(in srgb, var(--bg) 78%, transparent) 70%,

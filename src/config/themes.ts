@@ -21,7 +21,7 @@ export interface ThemeDef {
   readonly coverKey: CoverKey;
   /** 主页入口：'sky' 点首屏天空进入（最多一个），'card' 在顶栏与橱窗里列出 */
   readonly entry: 'sky' | 'card';
-  /** entry 为 'sky' 时，标题下的提示文字，也是天空链接的读屏名称 */
+  /** entry 为 'sky' 时，标题下的提示文字；读屏名称用 cta */
   readonly skyHint?: string;
   /** 设为 false 时自动从主页与账户入口隐藏 */
   readonly enabled: boolean;
@@ -29,6 +29,8 @@ export interface ThemeDef {
 
 export interface SatelliteDef {
   readonly id: SatelliteId;
+  /** 所属主题：填了就只从那个主题页进入，主页和账户页不再单独列出 */
+  readonly parent?: ThemeId;
   readonly path: `/${string}/`;
   readonly title: string;
   readonly description: string;
@@ -70,8 +72,8 @@ export const HUB_HERO: HubHeroConfig = {
   lede: '研究活动星系核与耀变体，也拍深空、写开源工具。',
   video: null,
   toggleLabel: {
-    pause: '暂停微风',
-    resume: '恢复微风',
+    pause: '暂停动态',
+    resume: '恢复动态',
   },
   footerNote: '本站不设追踪',
 };
@@ -95,6 +97,7 @@ export const THEMES: readonly ThemeDef[] = [
 export const SATELLITES: readonly SatelliteDef[] = [
   {
     id: 'agn',
+    parent: 'astro',
     path: '/agn/',
     title: '活动星系核示意',
     description: '拖动视角，查看吸积盘、尘埃环与喷流。',
@@ -123,10 +126,15 @@ export function activeSatellites(): readonly SatelliteDef[] {
   return SATELLITES.filter((item) => item.enabled);
 }
 
+/** 不属于任何主题、需要在主页和账户页单独列出的示意 */
+export function standaloneSatellites(): readonly SatelliteDef[] {
+  return activeSatellites().filter((item) => !item.parent);
+}
+
 export function accountEntries(): readonly AccountEntry[] {
   return [
-    { id: 'home', href: '/', title: '主页', description: '按主题浏览全站内容', coverKey: 'hub' },
-    ...[...activeThemes(), ...activeSatellites()].map(({ id, path, title, accountNote, coverKey }) => ({
+    { id: 'home', href: '/', title: '主页', description: '草地首页，天空随时间变化', coverKey: 'hub' },
+    ...[...activeThemes(), ...standaloneSatellites()].map(({ id, path, title, accountNote, coverKey }) => ({
       id, href: path, title, description: accountNote, coverKey,
     })),
   ];

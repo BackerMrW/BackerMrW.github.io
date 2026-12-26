@@ -8,14 +8,14 @@ import floraAtlas from '../../assets/hub/flora-atlas.webp';
 import catRig from '../../assets/hub/cat-rig.webp';
 import { HUB_HERO, skyTheme } from '../../config/themes';
 import { MEADOW_FOCAL, skyClipPath, type MeadowLayerUrls } from '../../config/meadow-scene';
-import HubNav from './HubNav.astro';
+import M31Picture from '../M31Picture.astro';
 
 const hasVideo = Boolean(HUB_HERO.video && (HUB_HERO.video.webm || HUB_HERO.video.mp4));
 
 const sky = skyTheme();
 const pct = (v: number) => `${v * 100}`;
 const focalVars = [
-  `--fx-wide:${pct(MEADOW_FOCAL.desktop.fx)}`, `--fx-narrow:${pct(MEADOW_FOCAL.mobile.fx)}`, `--fy:${pct(MEADOW_FOCAL.desktop.fy)}`,
+  `--fx-wide:${pct(MEADOW_FOCAL.desktop.fx)}`, `--fx-narrow:${pct(MEADOW_FOCAL.mobile.fx)}`, `--fy-base:${pct(MEADOW_FOCAL.desktop.fy)}`, `--fy-wide:${pct(MEADOW_FOCAL.wideFy)}`,
 ].join(';');
 
 const layerUrls: MeadowLayerUrls = {
@@ -69,16 +69,16 @@ const layerUrls: MeadowLayerUrls = {
     }
   </div>
 
-  <HubNav />
-
   {
     sky && (
       <div class="sky-gate">
+        {/* 抬头过渡的终点画面。放在 template 里，点之前不会下载 */}
+        {sky.id === 'astro' && <template id="m31-template"><M31Picture alt="" /></template>}
         <a
           id="sky-link"
           class="sky-link"
           href={sky.path}
-          aria-label={sky.skyHint}
+          aria-label={sky.cta}
           style={`clip-path:${skyClipPath()}`}
         />
       </div>
@@ -100,13 +100,15 @@ const layerUrls: MeadowLayerUrls = {
     --hero-scrim-rgb: 246, 242, 234;
     --hero-scrim-alpha: 0.5;
     --hero-fade-mid: #f6f2ea;
-    --hero-fade-start: 78%;
-    --hero-fade-mid-stop: 93%;
+    --hero-fade-start: 84%;
+    --hero-fade-mid-stop: 96%;
     --sky-veil: none;
     --fx: var(--fx-wide);
+    --fy: var(--fy-base);
 
     position: relative;
     min-height: clamp(380px, 54vw, 84svh);
+    flex: 1;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -145,9 +147,8 @@ const layerUrls: MeadowLayerUrls = {
   }
   /* 底部先降到纸色，再整体淡出，露出正文背景，不留接缝 */
   .meadow-stage {
-    transform-origin: var(--look-x, 50%) 0;
-    -webkit-mask-image: linear-gradient(180deg, #000 90%, transparent 100%);
-    mask-image: linear-gradient(180deg, #000 90%, transparent 100%);
+    -webkit-mask-image: linear-gradient(180deg, #000 94%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 94%, transparent 100%);
   }
   .meadow-stage::after {
     content: '';
@@ -190,7 +191,7 @@ const layerUrls: MeadowLayerUrls = {
     display: flex;
     align-items: flex-start;
     justify-content: flex-start;
-    padding-top: clamp(8px, 2.2vw, 24px);
+    padding-top: calc(66px + clamp(8px, 2.2vw, 24px));
     padding-bottom: clamp(48px, 8vw, 88px);
   }
   .hero-copy {
@@ -259,27 +260,90 @@ const layerUrls: MeadowLayerUrls = {
     outline: 2px solid currentColor;
     outline-offset: 5px;
   }
-  /* 抬头：地面沉下去，天色落到天文页的底色 */
-  :global(.is-looking-up) .meadow-stage {
-    transform: scale(1.5);
-    transition: transform 0.75s cubic-bezier(0.5, 0, 0.75, 0.6);
+  /* ── 抬头过渡（sky-flight.ts）：过渡层盖在页面上，和草地同步下移 ── */
+  :global(.is-looking-up) {
+    overflow: hidden;
   }
   :global(.is-looking-up) .hero-inner {
     opacity: 0;
-    transition: opacity 0.25s ease;
+    transition: opacity 0.2s ease;
   }
-  :global(body)::after {
-    content: '';
+  :global(.sky-flight) {
     position: fixed;
     inset: 0;
     z-index: 20;
-    background: #14161f;
-    opacity: 0;
-    pointer-events: none;
+    overflow: hidden;
+    color: #f1e9dc;
   }
-  :global(.is-looking-up body)::after {
+  :global(.flight-layer) {
+    position: absolute;
+    inset: 0 0 auto;
+    background: #14161f;
+    will-change: transform;
+  }
+  :global(.flight-canvas) {
+    position: absolute;
+    left: 0;
+  }
+  :global(.flight-photo) {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--photo-height);
+    opacity: 0;
+    transition: opacity 0.24s ease;
+    will-change: transform;
+  }
+  :global(.flight-photo.is-ready) {
     opacity: 1;
-    transition: opacity 0.6s cubic-bezier(0.4, 0, 0.7, 1);
+  }
+  :global(.flight-glow) {
+    position: absolute;
+    width: 220px;
+    height: 220px;
+    margin: -110px 0 0 -110px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255, 246, 224, 0.75), rgba(255, 246, 224, 0.2) 45%, transparent);
+    animation: flight-glow 0.6s ease-out both;
+  }
+  :global(.flight-status) {
+    position: absolute;
+    inset: auto 0 14%;
+    margin: 0;
+    font-size: 15px;
+    text-align: center;
+    text-shadow: 0 0 10px #14161f;
+  }
+  :global(.flight-gauge) {
+    position: absolute;
+    visibility: hidden;
+    width: 100px;
+    height: 100px;
+    overflow: scroll;
+  }
+  @keyframes flight-glow {
+    from {
+      opacity: 0;
+      transform: scale(0.25);
+    }
+    35% {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+      transform: scale(1);
+    }
+  }
+  /* 与 getFocalPoint 的 wide 一致 */
+  @media (min-aspect-ratio: 9/5) {
+    .meadow-hero {
+      --fy: var(--fy-wide);
+    }
+  }
+  /* 横屏手机：账户按钮在右侧，文字不必另让一行，免得压到山上 */
+  @media (min-width: 641px) and (max-height: 520px) {
+    .hero-inner {
+      padding-top: 18px;
+    }
   }
   @media (max-width: 640px) {
     .meadow-hero {
@@ -292,7 +356,7 @@ const layerUrls: MeadowLayerUrls = {
     .hero-inner {
       align-items: flex-start;
       justify-content: flex-start;
-      padding-top: 10px;
+      padding-top: 76px;
       padding-bottom: 40px;
     }
     .hero-copy {
@@ -309,7 +373,7 @@ const layerUrls: MeadowLayerUrls = {
   }
   @media (max-width: 390px) {
     .hero-inner {
-      padding-top: 8px;
+      padding-top: 74px;
       padding-bottom: 40px;
     }
     .hero-copy {

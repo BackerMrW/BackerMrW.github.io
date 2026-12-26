@@ -20,6 +20,8 @@ const active = modules.filter((m) => m.enabled);
 ---
 
 <Base title="天文" theme="night">
+  {/* 从首页抬头过来：照片和星空已经接上，只让导航和文字淡入。标记只用一次 */}
+  <script is:inline slot="head">try { if (sessionStorage.getItem('backermrw:from-sky')) { sessionStorage.removeItem('backermrw:from-sky'); document.documentElement.dataset.fromSky = ''; } } catch {}</script>
   <a class="skip" href="#main">跳到正文</a>
   <Starfield />
   <div id="top"></div>
@@ -52,5 +54,17 @@ const active = modules.filter((m) => m.enabled);
   }
   main:focus {
     outline: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :global([data-from-sky] header),
+    :global([data-from-sky] .hero .wrap),
+    :global([data-from-sky] #main) {
+      animation: from-sky 0.36s ease-out 0.08s backwards;
+    }
+  }
+  @keyframes from-sky {
+    from {
+      opacity: 0;
+    }
   }
 </style>

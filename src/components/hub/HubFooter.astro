@@ -14,11 +14,11 @@ import { HUB_HERO } from '../../config/themes';
         type="button"
         id="breeze-toggle"
         aria-pressed="false"
-        aria-label="暂停背景微风动画"
+        aria-label="暂停首页动态画面"
         data-label-pause={HUB_HERO.toggleLabel.pause}
         data-label-resume={HUB_HERO.toggleLabel.resume}
-        data-aria-pause="暂停背景微风动画"
-        data-aria-resume="恢复背景微风动画"
+        data-aria-pause="暂停首页动态画面"
+        data-aria-resume="恢复首页动态画面"
         hidden
       >
         {HUB_HERO.toggleLabel.pause}
@@ -31,9 +31,7 @@ import { HUB_HERO } from '../../config/themes';
   .hub-footer {
     position: relative;
     z-index: 3;
-    margin-top: clamp(48px, 8vw, 88px);
-    padding: 16px 0 28px;
-    border-top: 1px solid var(--line);
+    padding: 10px 0 14px;
     background: rgba(246, 242, 234, 0.62);
     color: var(--muted);
     font-size: 14px;

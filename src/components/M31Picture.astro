@@ -1,0 +1,67 @@
+---
+// 天文页首屏的 M31。首页抬头过渡用的是同一个组件，两边的裁切、尺寸和下载地址才完全一致
+import { getImage } from 'astro:assets';
+import wide from '../assets/photos/m31.jpg';
+import portrait from '../assets/photos/m31-portrait.jpg';
+
+interface Props {
+  alt: string;
+  /** 首屏直接展示时用 */
+  eager?: boolean;
+}
+const { alt, eager = false } = Astro.props;
+const set = (src: ImageMetadata, format: string, widths: number[], quality: number) =>
+  getImage({ src, format, widths, quality, sizes: '100vw' });
+const [wideAvif, wideWebp, tallAvif, tallWebp] = await Promise.all([
+  set(wide, 'avif', [1000, 1600, 2400], 50),
+  set(wide, 'webp', [1000, 1600, 2400], 70),
+  set(portrait, 'avif', [600, 840, 1100], 48),
+  set(portrait, 'webp', [600, 840, 1100], 68),
+]);
+const phone = '(max-width: 680px)';
+// 28px 宽的模糊小样，照片到之前先垫着，不露空底
+const blurWide = 'data:image/webp;base64,UklGRk4AAABXRUJQVlA4IEIAAACQAwCdASocABMAPvVmqk4qpaQiMAgBUB6JZwDGBCHfi/+9I6wQAP7ugBxNZth2P1YzCLV6LAOQRDZPok739b4AAAA=';
+const blurTall = 'data:image/webp;base64,UklGRmgAAABXRUJQVlA4IFwAAADwBACdASocACgAPuFepk4opSOiNUgBEBwJZwDMlCzayFZ8hsinkftFjsXJOqoXRAAA/vC7oCGvzn7rlw5arPde08bIM8HxnC+qAxCW+VD2SxjTunr5Lg++OhQAAA==';
+---
+
+<picture class="m31" style={`--blur-wide:url(${blurWide});--blur-tall:url(${blurTall})`}>
+  <source media={phone} type="image/avif" srcset={tallAvif.srcSet.attribute} sizes="100vw" />
+  <source media={phone} type="image/webp" srcset={tallWebp.srcSet.attribute} sizes="100vw" />
+  <source type="image/avif" srcset={wideAvif.srcSet.attribute} sizes="100vw" />
+  <img
+    src={wideWebp.src}
+    srcset={wideWebp.srcSet.attribute}
+    sizes="100vw"
+    width={wide.width}
+    height={wide.height}
+    alt={alt}
+    fetchpriority={eager ? 'high' : undefined}
+    decoding={eager ? 'sync' : 'async'}
+  />
+</picture>
+
+<style>
+  .m31,
+  img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .m31 {
+    background: var(--blur-wide) 51% 46% / cover;
+    mask-image: linear-gradient(#000 72%, transparent);
+  }
+  img {
+    object-fit: cover;
+    object-position: 51% 46%;
+  }
+  @media (max-width: 680px) {
+    .m31 {
+      background: var(--blur-tall) 50% 40% / cover;
+    }
+    img {
+      object-position: 50% 40%;
+    }
+  }
+</style>
