@@ -147,8 +147,9 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     const frozen2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
     assert.equal(frozen2, frozen1, '暂停态应定格在当前帧');
 
+    const widthBefore = await canvas.evaluate((el) => el.width);
     await page.setViewportSize({ width: 960, height: 640 });
-    await page.waitForTimeout(100);
+    await page.waitForFunction((w) => document.getElementById('meadow-canvas').width !== w, widthBefore); // 慢机器上换尺寸会晚一点
     const resized1 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
     await page.waitForTimeout(250);
     const resized2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
@@ -376,12 +377,25 @@ describe('框架主页 /', { concurrency: 4 }, () => {
       const page = await context.newPage();
       await page.clock.install({ time: new Date(iso) });
       await page.goto(base + '/');
+      await page.waitForSelector('#meadow-canvas.is-ready'); // 素材到齐才开始流动，慢机器上不能先快进
       await page.clock.runFor(8000); // 天空从一个多小时前流到此刻
       const hero = page.locator('#meadow-hero');
       assert.match(await hero.getAttribute('data-sky-phase'), phase, iso);
       assert.equal(await hero.getAttribute('data-sky-tone'), tone, iso);
       await context.close();
     }
+  });
+
+  test('刚打开就暂停微风，天空停在此刻，不停在一个多小时前', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, timezoneId: 'Asia/Shanghai' });
+    const page = await context.newPage();
+    await page.clock.install({ time: new Date('2026-12-22T17:45:00+08:00') });
+    await page.goto(base + '/');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.locator('#breeze-toggle').click();
+    assert.equal(await page.locator('#breeze-toggle').getAttribute('aria-pressed'), 'true');
+    assert.match(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), /^(twilight|night)$/);
+    await context.close();
   });
 
   test('禁用 JS 时底图与主题、示意入口完整可见，无失效开关', async () => {

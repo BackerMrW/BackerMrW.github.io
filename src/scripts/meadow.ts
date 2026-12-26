@@ -1075,6 +1075,7 @@ export function initMeadow() {
     syncButton();
     if (paused) {
       stopRaf();
+      arrivalLeft = 0; // 停下就停在此刻，不停在半路的天色
       if (ready && shown) drawScene(tSec, true);
     } else if (ready) {
       revealCanvas(true);
@@ -1092,6 +1093,7 @@ export function initMeadow() {
     syncButton();
     if (paused) {
       stopRaf();
+      arrivalLeft = 0; // 停下就停在此刻，不停在半路的天色
       if (ready && shown) drawScene(tSec, true);
     } else if (ready) {
       revealCanvas(true);
