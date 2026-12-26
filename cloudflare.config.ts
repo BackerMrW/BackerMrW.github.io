@@ -8,7 +8,8 @@ export default {
     domains: ['backermrw.com'],
     assets: {
       notFoundHandling: '404-page',
-      runWorkerFirst: ['/*', '!/_astro/*', '!/favicon.svg', '!/og.jpg', '!/robots.txt'],
+      // 不排除 /_astro/*：排除后找不到的文件也会套上 _headers 的一年缓存，见 src/worker.ts
+      runWorkerFirst: ['/*', '!/favicon.svg', '!/og.jpg', '!/robots.txt'],
     },
     env: {
       DB: {
