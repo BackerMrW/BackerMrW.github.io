@@ -8,12 +8,12 @@ type Rgb = [number, number, number];
 
 /** 首页引擎提供给过渡的画面数据 */
 export interface FlightScene {
-  /** 此刻天空最上面一行的颜色从这张画布取 */
-  readonly canvas: HTMLCanvasElement;
   readonly cloudAlpha: number;
   readonly clouds: CanvasImageSource;
-  /** 在画布下沿之上接着画真实星空（height 为 CSS 像素） */
-  starsAbove(g: Ctx, height: number, dpr: number): void;
+  /** 首屏最上面 rows 行天空的像素，横向缩成 width 列；只有天色，不含日月和云 */
+  edge(g: Ctx, width: number, rows: number): Uint8ClampedArray;
+  /** 在画布下沿之上接着画星星、日月和云被首屏上边裁掉的部分（height 为 CSS 像素） */
+  above(g: Ctx, height: number, dpr: number): void;
 }
 
 const NIGHT: Rgb = [20, 22, 31]; // 天文页底色 #14161f
@@ -22,6 +22,9 @@ const DEEP_BLUE: Rgb = [27, 49, 99];
 const FLAG = 'backermrw:from-sky';
 const EASE = 'cubic-bezier(.6, 0, .2, 1)';
 const LIFT_OFF = 140;
+const PHOTO_FADE = 260;
+/** 换页迟迟没有发生（被停止加载、断网）时，过这么久就把首页还给用户 */
+const GIVE_UP = 10000;
 
 const mix = (a: Rgb, b: Rgb, t: number) => a.map((v, i) => v + (b[i] - v) * t) as Rgb;
 const step = (x: number, a: number, b: number) => {
@@ -97,11 +100,14 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
     small.height = rows;
     const sg = small.getContext('2d', { willReadFrequently: true });
     if (!sg) throw new Error('no 2d context');
-    sg.imageSmoothingQuality = 'high';
-    sg.drawImage(scene.canvas, 0, 0, scene.canvas.width, 6, 0, 0, cols, 1);
-    const raw = sg.getImageData(0, 0, cols, 1).data;
-    let edge = Array.from({ length: cols }, (_, x): Rgb => [raw[x * 4], raw[x * 4 + 1], raw[x * 4 + 2]]);
-    // 抹掉颗粒和星点带来的逐列起伏
+    const depth = 8;
+    const raw = scene.edge(sg, cols, depth);
+    let edge = Array.from({ length: cols }, (_, x): Rgb => {
+      const sum: Rgb = [0, 0, 0];
+      for (let y = 0; y < depth; y++) for (let n = 0; n < 3; n++) sum[n] += raw[(y * cols + x) * 4 + n] / depth;
+      return sum;
+    });
+    // 抹掉颗粒带来的逐列起伏
     for (let pass = 0; pass < 3; pass++) edge = edge.map((c, x) => mix(c, mix(edge[Math.max(0, x - 1)], edge[Math.min(cols - 1, x + 1)], 0.5), 0.5));
     const average = edge.reduce<Rgb>((sum, c) => [sum[0] + c[0] / cols, sum[1] + c[1] / cols, sum[2] + c[2] / cols], [0, 0, 0]);
     const light = (average[0] * 0.3 + average[1] * 0.59 + average[2] * 0.11) / 255;
@@ -145,8 +151,7 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       g.restore();
     }
 
-    scene.starsAbove(g, h, dpr);
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    scene.above(g, h, dpr);
     // 越往上星星越多，和天文页的星空连成一片
     for (const s of makeStars(w, h, { ...starfield, seed: starfield.seed + 1, density: 0.22 })) {
       g.globalAlpha = step(1 - s.y / h, 0.25, 0.9);
@@ -177,6 +182,14 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
     const layer = el('flight-layer', overlay);
     const status = el('flight-status', overlay, 'p');
     status.setAttribute('role', 'status');
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    const forget = () => {
+      try {
+        sessionStorage.removeItem(FLAG);
+      } catch {
+        // 存不了就只是文字不淡入
+      }
+    };
     let animations: Animation[] = [];
     let phase: 'fly' | 'leave' | 'back' = 'fly';
     const born = performance.now();
@@ -185,6 +198,9 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       removeEventListener('keydown', onKey, true);
       removeEventListener('click', onClick, true);
       removeEventListener('pageshow', onShow);
+      removeEventListener('pageswap', onSwap);
+      removeEventListener('resize', onResize);
+      reduce.removeEventListener('change', cutShort);
       animations.forEach((a) => a.cancel());
       root.classList.remove('is-looking-up');
       root.style.scrollbarGutter = '';
@@ -209,23 +225,35 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       setTimeout(() => {
         if (phase === 'leave' && stop === reset) status.textContent = '正在打开天文…';
       }, 1000);
+      setTimeout(() => {
+        if (phase !== 'leave' || stop !== reset) return;
+        forget();
+        reset(200);
+      }, GIVE_UP);
     };
 
     const cancel = () => {
       if (phase === 'back') return;
       if (phase === 'leave') window.stop();
       phase = 'back';
-      try {
-        sessionStorage.removeItem(FLAG);
-      } catch {
-        // 同上
-      }
+      forget();
       root.classList.remove('is-looking-up');
       animations.forEach((a) => {
         a.reverse();
         a.updatePlaybackRate(-1.8);
       });
       Promise.all(animations.map((a) => a.finished)).then(() => stop === reset && reset(0), () => {});
+    };
+    /** 不能再播下去（旋转屏幕、改窗口、打开了减少动态）：盖上夜空直接换页 */
+    const cutShort = () => {
+      layer.style.visibility = 'hidden';
+      overlay.style.background = `rgb(${NIGHT})`;
+      if (phase === 'back') reset(0);
+      else leave();
+    };
+    const onResize = () => {
+      // 手机地址栏收放只改变一点高度，不算
+      if (page.clientWidth !== w || Math.abs(innerHeight - vh) > 160) cutShort();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -236,14 +264,21 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       e.preventDefault();
       e.stopPropagation();
       // 连点两下不算催促；看够了再点一下就直接过去
-      if (performance.now() - born > 250) leave();
+      if (performance.now() - born <= 250) return;
+      if (phase === 'leave') location.assign(link.href); // 上一次换页可能被停掉了，再试一次
+      else leave();
     };
     const onShow = (e: PageTransitionEvent) => {
-      if (e.persisted) reset(200);
+      if (e.persisted) reset(reduce.matches ? 0 : 200);
     };
     addEventListener('keydown', onKey, true);
     addEventListener('click', onClick, true);
+    // 终帧和天文页第一帧本来就一样，再叠全站的淡入淡出反而会闪一下
+    const onSwap = (e: Event) => (e as Event & { viewTransition?: { skipTransition(): void } | null }).viewTransition?.skipTransition();
     addEventListener('pageshow', onShow);
+    addEventListener('pageswap', onSwap);
+    addEventListener('resize', onResize);
+    reduce.addEventListener('change', cutShort);
 
     // 版面：最上面是天文页首屏（照片可能比屏幕高），下面接过渡的天空，再下面就是草地
     const frame = el('flight-photo', layer);
@@ -275,19 +310,32 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       // 照片比天空远，落得慢一点
       frame.animate([y(-vh * 0.12), y(0)], timing),
     ];
-    let shown = false;
+    let readyAt = 0;
     void ready.then((ok) => {
-      shown = ok;
-      if (ok) frame.classList.add('is-ready');
+      if (!ok) return;
+      readyAt = performance.now();
+      frame.classList.add('is-ready');
     });
     Promise.all(animations.map((a) => a.finished)).then(async () => {
       if (phase !== 'fly') return;
-      if (!shown) await Promise.race([ready.then(() => wait(200)), wait(400)]);
+      if (!readyAt) await Promise.race([ready, wait(400)]);
+      // 照片要完全显现，和天文页的第一帧才一样
+      if (readyAt) await wait(PHOTO_FADE - (performance.now() - readyAt));
       leave();
     }, () => {});
   };
 
-  return { warm, fly };
+  return {
+    warm,
+    fly(...args: Parameters<typeof fly>) {
+      try {
+        fly(...args);
+      } catch (error) {
+        stop?.(0); // 布置到一半出错，不能把遮罩留在页面上
+        throw error;
+      }
+    },
+  };
 }
 
 export type SkyFlight = ReturnType<typeof createFlight>;

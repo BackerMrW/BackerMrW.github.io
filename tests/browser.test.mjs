@@ -473,6 +473,110 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
+  test('系统要求减少动态时，手动恢复了首页动态也不做整屏移动', async () => {
+    const { context, page } = await open('/?skyTime=12:30', { reducedMotion: 'reduce' });
+    await page.locator('#breeze-toggle').click();
+    await readyToFly(page);
+    await page.evaluate(() => new MutationObserver(() => sessionStorage.setItem('flew', '1')).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }));
+    await page.mouse.click(700, 200);
+    await page.waitForURL('**/astro/');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('flew')), null);
+    await context.close();
+  });
+
+  for (const [name, change] of [
+    ['旋转屏幕', (page) => page.setViewportSize({ width: 390, height: 844 })],
+    ['打开减少动态', (page) => page.emulateMedia({ reducedMotion: 'reduce' })],
+  ]) {
+    test(`抬头途中${name}：不再播放，直接到天文页`, async () => {
+      const { context, page, errors } = await open('/?skyTime=12:30', { viewport: { width: 844, height: 390 } });
+      await readyToFly(page);
+      await page.mouse.click(420, 60);
+      await page.waitForFunction(FLYING);
+      await page.evaluate(() => document.getAnimations().forEach((a) => a.pause())); // 定住动画：能过去只能是因为这次变化
+      await change(page);
+      await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('照片来得晚时，等它完全显现再换页', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => addEventListener('beforeunload', () => {
+      const photo = document.querySelector('.flight-photo');
+      if (photo) sessionStorage.setItem('opacity', getComputedStyle(photo).opacity);
+    }));
+    // 点击前就开始下载，在移动快结束时才到
+    let release;
+    const arrived = new Promise((done) => (release = done));
+    await page.route(/\/m31/, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    await page.goto(base + '/?skyTime=12:30');
+    await readyToFly(page);
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(() => (window.moves ??= document.getAnimations().filter((a) => a.effect.target?.matches('.flight-layer'))).some((a) => a.effect.getComputedTiming().progress > 0.9));
+    release();
+    await page.waitForURL('**/astro/');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('opacity')), '1');
+    await context.close();
+  });
+
+  test('换页没有发生时：再点一下重试；一直没发生就把首页还回来', async () => {
+    const { context, page, errors } = await open('/?skyTime=12:30', {
+      init: () => {
+        HTMLScriptElement.supports = () => false;
+        const real = window.setTimeout;
+        window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 10000 ? 2500 : ms, ...rest); // 不必真等十秒
+      },
+    });
+    await readyToFly(page);
+    let blocked = 1;
+    await page.route('**/astro/', (route) => (blocked-- > 0 ? route.fulfill({ status: 204 }) : route.continue()));
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(() => document.querySelector('.flight-status')?.textContent);
+    await page.mouse.click(600, 300);
+    await page.waitForURL('**/astro/');
+
+    await page.goto(base + '/?skyTime=12:30');
+    await readyToFly(page);
+    blocked = 1;
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(FLYING);
+    await page.waitForFunction(() => !document.querySelector('.sky-flight'));
+    assert.equal(await page.evaluate(FLYING), false);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hub-page')).transform), 'none');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('backermrw:from-sky')), null);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('浏览器把首页整页存着、按返回直接取出时，也完全复原并能再次进入', async () => {
+    // Playwright 默认关掉这个功能，单独开一个浏览器
+    const cached = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', ignoreDefaultArgs: ['--disable-back-forward-cache'] });
+    try {
+      const page = await (await cached.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+      await page.goto(base + '/?skyTime=12:30');
+      await readyToFly(page);
+      await page.evaluate(() => addEventListener('pageshow', (e) => { window.restored = e.persisted; }));
+      await page.mouse.click(700, 200);
+      await page.waitForURL('**/astro/');
+      await page.goBack({ waitUntil: 'commit' });
+      await page.waitForFunction(() => window.restored === true);
+      await page.waitForFunction(() => !document.querySelector('.sky-flight'));
+      assert.equal(await page.evaluate(FLYING), false);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hub-page')).transform), 'none');
+      await page.mouse.click(700, 200);
+      await page.waitForFunction(FLYING);
+      await page.waitForURL('**/astro/');
+    } finally {
+      await cached.close();
+    }
+  });
+
   for (const [name, pattern] of [['过渡代码', /sky-flight/], ['M31 照片', /\/m31/]]) {
     test(`${name}加载失败时，点天空照样到天文页`, async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });

@@ -270,6 +270,15 @@ test('moon never crosses the hero text, whatever the layout', () => {
   }
 });
 
+test('moon stays fully inside the picture when a wide window crops the sky', () => {
+  for (const top of [0, 60, 100, 140]) {
+    for (let m = 0; m < 1440; m++) {
+      const moon = moonState(m, 0.5, TITLE_REGION, top);
+      if (moon.visible) assert.ok(moon.y - 20 >= top, `${top} ${m} ${moon.y}`);
+    }
+  }
+});
+
 test('star catalogue decodes and Orion culminates in the south in winter', () => {
   const stars = decodeStars(STAR_DATA);
   assert.equal(stars.length, STAR_COUNT);

@@ -108,7 +108,8 @@ export const CAT_EVENTS = { day: schedule(false), night: schedule(true) } as con
 const LOOK: readonly (readonly [number, CatHead])[] = [
   [0, 'half'], [0.15, 'back'], [0.95, 'blink'], [1.35, 'back'], [2.35, 'half'], [2.5, 'front'],
 ];
-const SWAP_SEC = 0.11;
+/** 转头换得快，不留两只耳朵的重影；眨眼时头不动，可以慢慢合上 */
+const SWAP_SEC = { turn: 0.045, blink: 0.12 };
 
 const ease = (x: number) => {
   const v = Math.min(1, Math.max(0, x));
@@ -165,7 +166,8 @@ export function sampleCatPose(tSec: number, night = false, touch: CatTouch | nul
       if (lookAge < at) break;
       prevHead = head;
       head = face;
-      mix = Math.min(1, (lookAge - at) / SWAP_SEC);
+      const blinking = face === 'blink' || prevHead === 'blink';
+      mix = Math.min(1, (lookAge - at) / (blinking ? SWAP_SEC.blink : SWAP_SEC.turn));
     }
     headDeg += 2.4 * hold(lookAge, LOOK[LOOK.length - 1][0], 0.4, 0.5);
   }
