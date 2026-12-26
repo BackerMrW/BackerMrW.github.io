@@ -61,7 +61,7 @@ const clickPlay = async (page) => {
 const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
 
 describe('框架主页 /', { concurrency: 4 }, () => {
-  test('采用 hearth 暖纸主题，顶栏无重复品牌，主题与交互示意分层清晰', async () => {
+  test('采用 hearth 暖纸主题，顶栏无重复品牌，天文只从天空进入', async () => {
     const { context, page, errors } = await open('/');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'hearth');
     assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#f6f2ea');
@@ -69,12 +69,10 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     assert.equal(await page.locator('h1').innerText(), 'BackerMrW');
     assert.deepEqual(
       await page.locator('header nav[aria-label="站点导航"] a').evaluateAll((els) => els.map((a) => [a.textContent.trim(), a.getAttribute('href')])),
-      [['天文', '/astro/'], ['账户', '/account']],
+      [['账户', '/account']],
     );
-    assert.deepEqual(
-      await page.locator('.topic-grid a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
-      ['/astro/'],
-    );
+    assert.equal(await page.locator('.topic-card').count(), 0, '天文不再单独列卡片');
+    assert.equal(await page.locator('#sky-link').getAttribute('href'), '/astro/');
     assert.deepEqual(
       await page.locator('.hub-satellites a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))),
       ['/agn/'],
@@ -149,8 +147,9 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     const frozen2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
     assert.equal(frozen2, frozen1, '暂停态应定格在当前帧');
 
+    const widthBefore = await canvas.evaluate((el) => el.width);
     await page.setViewportSize({ width: 960, height: 640 });
-    await page.waitForTimeout(100);
+    await page.waitForFunction((w) => document.getElementById('meadow-canvas').width !== w, widthBefore); // 慢机器上换尺寸会晚一点
     const resized1 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
     await page.waitForTimeout(250);
     const resized2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
@@ -174,8 +173,8 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('prefers-reduced-motion: reduce 优先级高于 localStorage playing，默认静图且不提前拉取分层纹理', async () => {
-    const { context, page, requests, errors } = await open('/', {
+  test('prefers-reduced-motion: reduce 优先级高于 localStorage playing，白昼窗内（?skyTime=12:30）默认静图且 0 次分层纹理请求', async () => {
+    const { context, page, requests, errors } = await open('/?skyTime=12:30', {
       reducedMotion: 'reduce',
       init: () => {
         try {
@@ -185,6 +184,8 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     });
     const toggle = page.locator('#breeze-toggle');
     await toggle.waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'day');
+    assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'day');
     assert.equal((await toggle.innerText()).trim(), '恢复微风');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
     assert.equal(await toggle.getAttribute('aria-label'), '恢复背景微风动画');
@@ -196,10 +197,204 @@ describe('框架主页 /', { concurrency: 4 }, () => {
       assert.equal(
         requests.some((u) => u.includes(token)),
         false,
-        `reduce 模式下不应提前拉取 ${token}`,
+        `reduce 模式下白昼窗内不应拉取 ${token}`,
       );
     }
     assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('prefers-reduced-motion: reduce 策略 A：白昼窗外（?skyTime=23:00）渲染单帧静态夜景且无持续 rAF，微风开关可恢复动态', async () => {
+    const { context, page, requests, errors } = await open('/?skyTime=23:00', {
+      reducedMotion: 'reduce',
+    });
+    const toggle = page.locator('#breeze-toggle');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await toggle.waitFor({ state: 'visible' });
+
+    assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'night');
+    assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'night');
+    assert.equal((await toggle.innerText()).trim(), '恢复微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    for (const token of ['midground-desktop', 'clouds', 'flora-atlas', 'cat-rig']) {
+      assert.ok(
+        requests.some((u) => u.includes(token)),
+        `reduce 模式下白昼窗外应按需拉取 ${token}`,
+      );
+    }
+
+    const frame1 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+    await page.waitForTimeout(400);
+    const frame2 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+    assert.equal(frame2, frame1, 'reduce 窗外模式渲染 1 帧静态夜景后不应有持续 rAF 推进');
+
+    // 点击微风开关可恢复动态
+    await toggle.click();
+    assert.equal((await toggle.innerText()).trim(), '暂停微风');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('多时刻昼夜切换（12:30 / 18:30 / 23:00）：画布就绪、属性正确、夜间标题与深靛毛玻璃胶囊对比度可读且零报错', async () => {
+    const parseRgba = (cssColor) => {
+      const m = cssColor.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+      assert.ok(m, `无法解析颜色: ${cssColor}`);
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+    };
+    const relLum = ({ r, g, b }) => {
+      const toLin = (c) => {
+        const s = c / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+    };
+    const contrast = (c1, c2) => {
+      const [hi, lo] = [relLum(c1), relLum(c2)].sort((a, b) => b - a);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+
+    // 1. 白昼 12:30
+    {
+      const { context, page, errors } = await open('/?skyTime=12:30');
+      await page.waitForSelector('#meadow-canvas.is-ready');
+      assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'day');
+      assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'day');
+      const h1Color = await page.locator('.hero-copy h1').evaluate((el) => getComputedStyle(el).color);
+      assert.equal(h1Color, 'rgb(39, 36, 32)');
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+
+    // 2. 黄昏 18:30
+    {
+      const { context, page, errors } = await open('/?skyTime=18:30');
+      await page.waitForSelector('#meadow-canvas.is-ready');
+      assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'dusk');
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+
+    // 3. 深夜 23:00
+    {
+      const { context, page, errors } = await open('/?skyTime=23:00');
+      await page.waitForSelector('#meadow-canvas.is-ready');
+      assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'night');
+      assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'night');
+
+      // 等待 0.6s CSS 过渡到达稳态
+      await page.waitForFunction(() => {
+        const h1 = document.querySelector('.hero-copy h1');
+        const nav = document.querySelector('.hub-nav');
+        const link = document.querySelector('.hub-nav a');
+        return (
+          h1 &&
+          nav &&
+          link &&
+          getComputedStyle(h1).color === 'rgb(246, 242, 234)' &&
+          getComputedStyle(link).color === 'rgb(246, 242, 234)' &&
+          getComputedStyle(nav).backgroundColor.startsWith('rgba(18, 28, 46,')
+        );
+      });
+
+      const styles = await page.evaluate(() => ({
+        h1Color: getComputedStyle(document.querySelector('.hero-copy h1')).color,
+        navBg: getComputedStyle(document.querySelector('.hub-nav')).backgroundColor,
+        navLinkColor: getComputedStyle(document.querySelector('.hub-nav a')).color,
+      }));
+      const navBg = parseRgba(styles.navBg);
+      const navInk = parseRgba(styles.navLinkColor);
+      const h1Ink = parseRgba(styles.h1Color);
+      assert.ok(navBg.r <= 25 && navBg.g <= 35 && navBg.b >= 40 && navBg.a >= 0.68, `夜间胶囊背景异常: ${styles.navBg}`);
+      assert.ok(contrast(navInk, navBg) >= 4.5, `夜间胶囊对比度不足: ${contrast(navInk, navBg).toFixed(2)}`);
+      assert.ok(contrast(h1Ink, { r: 14, g: 22, b: 38 }) >= 4.5, `夜间标题对比度不足: ${contrast(h1Ink, { r: 14, g: 22, b: 38 }).toFixed(2)}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  for (const [width, height] of [[1280, 720], [1920, 1080], [390, 844], [844, 390]]) {
+    test(`${width}×${height}：点击区只覆盖天空，草地、房子和账户入口不受影响`, async () => {
+      const { context, page, errors } = await open('/?skyTime=12:30', { viewport: { width, height } });
+      const hits = await page.evaluate(() => {
+        const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+        const narrow = innerWidth <= 640;
+        const scale = Math.max(hero.width / 1344, hero.height / 756);
+        const at = (x, y) => {
+          const px = hero.left + (hero.width - 1344 * scale) * (narrow ? 0.62 : 0.5) + x * scale;
+          const py = hero.top + (hero.height - 756 * scale) * 0.36 + y * scale;
+          return document.elementFromPoint(px, py)?.closest('a')?.id ?? '';
+        };
+        const h1 = document.querySelector('.hero-copy h1').getBoundingClientRect();
+        const nav = document.querySelector('.hub-nav a').getBoundingClientRect();
+        const link = (el) => el?.closest('a')?.getAttribute('href') ?? '';
+        return {
+          sky: [[720, 300], [760, 390], [880, 250]].map(([x, y]) => at(x, y)),
+          ground: [[720, 500], [850, 515], [900, 450], [940, 400]].map(([x, y]) => at(x, y)),
+          title: link(document.elementFromPoint(h1.left + 20, h1.top + h1.height / 2)),
+          nav: link(document.elementFromPoint(nav.left + nav.width / 2, nav.top + nav.height / 2)),
+        };
+      });
+      assert.deepEqual(hits.sky, ['sky-link', 'sky-link', 'sky-link']);
+      assert.deepEqual(hits.ground, ['', '', '', '']);
+      assert.equal(hits.title, '/astro/', '标题后面也是天空');
+      assert.equal(hits.nav, '/account');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('点天空转场进入 /astro/，返回后首页复原；键盘与减少动态同样可用', async () => {
+    const { context, page, errors } = await open('/?skyTime=18:30');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.mouse.click(700, 200);
+    await page.waitForFunction(() => document.documentElement.classList.contains('is-looking-up'));
+    await page.waitForURL('**/astro/');
+    await page.goBack();
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('is-looking-up')), false);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body, '::after').opacity), '0');
+    await page.locator('#sky-link').focus();
+    assert.match(await page.locator('#sky-link').getAttribute('aria-label'), /进入天文/);
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/astro/');
+    assert.deepEqual(errors, []);
+    await context.close();
+
+    const calm = await open('/?skyTime=12:30', { reducedMotion: 'reduce' });
+    await calm.page.mouse.click(700, 200);
+    await calm.page.waitForURL('**/astro/');
+    await calm.context.close();
+  });
+
+  test('按访问者当地时间取天色：北京冬至 17:30 已入夜，夏至 17:30 还是白天', async () => {
+    for (const [iso, phase, tone] of [
+      ['2026-12-22T17:45:00+08:00', /^(twilight|night)$/, 'night'],
+      ['2026-06-21T17:30:00+08:00', /^day$/, 'day'],
+    ]) {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, timezoneId: 'Asia/Shanghai' });
+      const page = await context.newPage();
+      await page.clock.install({ time: new Date(iso) });
+      await page.goto(base + '/');
+      await page.waitForSelector('#meadow-canvas.is-ready'); // 素材到齐才开始流动，慢机器上不能先快进
+      await page.clock.runFor(8000); // 天空从一个多小时前流到此刻
+      const hero = page.locator('#meadow-hero');
+      assert.match(await hero.getAttribute('data-sky-phase'), phase, iso);
+      assert.equal(await hero.getAttribute('data-sky-tone'), tone, iso);
+      await context.close();
+    }
+  });
+
+  test('刚打开就暂停微风，天空停在此刻，不停在一个多小时前', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, timezoneId: 'Asia/Shanghai' });
+    const page = await context.newPage();
+    await page.clock.install({ time: new Date('2026-12-22T17:45:00+08:00') });
+    await page.goto(base + '/');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.locator('#breeze-toggle').click();
+    assert.equal(await page.locator('#breeze-toggle').getAttribute('aria-pressed'), 'true');
+    assert.match(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), /^(twilight|night)$/);
     await context.close();
   });
 

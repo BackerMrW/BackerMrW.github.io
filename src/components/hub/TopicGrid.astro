@@ -1,38 +1,43 @@
 ---
 import { Image } from 'astro:assets';
 import { HUB_COVERS } from '../../config/covers';
-import { activeThemes } from '../../config/themes';
+import { cardThemes } from '../../config/themes';
 
-const themes = activeThemes();
+// 从天空进入的主题不在这里重复列出
+const themes = cardThemes();
 const isSingle = themes.length === 1;
 ---
 
-<section class="hub-topics" aria-labelledby="hub-topics-heading">
-  <h2 id="hub-topics-heading" class="hub-kicker">主题</h2>
-  <ul class:list={['topic-grid', isSingle ? 'single' : 'multi']}>
-    {
-      themes.map((t) => {
-        const cover = HUB_COVERS[t.coverKey];
-        return (
-          <li>
-            <a class:list={['topic-card', `skin-${t.skin}`, { single: isSingle }]} href={t.path}>
-              <div class="topic-media" aria-hidden="true">
-                <Image src={cover} widths={[480, 800]} sizes={isSingle ? '(max-width: 720px) 100vw, 520px' : '(max-width: 720px) 100vw, 480px'} alt="" loading="eager" decoding="async" />
-              </div>
-              <div class="topic-body">
-                <h3>{t.title}</h3>
-                <p>{t.description}</p>
-                <span class="topic-cta">
-                  {t.cta} <span aria-hidden="true">→</span>
-                </span>
-              </div>
-            </a>
-          </li>
-        );
-      })
-    }
-  </ul>
-</section>
+{
+  themes.length > 0 && (
+    <section class="hub-topics" aria-labelledby="hub-topics-heading">
+      <h2 id="hub-topics-heading" class="hub-kicker">主题</h2>
+      <ul class:list={['topic-grid', isSingle ? 'single' : 'multi']}>
+        {
+          themes.map((t) => {
+            const cover = HUB_COVERS[t.coverKey];
+            return (
+              <li>
+                <a class:list={['topic-card', `skin-${t.skin}`, { single: isSingle }]} href={t.path}>
+                  <div class="topic-media" aria-hidden="true">
+                    <Image src={cover} widths={[480, 800]} sizes={isSingle ? '(max-width: 720px) 100vw, 520px' : '(max-width: 720px) 100vw, 480px'} alt="" loading="eager" decoding="async" />
+                  </div>
+                  <div class="topic-body">
+                    <h3>{t.title}</h3>
+                    <p>{t.description}</p>
+                    <span class="topic-cta">
+                      {t.cta} <span aria-hidden="true">→</span>
+                    </span>
+                  </div>
+                </a>
+              </li>
+            );
+          })
+        }
+      </ul>
+    </section>
+  )
+}
 
 <style>
   .hub-topics {
@@ -64,8 +69,7 @@ const isSingle = themes.length === 1;
   }
   .topic-card.single {
     grid-template-columns: 1.08fr 1fr;
-    min-height: 244px;
-    max-height: 280px;
+    height: 256px;
   }
   .topic-card:not(.single) {
     grid-template-rows: 170px 1fr;
@@ -98,6 +102,7 @@ const isSingle = themes.length === 1;
   }
   .topic-media {
     position: relative;
+    min-height: 0;
     height: 100%;
     overflow: hidden;
     background: #0d0f17;
@@ -156,7 +161,7 @@ const isSingle = themes.length === 1;
     }
     .topic-card.single {
       grid-template-columns: minmax(0, 1fr);
-      max-height: none;
+      height: auto;
     }
     .topic-card.single .topic-media {
       aspect-ratio: 16 / 10;

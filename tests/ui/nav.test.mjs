@@ -56,7 +56,7 @@ const readAppNav = (page) =>
 const LOGOUT = { text: '退出', type: 'submit', method: 'post', action: '/auth/logout', csrf: true };
 
 describe('静态页导航', () => {
-  test('框架主页 /：悬浮导航无重复品牌，包含主题入口，末尾是「账户」', async () => {
+  test('框架主页 /：悬浮导航无重复品牌，只留「账户」，天文由天空进入', async () => {
     const { context, page } = await open('/', member.cookies);
     const info = await page.evaluate(() => {
       const header = document.querySelector('header');
@@ -67,10 +67,9 @@ describe('静态页导航', () => {
       return { hasBrand: header.textContent.includes('BackerMrW'), links };
     });
     assert.equal(info.hasBrand, false);
-    assert.deepEqual(info.links, [
-      { text: '天文', href: '/astro/' },
-      { text: '账户', href: '/account' },
-    ]);
+    assert.deepEqual(info.links, [{ text: '账户', href: '/account' }]);
+    // 天文从首屏天空进入
+    assert.equal(await page.getAttribute('#sky-link', 'href'), '/astro/');
     await context.close();
   });
 
