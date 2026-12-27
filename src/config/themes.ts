@@ -1,3 +1,5 @@
+import { site } from './site.ts';
+
 export type ThemeSkin = 'hearth' | 'night';
 export type ThemeId = 'astro';
 export type SatelliteId = 'agn';
@@ -56,6 +58,8 @@ export interface HubHeroVideo {
 export interface HubHeroConfig {
   readonly title: string;
   readonly lede: string;
+  /** lede 里可以点的词，按出现顺序写；text 必须是 lede 的原文 */
+  readonly ledeLinks: readonly { readonly text: string; readonly href: string }[];
   /** 可选循环视频配置；不填或字段全空时默认启用 WebGL 原画内部风浪着色器 */
   readonly video: HubHeroVideo | null;
   readonly toggleLabel: {
@@ -67,7 +71,12 @@ export interface HubHeroConfig {
 
 export const HUB_HERO: HubHeroConfig = {
   title: 'BackerMrW',
-  lede: '研究活动星系核与耀变体，也拍深空、写开源工具。',
+  lede: site.description,
+  ledeLinks: [
+    { text: '活动星系核与耀变体', href: '/astro/#research' },
+    { text: '拍深空', href: '/astro/#photos' },
+    { text: '开源工具', href: '/astro/#projects' },
+  ],
   video: null,
   toggleLabel: {
     pause: '暂停动态',

@@ -476,6 +476,39 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [1280, 720]]) {
+    test(`${width}×${height}：介绍里的三处词各到对应板块，不触发抬头，标题不被挡住`, async () => {
+      const { context, page, errors } = await open('/?skyTime=12:30', { viewport: { width, height } });
+      const links = page.locator('.hero-copy a');
+      assert.equal(await page.locator('.hero-copy p').innerText(), '研究活动星系核与耀变体，也拍深空、写开源工具。');
+      const rects = await links.evaluateAll((els) => els.map((a) => [...a.getClientRects()].map((r) => [r.left, r.top, r.right, r.bottom])));
+      const all = rects.flat();
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+        const [a, b] = [all[i], all[j]];
+        assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], '两处点击范围重叠 ' + JSON.stringify([a, b]));
+      }
+      for (const [i, id] of ['research', 'photos', 'projects'].entries()) {
+        if (i) {
+          await page.goto(base + '/?skyTime=12:30');
+        }
+        await readyToFly(page);
+        await page.evaluate(() => new MutationObserver(() => sessionStorage.setItem('flew', '1')).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }));
+        const [l, t, r2, b2] = rects[i][0];
+        await page.mouse.click((l + r2) / 2, (t + b2) / 2);
+        await page.waitForURL(`**/astro/#${id}`);
+        await page.waitForLoadState('load');
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('flew')), null);
+        const gap = await page.waitForFunction((v) => {
+          const h = document.getElementById(v + '-title').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom;
+          return scrollY > 0 && Math.abs(window.last - h) < 0.5 ? { h } : void (window.last = h);
+        }, id, { polling: 100 }).then((v) => v.jsonValue());
+        assert.ok(gap.h >= 12, `${id} 标题离导航 ${gap.h}`);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
   test('暂停、减少动态、按住修饰键时，点天空是普通跳转', async () => {
     const noFlight = () => {
       window.flew = false;
@@ -790,6 +823,7 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
       const { context, page, errors } = await open('/astro/', { viewport: { width, height } });
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'night');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      assert.deepEqual(await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.dataset.photo.split(' ')[0])), ['M31', 'M42', 'M33']);
       for (const i of [0, 1, 2]) {
         await page.locator('a[data-photo]').nth(i).click();
         const image = page.locator('#lightbox img');
@@ -822,7 +856,7 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
 
   test('灯箱：Esc 关闭并归还焦点，Ctrl+点击不拦截', async () => {
     const { context, page } = await open('/astro/');
-    const link = page.locator('a[data-photo]').first();
+    const link = page.locator('#photos a[data-photo]').first();
     await link.focus();
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), true);
@@ -844,6 +878,98 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     }
     await context.close();
   });
+
+  test('首屏写明身份；M31 从首屏打开大图，摄影区不重复', async () => {
+    const { context, page } = await open('/astro/', { reducedMotion: 'reduce' });
+    assert.equal(await page.locator('.hero .identity').innerText(), '天体物理方向硕士生');
+    await page.locator('.hero').getByText('查看大图').click();
+    assert.match(await page.locator('#lightbox-title').innerText(), /M31 仙女座星系，总曝光 9 分/);
+    await page.keyboard.press('Escape');
+    await context.close();
+  });
+
+  test('摄影区两张照片：并排时等高，手机上都是 3:2', async () => {
+    const { context, page } = await open('/astro/');
+    for (const [width, height] of [[1440, 900], [800, 400], [768, 1024], [690, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      const [a, b] = await page.locator('#photos figure img').evaluateAll((els) => els.map((img) => { const r = img.getBoundingClientRect(); return [r.width, r.height, r.top]; }));
+      assert.ok(Math.abs(a[0] / a[1] - 1.5) < 0.01, `${width}: ${a}`);
+      if (width > 680) assert.ok(Math.abs(a[1] - b[1]) < 1 && Math.abs(a[2] - b[2]) < 1, `${width}: ${a} / ${b}`);
+      else assert.ok(Math.abs(b[0] / b[1] - 1.5) < 0.01 && b[2] >= a[2] + a[1] + 40, `${width}: ${a} / ${b}`);
+    }
+    await context.close();
+  });
+
+  for (const [font, sizes] of [[26, [[320, 700], [390, 700]]], [30, [[690, 900], [1024, 700]]], [32, [[320, 700], [360, 640]]]]) {
+    test(`最小字号放大到 ${font}：首屏文字不碰导航、不被切掉，换底色及时，跳转的标题不被盖住`, async () => {
+      const large = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', args: [`--blink-settings=minimumFontSize=${font}`] });
+      try {
+        for (const [width, height] of sizes) {
+          const page = await (await large.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage();
+          await page.goto(base + '/astro/', { waitUntil: 'networkidle' });
+          const { gap, right, photo } = await page.evaluate(() => {
+            const text = document.createRange();
+            text.selectNodeContents(document.querySelector('.hero .wrap'));
+            const parts = [...text.getClientRects(), document.querySelector('.hero .credit svg').getBoundingClientRect()];
+            const gap = document.querySelector('.hero h1').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom;
+            const photo = document.querySelector('.hero .photo').getBoundingClientRect().height;
+            return { gap, right: Math.max(...parts.map((r) => r.right), ...[...document.querySelectorAll('header a')].map((a) => a.getBoundingClientRect().right)), photo };
+          });
+          assert.ok(gap >= 0, `${width}: 大名字离导航 ${gap}`);
+          assert.ok(right <= width, `${width}: 文字右边到 ${right}`);
+          assert.ok(1 > Math.abs(photo - await page.evaluate(() => { const g = document.body.appendChild(document.createElement('i')); g.style.cssText = 'display:block;height:var(--photo-height)'; const h = g.offsetHeight; g.remove(); return h; })), '照片高度不随文字变');
+          await page.evaluate((y) => scrollTo(0, y), gap);
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+          assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1', String(width));
+          for (const id of ['research', 'photos', 'projects']) {
+            await page.goto(base + '/astro/#' + id);
+            const space = await page.evaluate((v) => document.getElementById(v + '-title').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom, id);
+            assert.ok(space >= 0, `${width} ${id}: 标题离导航 ${space}`);
+          }
+          await page.close();
+        }
+      } finally {
+        await large.close();
+      }
+    });
+  }
+
+  for (const feature of ['animation-timeline', 'timeline-scope']) {
+    test(`浏览器不支持 ${feature} 时，导航一直是实底`, async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+      const page = await context.newPage();
+      let replaced = 0;
+      await page.route(/\.css$|\/astro\/$/, async (route) => {
+        const response = await route.fetch();
+        const body = (await response.text()).replaceAll(feature + ':', () => (replaced++, 'x-unsupported:'));
+        await route.fulfill({ response, body });
+      });
+      await page.goto(base + '/astro/');
+      assert.ok(replaced > 0);
+      for (const y of [0, 900, 0]) {
+        await page.evaluate((v) => scrollTo(0, v), y);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1', String(y));
+      }
+      await context.close();
+    });
+  }
+
+  for (const [width, height] of [[230, 500], [390, 844], [844, 390], [1440, 900]]) {
+    test(`${width}×${height}：首屏照片上导航透明，正文滚到后面时不透字`, async () => {
+      const { context, page } = await open('/astro/', { viewport: { width, height }, reducedMotion: 'reduce' });
+      const solid = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('header .band'), '::before').opacity));
+      assert.equal(await solid(), 0);
+      // 首屏大名字的上沿碰到导航下沿的那一刻，底色已经不透明；再往下一直如此
+      const touch = await page.evaluate(() => document.querySelector('.hero h1').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom);
+      for (const y of [touch, touch + 200, touch + 900]) {
+        await page.evaluate((v) => scrollTo(0, v), y);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await solid(), 1, `滚到 ${Math.round(y)}`);
+      }
+      await context.close();
+    });
+  }
 
   test('星空会动，暂停后静止，刷新后仍暂停', async () => {
     const { context, page } = await open('/astro/');
@@ -885,8 +1011,9 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
   test('禁用 JS 时内容完整，照片链接直达图片', async () => {
     const { context, page } = await open('/astro/', { javaScriptEnabled: false });
     for (const text of ['BackerMrW', '活动星系核与 TeV 耀变体的光变和偏振', 'siril-ipados']) assert.ok(await page.getByText(text).first().isVisible(), text);
-    const response = await page.goto(base + (await page.locator('a[data-photo]').first().getAttribute('href')));
-    assert.match(response.headers()['content-type'], /^image\//);
+    const links = await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.getAttribute('href')));
+    assert.equal(links.length, 3);
+    for (const href of links) assert.match((await page.goto(base + href)).headers()['content-type'], /^image\//);
     await context.close();
   });
 });

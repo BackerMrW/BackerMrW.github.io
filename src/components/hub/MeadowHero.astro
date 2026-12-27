@@ -13,6 +13,16 @@ import M31Picture from '../M31Picture.astro';
 const hasVideo = Boolean(HUB_HERO.video && (HUB_HERO.video.webm || HUB_HERO.video.mp4));
 
 const sky = skyTheme();
+// 把介绍切成普通文字和链接，文字本身不变
+const lede: { text: string; href?: string }[] = [];
+let rest = HUB_HERO.lede;
+for (const link of HUB_HERO.ledeLinks) {
+  const at = rest.indexOf(link.text);
+  if (at < 0) throw new Error(`介绍里没有「${link.text}」`);
+  lede.push({ text: rest.slice(0, at) }, link);
+  rest = rest.slice(at + link.text.length);
+}
+lede.push({ text: rest });
 const pct = (v: number) => `${v * 100}`;
 const focalVars = [
   `--fx-wide:${pct(MEADOW_FOCAL.desktop.fx)}`, `--fx-narrow:${pct(MEADOW_FOCAL.mobile.fx)}`, `--fy-base:${pct(MEADOW_FOCAL.desktop.fy)}`, `--fy-wide:${pct(MEADOW_FOCAL.wideFy)}`,
@@ -88,7 +98,7 @@ const layerUrls: MeadowLayerUrls = {
   <div class="wrap hero-inner">
     <div class="hero-copy">
       <h1>{HUB_HERO.title}</h1>
-      <p>{HUB_HERO.lede}</p>
+      <p>{lede.map((part) => (part.href ? <a href={part.href}>{part.text}</a> : part.text))}</p>
     </div>
   </div>
 </section>
@@ -228,6 +238,20 @@ const layerUrls: MeadowLayerUrls = {
     color: var(--hero-title-ink);
     text-shadow: 0 1px 14px rgba(var(--hero-scrim-rgb), 0.92);
     transition: color 0.6s ease, text-shadow 0.6s ease;
+  }
+  .hero-copy a {
+    padding-block: 2px; /* 手机上会折成两行，再大两行的点击范围就叠上了 */
+    pointer-events: auto;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 5px;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    transition: text-decoration-color 0.2s ease;
+  }
+  .hero-copy a:is(:hover, :active) {
+    text-decoration-color: currentColor;
+  }
+  .hero-copy a:focus-visible {
+    outline-color: currentColor;
   }
   /* 键盘选中天空时框住整幅画；链接本身被剪成天空的形状，画不出完整的框。
      深浅两道线叠着，夜空、草地和底部的纸色上都看得清 */

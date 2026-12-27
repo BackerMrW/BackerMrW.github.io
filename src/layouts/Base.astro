@@ -7,10 +7,12 @@ import type { ThemeSkin } from '../config/themes';
 
 interface Props {
   title?: string;
+  /** 分享卡片的标题，默认和标签页一致 */
+  shareTitle?: string;
   description?: string;
   theme?: ThemeSkin;
 }
-const { title, description = site.description, theme = 'night' } = Astro.props;
+const { title, shareTitle, description = site.description, theme = 'night' } = Astro.props;
 const fullTitle = title ? `${title} · ${site.name}` : site.name;
 const themeColor = theme === 'hearth' ? '#f6f2ea' : '#14161f';
 const url = new URL(Astro.url.pathname, Astro.site);
@@ -27,7 +29,7 @@ const url = new URL(Astro.url.pathname, Astro.site);
     <link rel="canonical" href={url} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content={fullTitle} />
+    <meta property="og:title" content={shareTitle ?? fullTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={url} />
     <meta property="og:image" content={new URL('/og.jpg', Astro.site)} />

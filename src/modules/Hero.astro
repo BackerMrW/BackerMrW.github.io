@@ -1,10 +1,12 @@
 ---
 import { getCollection } from 'astro:content';
 import { site } from '../config/site';
-import { formatExposure } from '../scripts/format';
+import { photoLink } from '../scripts/photo';
+import ExpandIcon from '../components/ExpandIcon.astro';
 import M31Picture from '../components/M31Picture.astro';
 
-const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')!.data;
+const photo = (await getCollection('photos')).find((p) => p.data.hero)!.data;
+const { exposure, attrs } = await photoLink(photo);
 ---
 
 <div class="hero">
@@ -18,7 +20,7 @@ const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')
       {site.tagline && <p class="identity">{site.tagline}</p>}
     </div>
     <p class="credit">
-      {photo.code} {photo.name}，自己拍的<br />总曝光 {formatExposure(photo.exposureSeconds)}
+      {photo.code} {photo.name}，自己拍的<br />{exposure} · <a {...attrs}>查看大图<ExpandIcon /></a>
     </p>
   </div>
 </div>
@@ -26,12 +28,12 @@ const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')
 <style>
   .hero {
     position: relative;
-    height: var(--photo-height);
     overflow: clip;
   }
   .photo {
     position: absolute;
-    inset: 0;
+    inset: 0 0 auto;
+    height: var(--photo-height);
     z-index: -1;
   }
   .wrap {
@@ -39,18 +41,26 @@ const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')
     align-items: flex-end;
     justify-content: space-between;
     gap: 24px;
-    height: 100%;
-    padding-bottom: 36px;
+    /* 字放得很大时往照片下面长，不往上顶到导航 */
+    min-height: var(--photo-height);
+    padding-block: 130px 36px;
     /* 压暗文字正后方的星点 */
     text-shadow:
       0 0 3px var(--bg),
       0 0 10px var(--bg),
       0 0 24px var(--bg);
   }
+  .wrap > div {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
   h1 {
     margin: 0;
     font: 500 clamp(46px, 8vw, 92px) / 1.05 var(--display);
     letter-spacing: -0.025em;
+    /* 导航靠它判断何时换成实底；130px 比两行的导航略高 */
+    view-timeline: --hero-title block;
+    view-timeline-inset: 130px 0;
   }
   .identity {
     margin: 10px 0 0;
@@ -73,7 +83,26 @@ const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')
     font-size: 14px;
     color: var(--muted);
     text-align: right;
-    white-space: nowrap;
+  }
+  .credit a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    /* 看着只占一行，手指能点的范围有 44 像素高 */
+    margin-block: -10px;
+    padding-block: 10px;
+    color: var(--text);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    cursor: zoom-in;
+  }
+  .credit a:hover {
+    color: var(--accent);
+  }
+  .credit :global(svg) {
+    width: 14px;
+    height: 14px;
   }
   @media (max-width: 680px) {
     .wrap {

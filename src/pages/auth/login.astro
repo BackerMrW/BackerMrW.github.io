@@ -9,6 +9,7 @@ import Gate from '../../components/app/Gate.astro';
 import { pickNotice } from '../../components/app/notice.ts';
 import { loginPage, navFor } from '../../server/pages/index.ts';
 import { PATHS } from '../../config/routes.ts';
+import { site } from '../../config/site.ts';
 export const prerender = false;
 
 const out = await loginPage(Astro);
@@ -16,13 +17,15 @@ if (out.kind === 'response') return out.response;
 if (out.kind === 'notFound') Astro.response.status = 404;
 else Astro.response.status = out.status;
 const view = out.kind === 'render' ? out.view : null;
+// 没登录的人打开任何链接都会到这里，所以分享卡片用站名，不用「登录」
+const shareTitle = site.name;
 const nav = navFor(Astro.locals, Astro.url.pathname);
 const notice = view ? pickNotice(view.notice, view.result) : null;
 const errors = view?.result?.fieldErrors ?? {};
 const values = view?.result?.values ?? {};
 ---
 
-<AppLayout title={view === null ? '没有这个页面' : '登录'} nav={nav}>
+<AppLayout title={view === null ? '没有这个页面' : '登录'} shareTitle={shareTitle} nav={nav}>
   {
     view === null ? (
       <NotFoundBody />

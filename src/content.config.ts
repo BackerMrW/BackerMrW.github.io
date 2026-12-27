@@ -15,6 +15,8 @@ const photos = defineCollection({
       alt: z.string().min(1),
       order: z.number(),
       featured: z.boolean().default(false),
+      /** 已经是天文页首屏大图，摄影区不再重复 */
+      hero: z.boolean().default(false),
     }),
 });
 

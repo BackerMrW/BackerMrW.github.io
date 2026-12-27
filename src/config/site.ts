@@ -2,10 +2,10 @@ export type ModuleId = 'research' | 'photos' | 'projects';
 
 export const site = {
   name: 'BackerMrW',
-  /** 浏览器标签和分享卡片用的描述 */
-  description: '活动星系核与 TeV 耀变体、深空摄影、开源工具。',
+  /** 首页名字下的介绍，也是网页描述和分享卡片的介绍 */
+  description: '研究活动星系核与耀变体，也拍深空、写开源工具。',
   /** 首屏名字下面的一行；留空就不显示 */
-  identity: '',
+  identity: '天体物理方向硕士生',
   /** 首屏标语；留空就不显示 */
   tagline: '',
   github: 'https://github.com/BackerMrW',

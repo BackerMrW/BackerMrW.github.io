@@ -8,6 +8,11 @@ test('主页首屏与主题、交互示意分组', () => {
   assert.deepEqual(HUB_HERO, {
     title: 'BackerMrW',
     lede: '研究活动星系核与耀变体，也拍深空、写开源工具。',
+    ledeLinks: [
+      { text: '活动星系核与耀变体', href: '/astro/#research' },
+      { text: '拍深空', href: '/astro/#photos' },
+      { text: '开源工具', href: '/astro/#projects' },
+    ],
     video: null,
     toggleLabel: { pause: '暂停动态', resume: '恢复动态' },
     footerNote: '本站不设追踪',
