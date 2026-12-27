@@ -89,7 +89,6 @@ const layerUrls: MeadowLayerUrls = {
     <div class="hero-copy">
       <h1>{HUB_HERO.title}</h1>
       <p>{HUB_HERO.lede}</p>
-      {sky && <p class="sky-hint" aria-hidden="true"><span>{sky.skyHint}</span> <b>→</b></p>}
     </div>
   </div>
 </section>
@@ -230,35 +229,15 @@ const layerUrls: MeadowLayerUrls = {
     text-shadow: 0 1px 14px rgba(var(--hero-scrim-rgb), 0.92);
     transition: color 0.6s ease, text-shadow 0.6s ease;
   }
-  .hero-copy .sky-hint {
-    margin-top: 10px;
-    font-weight: 600;
-  }
-  .sky-hint span {
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 5px;
-    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
-    transition: text-decoration-color 0.25s ease;
-  }
-  .sky-hint b {
-    display: inline-block;
-    font-weight: 600;
-    transition: transform 0.25s ease;
-  }
-  .sky-gate:has(.sky-link:hover) ~ .hero-inner .sky-hint span,
-  .sky-gate:has(.sky-link:focus-visible) ~ .hero-inner .sky-hint span {
-    text-decoration-color: currentColor;
-  }
-  .sky-gate:has(.sky-link:hover) ~ .hero-inner .sky-hint b,
-  .sky-gate:has(.sky-link:focus-visible) ~ .hero-inner .sky-hint b {
-    transform: translateX(4px);
-  }
-  .sky-gate:has(.sky-link:focus-visible) ~ .hero-inner .sky-hint {
-    width: fit-content;
-    border-radius: 6px;
-    outline: 2px solid currentColor;
-    outline-offset: 5px;
+  /* 键盘选中天空时框住整幅画；链接本身被剪成天空的形状，画不出完整的框。
+     深浅两道线叠着，夜空、草地和底部的纸色上都看得清 */
+  .sky-gate:has(.sky-link:focus-visible)::after {
+    content: '';
+    position: absolute;
+    inset: 6px;
+    border: 2px solid #f6f2ea;
+    border-radius: 8px;
+    box-shadow: 0 0 0 2px #272420;
   }
   /* ── 抬头过渡（sky-flight.ts）：过渡层盖在页面上，和草地同步下移 ── */
   :global(.is-looking-up) {
@@ -386,9 +365,7 @@ const layerUrls: MeadowLayerUrls = {
   @media (prefers-reduced-motion: reduce) {
     #meadow-canvas,
     .hero-copy h1,
-    .hero-copy p,
-    .sky-hint span,
-    .sky-hint b {
+    .hero-copy p {
       transition: none;
     }
   }

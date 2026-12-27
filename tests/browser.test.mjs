@@ -372,7 +372,11 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.waitForFunction(() => !document.querySelector('.sky-flight'));
     assert.equal(await page.evaluate(FLYING), false);
     assert.equal(await page.evaluate(() => document.querySelector('.hub-page').getBoundingClientRect().top), 0);
+    assert.equal(await page.locator('.sky-hint').count() + await page.getByText('点一下天空').count(), 0, '首屏不放提示文字');
     await page.locator('#sky-link').focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sky-link');
     assert.equal(await page.locator('#sky-link').getAttribute('aria-label'), '进入天文');
     await page.keyboard.press('Enter');
     await page.waitForURL('**/astro/');
@@ -447,6 +451,30 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     assert.deepEqual(errors, []);
     await context.close();
   });
+
+  for (const [width, height, skyTime] of [[1280, 720, '12:30'], [1280, 720, '23:00'], [360, 800, '12:30'], [360, 800, '23:00']]) {
+    test(`${width}×${height} ${skyTime}：键盘选中天空时，四边的框线都看得清`, async () => {
+      const { context, page } = await open('/?skyTime=' + skyTime, { viewport: { width, height } });
+      await page.waitForSelector('#meadow-canvas.is-ready');
+      for (let i = 0; i < 8 && await page.evaluate(() => document.activeElement.id !== 'sky-link'); i++) await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'sky-link');
+      const g = await page.locator('.sky-gate').boundingBox();
+      const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const luminance = (x, y) => {
+        const i = (Math.round(y) * info.width + Math.round(x)) * 3;
+        const [r, gr, b] = [0, 1, 2].map((n) => { const v = data[i + n] / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * gr + 0.0722 * b;
+      };
+      const midX = g.x + g.width / 2, midY = g.y + g.height / 2;
+      const edges = { 上: (d) => [midX, g.y + d], 下: (d) => [midX, g.y + g.height - 1 - d], 左: (d) => [g.x + d, midY], 右: (d) => [g.x + g.width - 1 - d, midY] };
+      for (const [name, at] of Object.entries(edges)) {
+        const inside = luminance(...at(11)); // 框里侧的画面
+        const best = Math.max(...[4, 5, 6, 7].map((d) => { const v = luminance(...at(d)); return (Math.max(v, inside) + 0.05) / (Math.min(v, inside) + 0.05); }));
+        assert.ok(best >= 3, `${name}边对比度 ${best.toFixed(2)}`);
+      }
+      await context.close();
+    });
+  }
 
   test('暂停、减少动态、按住修饰键时，点天空是普通跳转', async () => {
     const noFlight = () => {
@@ -743,13 +771,15 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('禁用 JS 时底图与主题入口完整可见，无失效开关', async () => {
+  test('禁用 JS 时底图完整可见，无失效开关，点天空照样到天文页', async () => {
     const { context, page } = await open('/', { javaScriptEnabled: false });
-    for (const text of ['BackerMrW', '研究活动星系核与耀变体', '进入天文', '本站不设追踪']) {
+    for (const text of ['BackerMrW', '研究活动星系核与耀变体', '本站不设追踪']) {
       assert.ok(await page.getByText(text).first().isVisible(), text);
     }
     assert.ok(await page.locator('#meadow-poster').evaluate((img) => img.naturalWidth > 0));
     assert.equal(await page.locator('#breeze-toggle').isVisible(), false);
+    await page.mouse.click(700, 200);
+    await page.waitForURL('**/astro/');
     await context.close();
   });
 });
