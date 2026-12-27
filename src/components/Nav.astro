@@ -43,8 +43,11 @@ const items = modules.filter((m) => m.enabled);
       transparent
     );
   }
-  /* 正文滚到导航后面会透出来叠字：大名字碰到导航之前换成实底。
+  /* 正文滚到导航后面会透出来叠字：跟着首屏大名字的位置，在它碰到导航之前换成实底。
      不支持滚动动画的浏览器一直是实底 */
+  :global(html) {
+    timeline-scope: --hero-title;
+  }
   .band::before {
     content: '';
     position: absolute;
@@ -52,8 +55,8 @@ const items = modules.filter((m) => m.enabled);
     z-index: -1;
     background: linear-gradient(var(--bg) calc(100% - 18px), transparent);
     animation: nav-solid linear both;
-    animation-timeline: scroll();
-    animation-range: calc(var(--photo-height) - 450px) calc(var(--photo-height) - 300px);
+    animation-timeline: --hero-title;
+    animation-range: exit -150px exit 0%;
     pointer-events: none;
   }
   @keyframes nav-solid {
@@ -138,13 +141,20 @@ const items = modules.filter((m) => m.enabled);
     .bar {
       padding-block: 4px;
     }
+    /* 最多两行：放大字体后再折一行，就会盖住跳转到的标题 */
     nav {
+      flex-wrap: nowrap;
       width: 100%;
       justify-content: space-between;
       margin-right: 0;
     }
+    nav a {
+      padding-inline: 2px;
+      line-height: 1;
+      white-space: nowrap;
+    }
     .login {
-      padding-left: 6px;
+      padding-left: 2px;
     }
     .login::before {
       display: none;

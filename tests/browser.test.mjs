@@ -879,19 +879,71 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('首屏写明身份；M31 从首屏打开大图，摄影区不重复，两张照片等高', async () => {
+  test('首屏写明身份；M31 从首屏打开大图，摄影区不重复', async () => {
     const { context, page } = await open('/astro/', { reducedMotion: 'reduce' });
     assert.equal(await page.locator('.hero .identity').innerText(), '天体物理方向硕士生');
     await page.locator('.hero').getByText('查看大图').click();
     assert.match(await page.locator('#lightbox-title').innerText(), /M31 仙女座星系，总曝光 9 分/);
     await page.keyboard.press('Escape');
-    const boxes = await page.locator('#photos figure').evaluateAll((els) => els.map((f) => f.getBoundingClientRect().height));
-    assert.equal(boxes.length, 2);
-    assert.ok(Math.abs(boxes[0] - boxes[1]) < 1, String(boxes));
     await context.close();
   });
 
-  for (const [width, height] of [[390, 844], [844, 390], [1440, 900]]) {
+  test('摄影区两张照片：并排时等高，手机上都是 3:2', async () => {
+    const { context, page } = await open('/astro/');
+    for (const [width, height] of [[1440, 900], [800, 400], [768, 1024], [690, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      const [a, b] = await page.locator('#photos figure img').evaluateAll((els) => els.map((img) => { const r = img.getBoundingClientRect(); return [r.width, r.height, r.top]; }));
+      assert.ok(Math.abs(a[0] / a[1] - 1.5) < 0.01, `${width}: ${a}`);
+      if (width > 680) assert.ok(Math.abs(a[1] - b[1]) < 1 && Math.abs(a[2] - b[2]) < 1, `${width}: ${a} / ${b}`);
+      else assert.ok(Math.abs(b[0] / b[1] - 1.5) < 0.01 && b[2] >= a[2] + a[1] + 40, `${width}: ${a} / ${b}`);
+    }
+    await context.close();
+  });
+
+  test('放大字体的窄屏：导航最多两行，换底色仍赶在大名字之前，跳转的标题不被盖住', async () => {
+    const large = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', args: ['--blink-settings=minimumFontSize=26'] });
+    try {
+      for (const [width, height] of [[320, 700], [390, 700]]) {
+        const page = await (await large.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage();
+        await page.goto(base + '/astro/', { waitUntil: 'networkidle' });
+        const size = await page.evaluate(() => {
+          const h1 = document.querySelector('.hero h1').getBoundingClientRect(), band = document.querySelector('header .band').getBoundingClientRect();
+          scrollTo(0, h1.top - band.bottom);
+          const credit = document.createRange();
+          credit.selectNodeContents(document.querySelector('.hero .credit'));
+          return { band: band.height, wide: Math.max(document.documentElement.scrollWidth, credit.getBoundingClientRect().right) - innerWidth };
+        });
+        assert.ok(size.wide <= 0, `${width}: 横向多出 ${size.wide}`);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1', String(width));
+        for (const id of ['research', 'photos', 'projects']) {
+          await page.goto(base + '/astro/#' + id);
+          const gap = await page.evaluate((v) => document.getElementById(v + '-title').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom, id);
+          assert.ok(gap >= 0, `${width} ${id}: 标题离导航 ${gap}，导航高 ${size.band}`);
+        }
+        await page.close();
+      }
+    } finally {
+      await large.close();
+    }
+  });
+
+  test('浏览器不支持滚动动画时，导航一直是实底', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    let replaced = 0;
+    await page.route(/\.css$|\/astro\/$/, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/animation-timeline:/g, () => (replaced++, 'x-unsupported:'));
+      await route.fulfill({ response, body });
+    });
+    await page.goto(base + '/astro/');
+    assert.ok(replaced > 0);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1');
+    await context.close();
+  });
+
+  for (const [width, height] of [[230, 500], [390, 844], [844, 390], [1440, 900]]) {
     test(`${width}×${height}：首屏照片上导航透明，正文滚到后面时不透字`, async () => {
       const { context, page } = await open('/astro/', { viewport: { width, height }, reducedMotion: 'reduce' });
       const solid = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('header .band'), '::before').opacity));
@@ -947,8 +999,9 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
   test('禁用 JS 时内容完整，照片链接直达图片', async () => {
     const { context, page } = await open('/astro/', { javaScriptEnabled: false });
     for (const text of ['BackerMrW', '活动星系核与 TeV 耀变体的光变和偏振', 'siril-ipados']) assert.ok(await page.getByText(text).first().isVisible(), text);
-    const response = await page.goto(base + (await page.locator('a[data-photo]').first().getAttribute('href')));
-    assert.match(response.headers()['content-type'], /^image\//);
+    const links = await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.getAttribute('href')));
+    assert.equal(links.length, 3);
+    for (const href of links) assert.match((await page.goto(base + href)).headers()['content-type'], /^image\//);
     await context.close();
   });
 });

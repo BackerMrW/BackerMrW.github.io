@@ -53,6 +53,9 @@ const { exposure, attrs } = await photoLink(photo);
     margin: 0;
     font: 500 clamp(46px, 8vw, 92px) / 1.05 var(--display);
     letter-spacing: -0.025em;
+    /* 导航靠它判断何时换成实底；130px 比两行的导航略高 */
+    view-timeline: --hero-title block;
+    view-timeline-inset: 130px 0;
   }
   .identity {
     margin: 10px 0 0;
@@ -107,6 +110,7 @@ const { exposure, attrs } = await photoLink(photo);
     }
     .credit {
       text-align: left;
+      white-space: normal;
     }
   }
 </style>
