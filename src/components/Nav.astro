@@ -76,6 +76,8 @@ const items = modules.filter((m) => m.enabled);
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    line-height: 1;
+    white-space: nowrap;
   }
   .brand {
     display: inline-flex;
@@ -144,17 +146,18 @@ const items = modules.filter((m) => m.enabled);
     /* 最多两行：放大字体后再折一行，就会盖住跳转到的标题 */
     nav {
       flex-wrap: nowrap;
+      gap: 6px;
       width: 100%;
       justify-content: space-between;
       margin-right: 0;
     }
     nav a {
-      padding-inline: 2px;
+      padding-inline: 0;
       line-height: 1;
       white-space: nowrap;
     }
     .login {
-      padding-left: 2px;
+      padding-left: 0;
     }
     .login::before {
       display: none;

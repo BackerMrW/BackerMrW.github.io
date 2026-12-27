@@ -55,16 +55,11 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
 <style>
   .grid {
     display: grid;
-    grid-template-columns: 1.45fr 1fr;
-    column-gap: 20px;
-    margin-bottom: -20px;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: 20px;
   }
-  /* 图片和图注各占一行，同排共用行高：一边图注折行，两张图仍然一样高 */
   figure {
-    display: grid;
-    grid-row: span 2;
-    grid-template-rows: subgrid;
-    margin: 0 0 20px;
+    margin: 0;
     overflow: hidden;
     transition: border-color 0.15s;
   }
@@ -74,13 +69,13 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
   a {
     position: relative;
     display: block;
-    min-height: 0;
+    /* 宽是大图的 1/1.45，按这个比例裁，两张图就一样高，和图注折不折行无关 */
+    aspect-ratio: 1.5 / 1.45;
     cursor: zoom-in;
   }
   a:focus-visible {
     outline-offset: -4px;
   }
-  /* 大的一张定高度，旁边那张竖着裁到一样高 */
   .featured a {
     aspect-ratio: 3 / 2;
   }
@@ -163,7 +158,8 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
     .grid {
       grid-template-columns: 1fr;
     }
-    a {
+    a,
+    .featured a {
       aspect-ratio: 3 / 2;
     }
   }

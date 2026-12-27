@@ -28,12 +28,12 @@ const { exposure, attrs } = await photoLink(photo);
 <style>
   .hero {
     position: relative;
-    height: var(--photo-height);
     overflow: clip;
   }
   .photo {
     position: absolute;
-    inset: 0;
+    inset: 0 0 auto;
+    height: var(--photo-height);
     z-index: -1;
   }
   .wrap {
@@ -41,13 +41,18 @@ const { exposure, attrs } = await photoLink(photo);
     align-items: flex-end;
     justify-content: space-between;
     gap: 24px;
-    height: 100%;
-    padding-bottom: 36px;
+    /* 字放得很大时往照片下面长，不往上顶到导航 */
+    min-height: var(--photo-height);
+    padding-block: 130px 36px;
     /* 压暗文字正后方的星点 */
     text-shadow:
       0 0 3px var(--bg),
       0 0 10px var(--bg),
       0 0 24px var(--bg);
+  }
+  .wrap > div {
+    flex-shrink: 0;
+    max-width: 100%;
   }
   h1 {
     margin: 0;
@@ -78,7 +83,6 @@ const { exposure, attrs } = await photoLink(photo);
     font-size: 14px;
     color: var(--muted);
     text-align: right;
-    white-space: nowrap;
   }
   .credit a {
     display: inline-flex;
@@ -110,7 +114,6 @@ const { exposure, attrs } = await photoLink(photo);
     }
     .credit {
       text-align: left;
-      white-space: normal;
     }
   }
 </style>

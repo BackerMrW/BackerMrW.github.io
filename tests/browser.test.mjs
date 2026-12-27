@@ -900,48 +900,60 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('放大字体的窄屏：导航最多两行，换底色仍赶在大名字之前，跳转的标题不被盖住', async () => {
-    const large = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', args: ['--blink-settings=minimumFontSize=26'] });
-    try {
-      for (const [width, height] of [[320, 700], [390, 700]]) {
-        const page = await (await large.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage();
-        await page.goto(base + '/astro/', { waitUntil: 'networkidle' });
-        const size = await page.evaluate(() => {
-          const h1 = document.querySelector('.hero h1').getBoundingClientRect(), band = document.querySelector('header .band').getBoundingClientRect();
-          scrollTo(0, h1.top - band.bottom);
-          const credit = document.createRange();
-          credit.selectNodeContents(document.querySelector('.hero .credit'));
-          return { band: band.height, wide: Math.max(document.documentElement.scrollWidth, credit.getBoundingClientRect().right) - innerWidth };
-        });
-        assert.ok(size.wide <= 0, `${width}: 横向多出 ${size.wide}`);
-        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1', String(width));
-        for (const id of ['research', 'photos', 'projects']) {
-          await page.goto(base + '/astro/#' + id);
-          const gap = await page.evaluate((v) => document.getElementById(v + '-title').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom, id);
-          assert.ok(gap >= 0, `${width} ${id}: 标题离导航 ${gap}，导航高 ${size.band}`);
+  for (const [font, sizes] of [[26, [[320, 700], [390, 700]]], [30, [[690, 900], [1024, 700]]], [32, [[320, 700], [360, 640]]]]) {
+    test(`最小字号放大到 ${font}：首屏文字不碰导航、不被切掉，换底色及时，跳转的标题不被盖住`, async () => {
+      const large = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', args: [`--blink-settings=minimumFontSize=${font}`] });
+      try {
+        for (const [width, height] of sizes) {
+          const page = await (await large.newContext({ viewport: { width, height }, reducedMotion: 'reduce' })).newPage();
+          await page.goto(base + '/astro/', { waitUntil: 'networkidle' });
+          const { gap, right, photo } = await page.evaluate(() => {
+            const text = document.createRange();
+            text.selectNodeContents(document.querySelector('.hero .wrap'));
+            const parts = [...text.getClientRects(), document.querySelector('.hero .credit svg').getBoundingClientRect()];
+            const gap = document.querySelector('.hero h1').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom;
+            const photo = document.querySelector('.hero .photo').getBoundingClientRect().height;
+            return { gap, right: Math.max(...parts.map((r) => r.right), ...[...document.querySelectorAll('header a')].map((a) => a.getBoundingClientRect().right)), photo };
+          });
+          assert.ok(gap >= 0, `${width}: 大名字离导航 ${gap}`);
+          assert.ok(right <= width, `${width}: 文字右边到 ${right}`);
+          assert.ok(1 > Math.abs(photo - await page.evaluate(() => { const g = document.body.appendChild(document.createElement('i')); g.style.cssText = 'display:block;height:var(--photo-height)'; const h = g.offsetHeight; g.remove(); return h; })), '照片高度不随文字变');
+          await page.evaluate((y) => scrollTo(0, y), gap);
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+          assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1', String(width));
+          for (const id of ['research', 'photos', 'projects']) {
+            await page.goto(base + '/astro/#' + id);
+            const space = await page.evaluate((v) => document.getElementById(v + '-title').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom, id);
+            assert.ok(space >= 0, `${width} ${id}: 标题离导航 ${space}`);
+          }
+          await page.close();
         }
-        await page.close();
+      } finally {
+        await large.close();
       }
-    } finally {
-      await large.close();
-    }
-  });
-
-  test('浏览器不支持滚动动画时，导航一直是实底', async () => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    const page = await context.newPage();
-    let replaced = 0;
-    await page.route(/\.css$|\/astro\/$/, async (route) => {
-      const response = await route.fetch();
-      const body = (await response.text()).replace(/animation-timeline:/g, () => (replaced++, 'x-unsupported:'));
-      await route.fulfill({ response, body });
     });
-    await page.goto(base + '/astro/');
-    assert.ok(replaced > 0);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1');
-    await context.close();
-  });
+  }
+
+  for (const feature of ['animation-timeline', 'timeline-scope']) {
+    test(`浏览器不支持 ${feature} 时，导航一直是实底`, async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+      const page = await context.newPage();
+      let replaced = 0;
+      await page.route(/\.css$|\/astro\/$/, async (route) => {
+        const response = await route.fetch();
+        const body = (await response.text()).replaceAll(feature + ':', () => (replaced++, 'x-unsupported:'));
+        await route.fulfill({ response, body });
+      });
+      await page.goto(base + '/astro/');
+      assert.ok(replaced > 0);
+      for (const y of [0, 900, 0]) {
+        await page.evaluate((v) => scrollTo(0, v), y);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('header .band'), '::before').opacity), '1', String(y));
+      }
+      await context.close();
+    });
+  }
 
   for (const [width, height] of [[230, 500], [390, 844], [844, 390], [1440, 900]]) {
     test(`${width}×${height}：首屏照片上导航透明，正文滚到后面时不透字`, async () => {
