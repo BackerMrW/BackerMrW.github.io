@@ -1,10 +1,12 @@
 ---
 import { getCollection } from 'astro:content';
 import { site } from '../config/site';
-import { formatExposure } from '../scripts/format';
+import { photoLink } from '../scripts/photo';
+import ExpandIcon from '../components/ExpandIcon.astro';
 import M31Picture from '../components/M31Picture.astro';
 
-const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')!.data;
+const photo = (await getCollection('photos')).find((p) => p.data.hero)!.data;
+const { exposure, attrs } = await photoLink(photo);
 ---
 
 <div class="hero">
@@ -18,7 +20,7 @@ const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')
       {site.tagline && <p class="identity">{site.tagline}</p>}
     </div>
     <p class="credit">
-      {photo.code} {photo.name}，自己拍的<br />总曝光 {formatExposure(photo.exposureSeconds)}
+      {photo.code} {photo.name}，自己拍的<br />{exposure} · <a {...attrs}>查看大图<ExpandIcon /></a>
     </p>
   </div>
 </div>
@@ -74,6 +76,26 @@ const photo = (await getCollection('photos')).find((p) => p.data.code === 'M31')
     color: var(--muted);
     text-align: right;
     white-space: nowrap;
+  }
+  .credit a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    /* 看着只占一行，手指能点的范围有 44 像素高 */
+    margin-block: -10px;
+    padding-block: 10px;
+    color: var(--text);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    cursor: zoom-in;
+  }
+  .credit a:hover {
+    color: var(--accent);
+  }
+  .credit :global(svg) {
+    width: 14px;
+    height: 14px;
   }
   @media (max-width: 680px) {
     .wrap {

@@ -57,6 +57,13 @@ test('主页、天文和 /agn/ 要登录才能看', async (t) => {
     await checkVariants(others);
   }
 
+  // 没登录的人分享任何链接，卡片都取自登录页：用站名和介绍，不写「登录」
+  const login = await (await a.get('/auth/login')).text();
+  assert.ok(login.includes('<title>登录 · BackerMrW</title>'));
+  assert.ok(login.includes('<meta property="og:title" content="BackerMrW">'));
+  for (const name of ['name="description"', 'property="og:description"'])
+    assert.ok(login.includes(`<meta ${name} content="研究活动星系核与耀变体，也拍深空、写开源工具。">`), name);
+
   // 登录后回到原来要看的页面
   await register(a);
   await verify(a, base);

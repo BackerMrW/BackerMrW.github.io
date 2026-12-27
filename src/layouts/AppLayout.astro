@@ -9,11 +9,12 @@ interface Props {
   /** 页面 <h1>；<title> 由 Base.astro 拼成「<h1> · BackerMrW」 */
   title: string;
   nav: NavView;
+  shareTitle?: string;
 }
-const { title, nav } = Astro.props;
+const { title, nav, shareTitle } = Astro.props;
 ---
 
-<Base title={title}>
+<Base title={title} shareTitle={shareTitle}>
   <StaticSky />
   <AppNav nav={nav} />
   <main class="wrap app">

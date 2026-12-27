@@ -35,11 +35,31 @@ const items = modules.filter((m) => m.enabled);
     height: 0;
   }
   .band {
+    position: relative;
+    isolation: isolate;
     background: linear-gradient(
       color-mix(in srgb, var(--bg) 95%, transparent),
       color-mix(in srgb, var(--bg) 78%, transparent) 70%,
       transparent
     );
+  }
+  /* 正文滚到导航后面会透出来叠字：大名字碰到导航之前换成实底。
+     不支持滚动动画的浏览器一直是实底 */
+  .band::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 -12px;
+    z-index: -1;
+    background: linear-gradient(var(--bg) calc(100% - 18px), transparent);
+    animation: nav-solid linear both;
+    animation-timeline: scroll();
+    animation-range: calc(var(--photo-height) - 450px) calc(var(--photo-height) - 300px);
+    pointer-events: none;
+  }
+  @keyframes nav-solid {
+    from {
+      opacity: 0;
+    }
   }
   .bar {
     display: flex;

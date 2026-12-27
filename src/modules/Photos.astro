@@ -1,7 +1,8 @@
 ---
 import { getCollection } from 'astro:content';
-import { getImage, Picture } from 'astro:assets';
-import { formatExposure } from '../scripts/format';
+import { Picture } from 'astro:assets';
+import { photoLink } from '../scripts/photo';
+import ExpandIcon from '../components/ExpandIcon.astro';
 
 interface Props {
   id: string;
@@ -9,14 +10,8 @@ interface Props {
 }
 const { id, title } = Astro.props;
 
-const entries = (await getCollection('photos')).sort((a, b) => a.data.order - b.data.order);
-const photos = await Promise.all(
-  entries.map(async ({ data }) => ({
-    ...data,
-    exposure: `总曝光 ${formatExposure(data.exposureSeconds)}`,
-    full: await getImage({ src: data.image, format: 'webp', width: 2000, quality: 66 }),
-  })),
-);
+const entries = (await getCollection('photos', ({ data }) => !data.hero)).sort((a, b) => a.data.order - b.data.order);
+const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...(await photoLink(data)) })));
 ---
 
 <section class="section" id={id} aria-labelledby={`${id}-title`}>
@@ -25,22 +20,16 @@ const photos = await Promise.all(
     {
       photos.map((p) => (
         <figure class:list={['card', { featured: p.featured }]}>
-          <a
-            href={p.full.src}
-            data-photo={`${p.code} ${p.name}，${p.exposure}`}
-            aria-label={`查看大图：${p.code} ${p.name}，${p.exposure}`}
-          >
+          <a {...p.attrs}>
             <Picture
               src={p.image}
               formats={['avif', 'webp']}
-              widths={p.featured ? [480, 800, 1340] : [400, 700]}
-              sizes={p.featured ? '(max-width: 680px) 100vw, 670px' : '(max-width: 680px) 100vw, 390px'}
+              widths={p.featured ? [480, 800, 1340] : [400, 700, 1300]}
+              sizes="(max-width: 680px) 100vw, 630px"
               quality={p.featured ? 60 : 50}
               alt={p.alt}
             />
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-              <path d="M10 2h4v4M14 2 9.5 6.5M6 14H2v-4M2 14l4.5-4.5" />
-            </svg>
+            <ExpandIcon />
           </a>
           <figcaption>
             <b>{p.code}</b>
@@ -66,7 +55,7 @@ const photos = await Promise.all(
 <style>
   .grid {
     display: grid;
-    grid-template-columns: 1.72fr 1fr;
+    grid-template-columns: 1.45fr 1fr;
     gap: 20px;
   }
   figure {
@@ -79,22 +68,19 @@ const photos = await Promise.all(
   figure:hover {
     border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
   }
-  .featured {
-    grid-row: span 2;
-  }
   a {
     position: relative;
     display: block;
     flex: 1;
     min-height: 0;
-    aspect-ratio: 3 / 2;
     cursor: zoom-in;
   }
   a:focus-visible {
     outline-offset: -4px;
   }
+  /* 大的一张定高度，旁边那张竖着裁到一样高 */
   .featured a {
-    aspect-ratio: auto;
+    aspect-ratio: 3 / 2;
   }
   a :global(img) {
     position: absolute;
@@ -103,7 +89,7 @@ const photos = await Promise.all(
     height: 100%;
     object-fit: cover;
   }
-  svg {
+  a :global(svg) {
     position: absolute;
     right: 12px;
     bottom: 12px;
@@ -175,11 +161,8 @@ const photos = await Promise.all(
     .grid {
       grid-template-columns: 1fr;
     }
-    .featured {
-      grid-row: auto;
-    }
-    .featured a {
-      aspect-ratio: 4 / 3;
+    a {
+      aspect-ratio: 3 / 2;
     }
   }
 </style>
@@ -200,10 +183,9 @@ const photos = await Promise.all(
         // Ctrl / Shift 等组合键照常在新标签页打开原图
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        const thumb = link.querySelector('img')!;
         img.removeAttribute('src');
-        dialog.style.setProperty('--ratio', String(Number(thumb.getAttribute('width')) / Number(thumb.getAttribute('height'))));
-        img.alt = thumb.alt;
+        dialog.style.setProperty('--ratio', link.dataset.ratio!);
+        img.alt = link.dataset.alt!;
         img.src = link.href;
         caption.textContent = link.dataset.photo!;
         dialog.showModal();

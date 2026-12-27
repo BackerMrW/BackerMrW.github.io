@@ -476,6 +476,39 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [1280, 720]]) {
+    test(`${width}×${height}：介绍里的三处词各到对应板块，不触发抬头，标题不被挡住`, async () => {
+      const { context, page, errors } = await open('/?skyTime=12:30', { viewport: { width, height } });
+      const links = page.locator('.hero-copy a');
+      assert.equal(await page.locator('.hero-copy p').innerText(), '研究活动星系核与耀变体，也拍深空、写开源工具。');
+      const rects = await links.evaluateAll((els) => els.map((a) => [...a.getClientRects()].map((r) => [r.left, r.top, r.right, r.bottom])));
+      const all = rects.flat();
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+        const [a, b] = [all[i], all[j]];
+        assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], '两处点击范围重叠 ' + JSON.stringify([a, b]));
+      }
+      for (const [i, id] of ['research', 'photos', 'projects'].entries()) {
+        if (i) {
+          await page.goto(base + '/?skyTime=12:30');
+        }
+        await readyToFly(page);
+        await page.evaluate(() => new MutationObserver(() => sessionStorage.setItem('flew', '1')).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }));
+        const [l, t, r2, b2] = rects[i][0];
+        await page.mouse.click((l + r2) / 2, (t + b2) / 2);
+        await page.waitForURL(`**/astro/#${id}`);
+        await page.waitForLoadState('load');
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('flew')), null);
+        const gap = await page.waitForFunction((v) => {
+          const h = document.getElementById(v + '-title').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom;
+          return scrollY > 0 && Math.abs(window.last - h) < 0.5 ? { h } : void (window.last = h);
+        }, id, { polling: 100 }).then((v) => v.jsonValue());
+        assert.ok(gap.h >= 12, `${id} 标题离导航 ${gap.h}`);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
   test('暂停、减少动态、按住修饰键时，点天空是普通跳转', async () => {
     const noFlight = () => {
       window.flew = false;
@@ -790,6 +823,7 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
       const { context, page, errors } = await open('/astro/', { viewport: { width, height } });
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'night');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      assert.deepEqual(await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.dataset.photo.split(' ')[0])), ['M31', 'M42', 'M33']);
       for (const i of [0, 1, 2]) {
         await page.locator('a[data-photo]').nth(i).click();
         const image = page.locator('#lightbox img');
@@ -822,7 +856,7 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
 
   test('灯箱：Esc 关闭并归还焦点，Ctrl+点击不拦截', async () => {
     const { context, page } = await open('/astro/');
-    const link = page.locator('a[data-photo]').first();
+    const link = page.locator('#photos a[data-photo]').first();
     await link.focus();
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), true);
@@ -844,6 +878,34 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     }
     await context.close();
   });
+
+  test('首屏写明身份；M31 从首屏打开大图，摄影区不重复，两张照片等高', async () => {
+    const { context, page } = await open('/astro/', { reducedMotion: 'reduce' });
+    assert.equal(await page.locator('.hero .identity').innerText(), '天体物理方向硕士生');
+    await page.locator('.hero').getByText('查看大图').click();
+    assert.match(await page.locator('#lightbox-title').innerText(), /M31 仙女座星系，总曝光 9 分/);
+    await page.keyboard.press('Escape');
+    const boxes = await page.locator('#photos figure').evaluateAll((els) => els.map((f) => f.getBoundingClientRect().height));
+    assert.equal(boxes.length, 2);
+    assert.ok(Math.abs(boxes[0] - boxes[1]) < 1, String(boxes));
+    await context.close();
+  });
+
+  for (const [width, height] of [[390, 844], [844, 390], [1440, 900]]) {
+    test(`${width}×${height}：首屏照片上导航透明，正文滚到后面时不透字`, async () => {
+      const { context, page } = await open('/astro/', { viewport: { width, height }, reducedMotion: 'reduce' });
+      const solid = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('header .band'), '::before').opacity));
+      assert.equal(await solid(), 0);
+      // 首屏大名字的上沿碰到导航下沿的那一刻，底色已经不透明；再往下一直如此
+      const touch = await page.evaluate(() => document.querySelector('.hero h1').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom);
+      for (const y of [touch, touch + 200, touch + 900]) {
+        await page.evaluate((v) => scrollTo(0, v), y);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await solid(), 1, `滚到 ${Math.round(y)}`);
+      }
+      await context.close();
+    });
+  }
 
   test('星空会动，暂停后静止，刷新后仍暂停', async () => {
     const { context, page } = await open('/astro/');

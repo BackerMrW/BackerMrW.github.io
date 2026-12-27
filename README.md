@@ -22,12 +22,12 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 
 | 想改什么 | 文件 |
 | --- | --- |
-| 主题列表、主页开场与首屏视频槽位 | `src/config/themes.ts` |
-| 天文页名字、标语、链接、研究介绍、板块开关 | `src/config/site.ts` |
+| 主题列表、主页开场与首屏视频槽位；介绍里哪些词可以点（`ledeLinks`） | `src/config/themes.ts` |
+| 名字、身份、一句话介绍（主页、网页描述和分享卡片共用）、链接、研究介绍、板块开关 | `src/config/site.ts` |
 | 星空的数量、亮度、冷暖、光变 | `src/config/starfield.ts` |
 | 颜色、字体、圆角、宽度（分 `night` / `hearth`） | `src/styles/tokens/` |
 | 主页首屏底图 | `src/assets/hub/meadow-hero.webp`（无元数据 WebP） |
-| 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/` |
+| 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/`；`hero: true` 的那张只在天文页首屏出现 |
 | 开源项目 | `src/content/projects/` |
 
 照片和插画放进来前先清除 EXIF/XMP/IPTC 元数据并压缩，原片不要提交。
