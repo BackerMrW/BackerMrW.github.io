@@ -18,7 +18,6 @@ test('主页首屏与主题、交互示意分组', () => {
   // 天文从首屏天空进入，不在顶栏和橱窗重复列出
   assert.equal(skyTheme().id, 'astro');
   assert.equal(skyTheme().path, '/astro/');
-  assert.equal(skyTheme().skyHint, '点一下天空，进入天文');
   assert.deepEqual(cardThemes(), []);
   assert.equal(SATELLITES[0].cta, '打开示意');
   // 活动星系核示意属于天文，只从天文页进入

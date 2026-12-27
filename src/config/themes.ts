@@ -21,8 +21,6 @@ export interface ThemeDef {
   readonly coverKey: CoverKey;
   /** 主页入口：'sky' 点首屏天空进入（最多一个），'card' 在顶栏与橱窗里列出 */
   readonly entry: 'sky' | 'card';
-  /** entry 为 'sky' 时，标题下的提示文字；读屏名称用 cta */
-  readonly skyHint?: string;
   /** 设为 false 时自动从主页与账户入口隐藏 */
   readonly enabled: boolean;
 }
@@ -89,7 +87,6 @@ export const THEMES: readonly ThemeDef[] = [
     skin: 'night',
     coverKey: 'astro',
     entry: 'sky',
-    skyHint: '点一下天空，进入天文',
     enabled: true,
   },
 ];

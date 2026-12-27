@@ -372,7 +372,12 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.waitForFunction(() => !document.querySelector('.sky-flight'));
     assert.equal(await page.evaluate(FLYING), false);
     assert.equal(await page.evaluate(() => document.querySelector('.hub-page').getBoundingClientRect().top), 0);
+    assert.equal(await page.getByText('点一下天空').count(), 0, '首屏不放提示文字');
     await page.locator('#sky-link').focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sky-link');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.sky-gate'), '::after').borderTopWidth), '2px', '键盘选中时要看得见');
     assert.equal(await page.locator('#sky-link').getAttribute('aria-label'), '进入天文');
     await page.keyboard.press('Enter');
     await page.waitForURL('**/astro/');
@@ -743,13 +748,15 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('禁用 JS 时底图与主题入口完整可见，无失效开关', async () => {
+  test('禁用 JS 时底图完整可见，无失效开关，点天空照样到天文页', async () => {
     const { context, page } = await open('/', { javaScriptEnabled: false });
-    for (const text of ['BackerMrW', '研究活动星系核与耀变体', '进入天文', '本站不设追踪']) {
+    for (const text of ['BackerMrW', '研究活动星系核与耀变体', '本站不设追踪']) {
       assert.ok(await page.getByText(text).first().isVisible(), text);
     }
     assert.ok(await page.locator('#meadow-poster').evaluate((img) => img.naturalWidth > 0));
     assert.equal(await page.locator('#breeze-toggle').isVisible(), false);
+    await page.mouse.click(700, 200);
+    await page.waitForURL('**/astro/');
     await context.close();
   });
 });
