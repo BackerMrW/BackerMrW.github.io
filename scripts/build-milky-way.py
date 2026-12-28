@@ -77,6 +77,8 @@ for path in glob.glob(str(Path(sys.argv[1]) / 'e*.csv')):
         continue
     rows = np.genfromtxt(path, delimiter=',', skip_header=1, filling_values=0, ndmin=2)
     flux[:, rows[:, 0].astype(int)] = rows[:, 2:5].T
+if np.count_nonzero(flux[0]) < flux.shape[1] * 0.4: # 图里银纬 ±30°，正好占半个天空
+    sys.exit(f'{sys.argv[1]} 里的 e*.csv 不全，未生成贴图')
 pixels = galactic_pixels()
 raw = [median3(f[pixels].reshape(H, 2, W, 2).mean((1, 3))) for f in flux]
 

@@ -719,14 +719,14 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     });
   }
 
-  for (const [width, height] of [[1440, 900], [390, 844]]) {
+  for (const [width, height] of [[1440, 900], [390, 844], [820, 1180], [1024, 1366]]) {
     test(`${width}×${height}：夜里小猫在屋顶，点它不跳转，点旁边的天空照样进天文`, async () => {
       const { context, page, errors } = await open('/?skyTime=22:00', { viewport: { width, height } });
       await page.waitForSelector('#meadow-canvas.is-ready');
       const at = (x, y) => page.evaluate(([x, y]) => {
         const hero = document.getElementById('meadow-hero').getBoundingClientRect();
         const k = Math.max(hero.width / 1344, hero.height / 756);
-        return [hero.left + (hero.width - 1344 * k) * (innerWidth <= 640 ? 0.72 : 0.5) + x * k, hero.top + (hero.height - 756 * k) * 0.36 + y * k];
+        return [hero.left + (hero.width - 1344 * k) * (innerWidth <= 640 || innerWidth / innerHeight <= 1.1 ? 0.72 : 0.5) + x * k, hero.top + (hero.height - 756 * k) * 0.36 + y * k];
       }, [x, y]);
       const cat = await at(1008, 312);
       assert.ok(cat[0] > 20 && cat[0] < width - 20, '屋顶的小猫要在画面里');
@@ -752,6 +752,20 @@ describe('框架主页 /', { concurrency: 4 }, () => {
       assert.equal(await page.locator('.empty-lawn').evaluate((e) => getComputedStyle(e).visibility), visible, time);
       await context.close();
     }
+  });
+
+  test('夜里素材还在下载就按了暂停：到齐后照样画出此刻的静态画面', async () => {
+    const { context, page } = await open('/?skyTime=22:00');
+    let release;
+    const held = new Promise((done) => { release = done; });
+    await page.route('**/cat-rig*', async (route) => { await held; await route.continue(); });
+    await page.reload({ waitUntil: 'commit' });
+    await page.locator('#breeze-toggle').click();
+    assert.equal(await page.locator('#meadow-canvas.is-ready').count(), 0);
+    release();
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    assert.equal(await page.locator('#breeze-toggle').getAttribute('aria-pressed'), 'true');
+    await context.close();
   });
 
   test('暂停着跨过日落，小猫也会换到屋顶', async () => {

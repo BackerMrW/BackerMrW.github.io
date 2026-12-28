@@ -238,8 +238,11 @@ export function getViewportTier(viewportWidth: number): ViewportTier {
   return viewportWidth <= MEADOW_BREAKPOINTS.tabletMax ? 'tablet' : 'desktop';
 }
 
-export function getFocalPoint(viewportWidth: number, wide = false): FocalPoint {
-  const focal = viewportWidth <= MEADOW_BREAKPOINTS.tabletMax ? MEADOW_FOCAL.mobile : MEADOW_FOCAL.desktop;
+/** 窄屏和竖屏（含平板）往右取景，屋顶上的小猫才在画面里；MeadowHero.astro 的样式用同一条件 */
+export const NARROW_VIEW = '(max-width: 640px), (max-aspect-ratio: 11/10)';
+
+export function getFocalPoint(narrow: boolean, wide = false): FocalPoint {
+  const focal = narrow ? MEADOW_FOCAL.mobile : MEADOW_FOCAL.desktop;
   return wide ? { fx: focal.fx, fy: MEADOW_FOCAL.wideFy } : focal;
 }
 

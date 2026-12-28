@@ -13,6 +13,7 @@ import {
   debugSkyClock,
   generateGrassTufts,
   getFocalPoint,
+  NARROW_VIEW,
   getViewportTier,
   isDaylightPosterWindow,
   paintSky,
@@ -268,8 +269,9 @@ export function initMeadow(): MeadowScene | undefined {
   let io: IntersectionObserver | null = null;
 
   const wideQuery = window.matchMedia('(min-aspect-ratio: 9/5)');
+  const narrowQuery = window.matchMedia(NARROW_VIEW);
   const cover = (width: number, height: number) =>
-    computeCoverTransform(width, height, getFocalPoint(window.innerWidth, wideQuery.matches), MEADOW_REF);
+    computeCoverTransform(width, height, getFocalPoint(narrowQuery.matches, wideQuery.matches), MEADOW_REF);
 
   // 离屏缓冲：低分辨率天空、受光云层、月面、银河，都只在内容变化时重画
   let cloudCache: ReturnType<typeof buffer> = null;
@@ -318,9 +320,13 @@ export function initMeadow(): MeadowScene | undefined {
   measureText();
 
   let domKey = '';
-  const applyHeroAtmosphereDom = (atmo: SkyAtmosphere) => {
+  let onRoof = false;
+  const applyHeroAtmosphereDom = (atmo: SkyAtmosphere, clock: SkyClock) => {
     lastTone = atmo.titleTone;
-    hero.dataset.cat = isRoofTime(currentClock(true).sceneMinutes) ? 'roof' : 'lawn';
+    // 开场天色快进时，小猫已经在此刻该在的地方
+    onRoof = isRoofTime((arrivalLeft ? currentClock(true) : clock).sceneMinutes);
+    const cat = onRoof ? 'roof' : 'lawn';
+    if (hero.dataset.cat !== cat) hero.dataset.cat = cat;
     const key = [atmo.titleTone, atmo.phase, atmo.heroFadeMid, atmo.heroFadeStartPct, atmo.scrimAlpha, atmo.skyStops].join();
     if (key === domKey) return;
     domKey = key;
@@ -568,7 +574,7 @@ export function initMeadow(): MeadowScene | undefined {
     if (!layers || tornDown) return;
     const clock = currentClock();
     const atmo = sampleSkyAtmosphere(clock.sceneMinutes, lastTone, textRegion, clock.lat < 0);
-    applyHeroAtmosphereDom(atmo);
+    applyHeroAtmosphereDom(atmo, clock);
     requestNight(atmo);
     const view = nightView(atmo, clock);
     const moon = night?.moon(view) ?? null;
@@ -729,7 +735,7 @@ export function initMeadow(): MeadowScene | undefined {
 
     // L4 小猫和脚边的草，一起吃环境光；画面静止时没有换位过程，直接在该在的地方
     if (still) layers.cat.settle();
-    layers.cat.draw(ctx, t, atmo, isRoofTime(currentClock(true).sceneMinutes), (g) => {
+    layers.cat.draw(ctx, t, atmo, onRoof, (g) => {
       for (const tuft of tufts) {
         if (tuft.isForeground) drawTuftTo(g, tuft, t, atmo.nightFactor);
       }
@@ -859,10 +865,10 @@ export function initMeadow(): MeadowScene | undefined {
     if (tornDown || document.hidden || !paused || debugMinutes !== null) return;
     const clock = currentClock();
     if (ready && shown) drawScene(tSec, true);
-    else if (!isDaylightPosterWindow(clock.sceneMinutes)) void loadLayeredAssets(true);
+    else if (!isDaylightPosterWindow(clock.sceneMinutes)) void loadLayeredAssets();
   }, 60000);
 
-  const loadLayeredAssets = async (staticSingleFrame = false) => {
+  const loadLayeredAssets = async () => {
     if (tornDown || ready || loading) return;
     loading = true;
     const isCompact = window.matchMedia(`(max-width: ${MEADOW_BREAKPOINTS.tabletMax}px)`).matches;
@@ -882,9 +888,9 @@ export function initMeadow(): MeadowScene | undefined {
       syncButton();
       if (!paused) {
         revealCanvas(true);
-      } else if (staticSingleFrame) {
+      } else {
         arrivalLeft = 0;
-        // 减动效窗外时刻：精准渲染 1 帧静态昼夜画面，绝不启动 rAF
+        // 减少动态，或素材还没到就按了暂停：只画一帧此刻的画面，不启动 rAF
         revealCanvas(false);
       }
     } catch {
@@ -904,7 +910,7 @@ export function initMeadow(): MeadowScene | undefined {
     } else if (ready) {
       revealCanvas(true);
     } else {
-      void loadLayeredAssets(false);
+      void loadLayeredAssets();
     }
   };
 
@@ -922,7 +928,7 @@ export function initMeadow(): MeadowScene | undefined {
     } else if (ready) {
       revealCanvas(true);
     } else {
-      void loadLayeredAssets(false);
+      void loadLayeredAssets();
     }
   };
 
@@ -954,15 +960,15 @@ export function initMeadow(): MeadowScene | undefined {
   // 先把此刻的天色交给 CSS，再等底图解码、拉分层素材；减少动态时白昼直接用底图
   if (paused) arrivalLeft = 0;
   const clock = currentClock();
-  applyHeroAtmosphereDom(sampleSkyAtmosphere(clock.sceneMinutes, lastTone, textRegion, clock.lat < 0));
+  applyHeroAtmosphereDom(sampleSkyAtmosphere(clock.sceneMinutes, lastTone, textRegion, clock.lat < 0), clock);
   void waitPoster(poster).then(() => {
     if (tornDown) return;
     measureText();
     syncButton();
     if (!paused) {
-      void loadLayeredAssets(false);
+      void loadLayeredAssets();
     } else if (!isDaylightPosterWindow(clock.sceneMinutes)) {
-      void loadLayeredAssets(true);
+      void loadLayeredAssets();
     }
   });
 

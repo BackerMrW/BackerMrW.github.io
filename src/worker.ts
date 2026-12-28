@@ -39,7 +39,7 @@ async function gated(url: URL, ...[request, env, context]: Parameters<Handle>): 
       ? await handle(request, env, context)
       : new Response(null, { status: 303, headers: { Location: withNext(PATHS.login, safeNext(url.pathname + url.search)) } });
     response = new Response(page.body, page);
-    if (session.response && url.pathname === '/') response = withPlace(response, request);
+    if (session.response && request.method === 'GET' && url.pathname === '/') response = withPlace(response, request);
   } catch (error) {
     // 查不了登录状态时不放行
     console.error('gate', error instanceof Error ? error.name : 'Error');

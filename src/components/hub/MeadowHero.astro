@@ -372,9 +372,14 @@ const layerUrls: MeadowLayerUrls = {
       padding-top: 18px;
     }
   }
-  @media (max-width: 640px) {
+  /* 与 NARROW_VIEW 一致 */
+  @media (max-width: 640px), (max-aspect-ratio: 11/10) {
     .meadow-hero {
       --fx: var(--fx-narrow);
+    }
+  }
+  @media (max-width: 640px) {
+    .meadow-hero {
       min-height: clamp(420px, 64svh, 560px);
     }
     .hero-copy::before {

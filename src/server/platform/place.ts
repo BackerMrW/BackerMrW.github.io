@@ -7,9 +7,9 @@ interface Located {
 /** 约 0.1°（十公里）就够算星空，不下发更细的；缺失或不合法时为 null */
 export function placeOf(cf: Located | null | undefined): string | null {
   const read = (value: unknown, limit: number) => {
-    if (typeof value !== 'string' || !value.trim()) return null;
+    if (typeof value !== 'string' || !/^-?\d+(\.\d+)?$/.test(value)) return null;
     const n = Number(value);
-    return Number.isFinite(n) && Math.abs(n) <= limit ? String(Math.round(n * 10) / 10 || 0) : null;
+    return Math.abs(n) <= limit ? String(Math.round(n * 10) / 10 || 0) : null;
   };
   const lat = read(cf?.latitude, 90);
   const lon = read(cf?.longitude, 180);

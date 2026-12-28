@@ -18,7 +18,7 @@ import sharp from 'sharp';
 test('breakpoints and cover match CSS on both crop axes', () => {
   for (const [width, tier] of [[360, 'mobile'], [390, 'mobile'], [391, 'tablet'], [640, 'tablet'], [641, 'desktop'], [1280, 'desktop']]) {
     assert.equal(getViewportTier(width), tier);
-    const focal = getFocalPoint(width);
+    const focal = getFocalPoint(width <= 640);
     assert.deepEqual(focal, { fx: width <= 640 ? 0.72 : 0.5, fy: 0.36 });
     for (const height of [360, 844]) {
       const c = computeCoverTransform(width, height, focal);
@@ -28,12 +28,12 @@ test('breakpoints and cover match CSS on both crop axes', () => {
     }
   }
   // 宽屏多裁天空：常见宽屏上小猫脚底都在底部渐隐之上
-  assert.deepEqual(getFocalPoint(1920, true), { fx: 0.5, fy: 0.7 });
+  assert.deepEqual(getFocalPoint(false, true), { fx: 0.5, fy: 0.7 });
   for (const [w, vh, h] of [[1440, 900, 826], [1920, 1080, 1006], [1920, 950, 876], [2560, 1080, 1006], [844, 390, 380], [1366, 650, 576]]) {
-    const c = computeCoverTransform(w, h, getFocalPoint(w, w / vh >= 9 / 5));
+    const c = computeCoverTransform(w, h, getFocalPoint(w <= 640 || w / vh <= 1.1, w / vh >= 9 / 5));
     assert.ok((c.offsetY + 565 * c.scale) / h < 0.84, `${w}×${h}`);
   }
-  assert.deepEqual(computeCoverTransform(100, 50, getFocalPoint(100), { width: 10, height: 10 }),
+  assert.deepEqual(computeCoverTransform(100, 50, getFocalPoint(true), { width: 10, height: 10 }),
     { scale: 10, drawWidth: 100, drawHeight: 100, offsetX: 0, offsetY: -18 });
 });
 
@@ -263,7 +263,9 @@ test('high latitudes stay finite, and a white night never turns fully dark', () 
 });
 
 test('visitor place falls back to the time zone when missing, malformed or a proxy far away', () => {
-  const zone = -Math.max(new Date(2026, 0, 1).getTimezoneOffset(), new Date(2026, 6, 1).getTimezoneOffset()) / 4 || 0; // UTC 下避免 -0
+  const y = new Date().getFullYear();
+  const offset = -Math.max(new Date(y, 0, 1).getTimezoneOffset(), new Date(y, 6, 1).getTimezoneOffset()) / 4;
+  const zone = ((offset + 180) % 360 + 360) % 360 - 180; // 东十二区以东绕回西经
   const here = `31.2,${zone}`;
   assert.deepEqual(resolvePlace(here), { lat: 31.2, lon: zone });
   for (const raw of [null, undefined, '', 'x', '31.2', '95,0', `31.2,${zone > 0 ? zone - 60 : zone + 60}`]) {
