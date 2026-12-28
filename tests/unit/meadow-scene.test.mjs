@@ -263,7 +263,7 @@ test('high latitudes stay finite, and a white night never turns fully dark', () 
 });
 
 test('visitor place falls back to the time zone when missing, malformed or a proxy far away', () => {
-  const zone = -Math.max(new Date(2026, 0, 1).getTimezoneOffset(), new Date(2026, 6, 1).getTimezoneOffset()) / 4;
+  const zone = -Math.max(new Date(2026, 0, 1).getTimezoneOffset(), new Date(2026, 6, 1).getTimezoneOffset()) / 4 || 0; // UTC 下避免 -0
   const here = `31.2,${zone}`;
   assert.deepEqual(resolvePlace(here), { lat: 31.2, lon: zone });
   for (const raw of [null, undefined, '', 'x', '31.2', '95,0', `31.2,${zone > 0 ? zone - 60 : zone + 60}`]) {
