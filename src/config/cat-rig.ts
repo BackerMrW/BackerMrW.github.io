@@ -34,6 +34,12 @@ export const CAT_ATLAS = {
   },
 } as const;
 
+/** 夜里坐在屋脊上：脚底落点、相对草坡上的大小、尾巴顺着近侧瓦面垂下的角度 */
+export const CAT_ROOF = {
+  base: { x: 1008, y: 338 }, size: 0.72,
+  angles: CAT_ATLAS.tail.angles.map((_, i, all) => { const s = i / (all.length - 1); return 22 + 66 * Math.min(1, s * 2.6) - 52 * Math.max(0, s - 0.62) / 0.38; }),
+} as const;
+
 /** 小猫在场景里占的范围：身体、尾巴（x0, y0, x1, y1） */
 export const CAT_HIT = [[804, 495, 846, 564], [846, 532, 869, 565]] as const;
 

@@ -10,7 +10,7 @@ type Rgb = [number, number, number];
 export interface FlightScene {
   readonly cloudAlpha: number;
   readonly clouds: CanvasImageSource;
-  /** 首屏最上面 rows 行天空的像素，横向缩成 width 列；只有天色，不含日月和云 */
+  /** 首屏最上面 rows 行天空的像素，横向缩成 width 列；只有天色，不含日月、银河和云 */
   edge(g: Ctx, width: number, rows: number): Uint8ClampedArray;
   /** 在画布下沿之上接着画星星、日月和云被首屏上边裁掉的部分（height 为 CSS 像素） */
   above(g: Ctx, height: number, dpr: number): void;
@@ -118,7 +118,7 @@ export function createFlight(link: HTMLAnchorElement, hero: HTMLElement, page: H
       const up = 1 - (y + 0.5) / rows;
       const t = step(up, 0, 1); // 两头放缓，和首屏的天色、上方的夜空都接得平顺
       for (let x = 0; x < cols; x++) {
-        // 左右差异（霞光、银河）往上很快收拢，不拖成竖直光柱
+        // 左右差异（霞光）往上很快收拢，不拖成竖直光柱
         const from = mix(edge[x], average, step(up, 0, 0.42));
         // 三次曲线穿过四个颜色，中间没有折痕
         const k = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3];

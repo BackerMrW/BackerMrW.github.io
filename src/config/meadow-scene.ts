@@ -107,6 +107,7 @@ export interface MeadowLayerUrls {
   readonly clouds: string;
   readonly floraAtlas: string;
   readonly catRig: string;
+  readonly milkyWay: string;
 }
 
 export interface AssetBudgetRule {
@@ -132,7 +133,7 @@ export const MEADOW_BREAKPOINTS = {
 /** 海报 CSS object-position 与 Canvas2D 共享焦点 */
 export const MEADOW_FOCAL: Readonly<{ desktop: FocalPoint; mobile: FocalPoint; wideFy: number }> = {
   desktop: { fx: 0.50, fy: 0.36 },
-  mobile: { fx: 0.62, fy: 0.36 },
+  mobile: { fx: 0.72, fy: 0.36 },
   /** 视口宽高比 ≥ 9/5 时多裁一点天空，小猫和草地才不会落进底部渐隐 */
   wideFy: 0.7,
 } as const;
@@ -306,7 +307,7 @@ export function parseLayerUrls(raw: string | undefined | null): MeadowLayerUrls 
   try {
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-    const keys = ['midgroundDesktop', 'midgroundMobile', 'clouds', 'floraAtlas', 'catRig'] as const;
+    const keys = ['midgroundDesktop', 'midgroundMobile', 'clouds', 'floraAtlas', 'catRig', 'milkyWay'] as const;
     const urls = {} as Record<keyof MeadowLayerUrls, string>;
     for (const key of keys) {
       const value = data[key];

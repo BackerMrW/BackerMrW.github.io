@@ -247,21 +247,13 @@ function sampleChannels(minutes: number) {
 // ── 天空的几何与逐点颜色 ─────────────────────────────────────
 
 /** 太阳从左侧山后升起，正午越过画面上缘，在屋左的山坳里落下 */
-export function sunPosition(minutesOfDay: number): SkyPoint {
+export function sunPosition(minutesOfDay: number, southern = false): SkyPoint {
   const u = Math.min(1.06, Math.max(-0.06, (normalize(minutesOfDay) - 360) / 750));
   const lift = u < 0 ? u * 5 : u > 1 ? (1 - u) * 5 : Math.sin(Math.PI * u);
   // 上午贴着画面左缘升高，不从标题后面穿过
-  return { x: 40 + 700 * Math.max(0, u) ** 1.9, y: 432 - 520 * lift };
-}
-
-export interface MoonState extends SkyPoint {
-  readonly visible: boolean;
-  /** 被照亮的比例 [0, 1] */
-  readonly lit: number;
-  /** 上弦侧亮为 true（北半球朝南看，亮面在右） */
-  readonly waxing: boolean;
-  /** 随升落倾斜的角度（弧度） */
-  readonly tilt: number;
+  const x = 40 + 700 * Math.max(0, u) ** 1.9;
+  // 南半球朝北看，日出在右、日落在左
+  return { x: southern ? 1344 - x : x, y: 432 - 520 * lift };
 }
 
 export interface TextRegion {
@@ -273,25 +265,6 @@ export interface TextRegion {
 
 /** 桌面首屏标题与说明文字占据的参考坐标区域；运行时传入实测值 */
 export const TITLE_REGION: TextRegion = { x0: 40, y0: 60, x1: 500, y1: 250 };
-
-/** 月亮按真实月龄落后于太阳：满月整夜可见，上弦月上半夜西沉，新月不出现 */
-export function moonState(minutesOfDay: number, moonAge: number, text: TextRegion = TITLE_REGION, viewTop = 0): MoonState {
-  const phase = normalize(moonAge * 1440) / 1440;
-  const u = (normalize(minutesOfDay - phase * 1440) - 360) / 720;
-  const lit = (1 - Math.cos(2 * Math.PI * phase)) / 2;
-  // 月亮不从文字后面过：右侧够宽就走文字右边的高弧线，手机上改走文字下方、山脊之上的低弧线
-  const beside = text.x1 <= 880;
-  const from = beside ? Math.max(560, text.x1 + 50) : 585;
-  const to = beside ? 1250 : 865;
-  // 宽屏会裁掉一截天空（viewTop），最高点也要整个留在画面里
-  const peak = Math.max(viewTop + 36, beside ? 106 : Math.min(385, Math.max(290, text.y1 + 34)));
-  const foot = beside ? 446 : 440;
-  return {
-    visible: u > -0.03 && u < 1.03 && lit > 0.02,
-    x: from + (to - from) * u, y: foot - (foot - peak) * Math.sin(Math.PI * u),
-    lit, waxing: phase < 0.5, tilt: (u - 0.5) * 1.1,
-  };
-}
 
 /** 天空底色铺到这里为止，再往下都被山脊挡住 */
 export const SKY_HEIGHT = 512;
@@ -381,7 +354,7 @@ export function paintSky(light: SkyLight, w: number, h: number, out: Uint8Clampe
 const TITLE_MIN_CONTRAST = 5.6;
 
 export function sampleSkyAtmosphere(
-  minutesOfDay: number, prevTone?: SkyTone, text: TextRegion = TITLE_REGION,
+  minutesOfDay: number, prevTone?: SkyTone, text: TextRegion = TITLE_REGION, southern = false,
 ): SkyAtmosphere {
   const minutes = normalize(minutesOfDay);
   const { values, phase } = sampleChannels(minutes);
@@ -393,7 +366,7 @@ export function sampleSkyAtmosphere(
     minutesOfDay: minutes, phase,
     skyStops: [hex(0), hex(1), hex(2), hex(3)] as const,
     stopsLms: [lms(0), lms(1), lms(2), lms(3)] as const,
-    glowLms: lms(4), glowStrength, sun: sunPosition(minutes), sunColor: hex(5),
+    glowLms: lms(4), glowStrength, sun: sunPosition(minutes, southern), sunColor: hex(5),
     starAlpha, cloudTop: hex(6), cloudBase: hex(7), cloudAlpha,
     groundMultiply: hex(8), groundGlow,
     cottageWarmLift: nightFactor, windowGlow, catRimGlow: windowGlow * nightFactor, nightFactor,

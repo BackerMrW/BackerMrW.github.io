@@ -4,6 +4,7 @@ import { handle } from '@astrojs/cloudflare/handler';
 import { PATHS, safeNext, withNext } from './config/routes.ts';
 import { createAuth } from './server/auth/auth.ts';
 import { getEnv } from './server/platform/env.ts';
+import { placeOf } from './server/platform/place.ts';
 
 type Handle = typeof handle;
 
@@ -14,6 +15,15 @@ async function buildAsset(request: Request): Promise<Response> {
   const missing = new Response(asset.body, asset);
   missing.headers.set('Cache-Control', 'no-store');
   return missing;
+}
+
+/** 首页的星空按访客所在地算：把大致坐标写进 <head>，页面脚本自己读 */
+function withPlace(page: Response, request: Request): Response {
+  const place = placeOf(request.cf as IncomingRequestCfProperties | undefined);
+  if (!place || page.status !== 200 || !page.headers.get('Content-Type')?.startsWith('text/html')) return page;
+  return new HTMLRewriter()
+    .on('head', { element: (head) => void head.append(`<meta name="sky-place" content="${place}">`, { html: true }) })
+    .transform(page);
 }
 
 async function gated(url: URL, ...[request, env, context]: Parameters<Handle>): Promise<Response> {
@@ -29,6 +39,7 @@ async function gated(url: URL, ...[request, env, context]: Parameters<Handle>): 
       ? await handle(request, env, context)
       : new Response(null, { status: 303, headers: { Location: withNext(PATHS.login, safeNext(url.pathname + url.search)) } });
     response = new Response(page.body, page);
+    if (session.response && url.pathname === '/') response = withPlace(response, request);
   } catch (error) {
     // 查不了登录状态时不放行
     console.error('gate', error instanceof Error ? error.name : 'Error');

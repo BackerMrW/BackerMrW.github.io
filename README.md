@@ -40,16 +40,21 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 
 ## 替换主页首屏底图、分层素材或循环视频
 
-- **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、会动的小猫），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-rig.webp`）。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。
+- **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、会动的小猫），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-rig.webp`）。银河贴图 `milky-way.webp` 单独生成，见下文「首屏天空」。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。
 - **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，页脚「暂停动态」按钮同步控制播放与暂停。
-- **小猫**：姿势、动作节奏和各部件在图集里的位置都在 `src/config/cat-rig.ts`（纯函数，单元测试直接核对），绘制与逗猫互动在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置（`CAT_ATLAS.base`）或换图集后要重新合成底图，否则动态画面接管时会跳一下。
+- **小猫**：姿势、动作节奏和各部件在图集里的位置都在 `src/config/cat-rig.ts`（纯函数，单元测试直接核对），绘制与逗猫互动在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置（`CAT_ATLAS.base`）或换图集后要重新合成底图，否则动态画面接管时会跳一下；夜里小猫在屋顶，底图上的那只由 `empty-lawn.webp`（从 `midground-desktop.webp` 裁出的同一块草地，边缘羽化）盖住，要一起换。
 - **交互示意归属**：`SATELLITES` 里填了 `parent` 的示意只从所属主题页进入；不填则会单独列在主页和账户页。
 
 ## 首屏天空
 
-天空按访问者当地时间连续变化，不请求定位：`src/config/meadow-clock.ts` 由时区和日期算出当天日出日落，把本地时钟映射到场景时间（06:00 日出、18:30 日落），同时给出恒星时和月龄；`src/config/meadow-sky.ts` 的 `SKY_KEYFRAMES` 是一天里的配色，想调颜色改这里。本地加 `?skyTime=18:30` 可固定在某个场景时间查看。
+天空按访客所在地此刻的真实天象变化。位置由服务端取 Cloudflare 按网络出口估算的经纬度，舍入到 0.1° 后写进首页的 `<meta name="sky-place">`（`src/server/platform/place.ts`），不弹定位请求，不保存，不记日志；取不到、或和浏览器时区差 3 小时以上（多半走了代理）时按时区推算。`src/config/meadow-clock.ts` 由位置和时刻算出当天日出日落，映射到场景时间（06:00 日出、18:30 日落）；`src/config/meadow-sky.ts` 的 `SKY_KEYFRAMES` 是一天里的配色，想调颜色改这里。本地加 `?skyTime=18:30` 可固定在某个场景时间，加 `?place=31.2,121.5&at=2026-08-13T13:30Z` 可查看任意地点和时刻。
 
-夜空里的星按真实位置画，数据来自 [Yale Bright Star Catalogue 第 5 版](http://tdc-www.harvard.edu/catalogs/bsc5.html)，由 `scripts/build-star-catalog.mjs` 压成 `src/config/star-catalog.ts`，天黑时才下载。月相是真实的，太阳和月亮在画面里的路径为构图而定。
+夜空的计算在 `src/config/meadow-stars.ts`，绘制在 `src/scripts/night-sky.ts`，天黑时才下载。北半球朝正南、南半球朝正北，仰角约 0–62°；星、金星、火星、木星、土星、月亮的位置和月相、银河都是真实的（单元测试与 NASA Horizons 核对，误差小于 0.5°），太阳在画面里的路径为构图而定。日落后约 45 分钟到日出前约 45 分钟，小猫坐在屋脊上（`cat-rig.ts` 的 `CAT_ROOF`）。
+
+数据来源：
+
+- 星表：[依巴谷星表](https://cdsarc.cds.unistra.fr/viz-bin/cat/I/239)（ESA 1997，SP-1200），由 `scripts/build-star-catalog.mjs` 压成 `star-catalog.ts`（逐帧绘制的亮星）和 `star-faint.ts`（V 等到 7.5 的暗星）。仙女座星系、猎户座大星云等几个肉眼可见的天体写在 `meadow-stars.ts` 的 `SMUDGES`。
+- 银河贴图：由 `scripts/build-milky-way.py` 从 [Gaia DR3](https://www.cosmos.esa.int/gaia) 的恒星亮度算出，暗带是真实的尘埃。This work has made use of data from the European Space Agency (ESA) mission Gaia, processed by the Gaia Data Processing and Analysis Consortium (DPAC). 贴图和星表都按 [CC BY-NC 3.0 IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/) 使用，不可商用。
 
 点击天空的范围由 `src/config/meadow-scene.ts` 的 `SKY_OUTLINE` 决定；换了中景图要同步更新，单元测试会核对它和图片的轮廓。
 

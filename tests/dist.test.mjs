@@ -120,6 +120,20 @@ test('小猫和抬头过渡单独成块、按需加载，各不超过 5 KB', () 
   }
 });
 
+test('夜空只在天黑时按需下载：绘制和亮星不超过 18 KB，暗星 70 KB，银河贴图 45 KB', () => {
+  const files = readdirSync(join(DIST_CLIENT, '_astro'));
+  const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
+  const first = withStaticImports(home.match(/src="\/_astro\/([^"]+\.js)"/)[1]);
+  for (const [name, limit] of [['night-sky', 18], ['star-faint', 70]]) {
+    const file = files.find((f) => f.startsWith(name));
+    assert.ok(file && !first.has(file), name);
+    const size = gzipOf([...withStaticImports(file)].filter((f) => !first.has(f)));
+    assert.ok(size <= limit * 1024, `${name}: ${size} 字节`);
+  }
+  const map = readFileSync(join(DIST_CLIENT, '_astro', files.find((f) => f.startsWith('milky-way')))).length;
+  assert.ok(map <= 45 * 1024, `银河贴图 ${map} 字节`);
+});
+
 test('活动星系核示意只在天文页有入口', () => {
   assert.doesNotMatch(readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8'), /href="\/agn\//);
   assert.match(readFileSync(join(DIST_CLIENT, 'astro', 'index.html'), 'utf8'), /href="\/agn\/"/);
