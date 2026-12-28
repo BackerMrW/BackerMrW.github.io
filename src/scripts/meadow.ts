@@ -832,7 +832,7 @@ export function initMeadow(): MeadowScene | undefined {
   };
   const onHeroClick = (e: MouseEvent) => {
     clearTimeout(petTimer);
-    const cat = onCat(e, 60);
+    const cat = onCat(e, (e as PointerEvent).pointerType === 'mouse' ? 44 : 60); // 鼠标和悬停用同一范围，手指放宽
     if (!cat) return;
     // 小猫夜里坐在屋脊上，背后就是可以点的天空：点到它只逗猫，不跳转
     if (e.target === skyLink) {

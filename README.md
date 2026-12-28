@@ -47,7 +47,7 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 
 ## 首屏天空
 
-天空按访客所在地此刻的真实天象变化。位置由服务端取 Cloudflare 按网络出口估算的经纬度，舍入到 0.1° 后写进首页的 `<meta name="sky-place">`（`src/server/platform/place.ts`），不弹定位请求，不保存，不记日志；取不到、或和浏览器时区差 3 小时以上（多半走了代理）时按时区推算。`src/config/meadow-clock.ts` 由位置和时刻算出当天日出日落，映射到场景时间（06:00 日出、18:30 日落）；`src/config/meadow-sky.ts` 的 `SKY_KEYFRAMES` 是一天里的配色，想调颜色改这里。本地加 `?skyTime=18:30` 可固定在某个场景时间，加 `?place=31.2,121.5&at=2026-08-13T13:30Z` 可查看任意地点和时刻。
+天空按访客所在地此刻的真实天象变化。位置由服务端取 Cloudflare 按网络出口估算的经纬度，舍入到 0.1° 后写进首页的 `<meta name="sky-place">`（`src/server/platform/place.ts`），不弹定位请求，本站代码不保存、不写日志；取不到、或和浏览器时区差 3 小时以上（多半走了代理）时按时区推算。`src/config/meadow-clock.ts` 由位置和时刻算出当天日出日落，映射到场景时间（06:00 日出、18:30 日落）；`src/config/meadow-sky.ts` 的 `SKY_KEYFRAMES` 是一天里的配色，想调颜色改这里。本地加 `?skyTime=18:30` 可固定在某个场景时间，加 `?place=31.2,121.5&at=2026-08-13T13:30Z` 可查看任意地点和时刻。
 
 夜空的计算在 `src/config/meadow-stars.ts`，绘制在 `src/scripts/night-sky.ts`，天黑时才下载。北半球朝正南、南半球朝正北，仰角约 0–62°；星、金星、火星、木星、土星、月亮的位置和月相、银河都是真实的（单元测试与 NASA Horizons 核对，误差小于 0.5°），太阳在画面里的路径为构图而定。日落后约 45 分钟到日出前约 45 分钟，小猫坐在屋脊上（`cat-rig.ts` 的 `CAT_ROOF`）。
 

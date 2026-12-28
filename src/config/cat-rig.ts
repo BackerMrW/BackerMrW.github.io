@@ -42,6 +42,8 @@ export const CAT_ROOF = {
 
 /** 小猫在场景里占的范围：身体、尾巴（x0, y0, x1, y1） */
 export const CAT_HIT = [[804, 495, 846, 564], [846, 532, 869, 565]] as const;
+/** 坐在屋脊上时尾巴垂在瓦面上，不往旁边伸（同样按草坡上的坐标写） */
+export const CAT_ROOF_HIT = [CAT_HIT[0], [832, 545, 852, 584]] as const;
 
 export type CatTouchKind = 'hover' | 'tap' | 'up';
 export interface CatTouch {

@@ -1,5 +1,5 @@
 // 首页小猫的绘制与互动。和分层素材一起按需加载，不占首包
-import { CAT_ATLAS as A, CAT_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
+import { CAT_ATLAS as A, CAT_HIT, CAT_ROOF_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
 
 type Ctx = CanvasRenderingContext2D;
 type Part = (typeof A)['body'];
@@ -222,7 +222,7 @@ export function createCat(atlas: CanvasImageSource) {
       const size = roof ? CAT_ROOF.size : 1, { x: bx, y: by } = roof ? CAT_ROOF.base : A.base;
       const px = (x - bx) / size + A.base.x, py = (y - by) / size + A.base.y;
       const pad = Math.max(0, (least / size - 42) / 2);
-      return CAT_HIT.some(([x0, y0, x1, y1]) => px > x0 - pad && px < x1 + pad && py > y0 - pad && py < y1 + pad);
+      return (roof ? CAT_ROOF_HIT : CAT_HIT).some(([x0, y0, x1, y1]) => px > x0 - pad && px < x1 + pad && py > y0 - pad && py < y1 + pad);
     },
 
     touch(kind: CatTouchKind) {

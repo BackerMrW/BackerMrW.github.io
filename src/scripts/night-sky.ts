@@ -197,8 +197,8 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
       const { atmo, clock, text, span } = view;
       if (!map || atmo.starAlpha <= 0.35) return;
       sync(clock);
-      // 开场天色快进时每帧重画小图；停稳后换细图，之后每 20 秒更新一次
-      const rushing = Math.abs(clock.epochMs - milkyAt) > 2000 && milkyAt > 0 && !still;
+      // 开场天色快进时每帧重画小图；停稳后换细图，之后每 20 秒更新一次。离开几分钟再回来，先留着旧的细图，不糊一下
+      const rushing = Math.abs(clock.epochMs - milkyAt) > (shown === quick ? 2000 : 300000) && milkyAt > 0 && !still;
       milkyAt = clock.epochMs;
       if (rushing || !shown) {
         if (quick) advance(begin(quick, view), Infinity);
