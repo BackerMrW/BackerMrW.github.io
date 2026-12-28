@@ -76,8 +76,20 @@ test('主页、天文和 /agn/ 要登录才能看', async (t) => {
     assert.equal(page.headers.get('cache-control'), 'private, no-store');
     assert.equal(page.headers.get('x-frame-options'), 'DENY');
     assert.match(page.headers.get('content-type'), /^text\/html/);
-    assert.ok((await page.text()).includes(mark), path);
+    const html = await page.text();
+    assert.ok(html.includes(mark), path);
+    // 大致坐标只给要画星空的首页
+    const places = [...html.matchAll(/<meta name="sky-place" content="([^"]*)">/g)].map((m) => m[1]);
+    if (new URL(path, base).pathname !== '/') assert.deepEqual(places, [], path);
+    else assert.match(places.join('|'), /^-?\d+(\.\d)?,-?\d+(\.\d)?$/, path);
+    assert.ok(![...page.headers].some(([k, v]) => places[0] && (k + v).includes(places[0])), '坐标不进响应头');
   }
+
+  // HEAD 照常返回，不经过坐标改写
+  const head = await a.get('/', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await head.text(), '');
 
   // 退出后立即失效，其他访客不受影响
   const oldCookie = Object.entries(a.cookies()).map(([k, v]) => k + '=' + v).join('; ');

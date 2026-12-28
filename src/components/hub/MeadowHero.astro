@@ -2,6 +2,7 @@
 import { Image } from 'astro:assets';
 import meadowPoster from '../../assets/hub/meadow-hero.webp';
 import midgroundDesktop from '../../assets/hub/midground-desktop.webp';
+import milkyWay from '../../assets/hub/milky-way.webp';
 import midgroundMobile from '../../assets/hub/midground-mobile.webp';
 import cloudsAtlas from '../../assets/hub/clouds.webp';
 import floraAtlas from '../../assets/hub/flora-atlas.webp';
@@ -31,6 +32,7 @@ const focalVars = [
 const layerUrls: MeadowLayerUrls = {
   midgroundDesktop: midgroundDesktop.src,
   midgroundMobile: midgroundMobile.src,
+  milkyWay: milkyWay.src,
   clouds: cloudsAtlas.src,
   floraAtlas: floraAtlas.src,
   catRig: catRig.src,
@@ -68,6 +70,7 @@ const layerUrls: MeadowLayerUrls = {
             fetchpriority="high"
             aria-hidden="true"
           />
+          <div class="empty-lawn" aria-hidden="true"></div>
           <div class="sky-veil" aria-hidden="true"></div>
           <canvas
             id="meadow-canvas"
@@ -144,6 +147,27 @@ const layerUrls: MeadowLayerUrls = {
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.7s ease-out;
+  }
+  /* 底图里画着草地上的小猫；它夜里在屋顶，动态画面接管之前先用一小块草地盖住 */
+  .empty-lawn {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    container-type: size;
+    visibility: hidden;
+  }
+  .meadow-hero[data-cat='roof'] .empty-lawn {
+    visibility: visible;
+  }
+  .empty-lawn::before {
+    --w: max(100cqw, 100cqh * 16 / 9);
+    content: '';
+    position: absolute;
+    left: calc((100cqw - var(--w)) * var(--fx) / 100 + var(--w) * 776 / 1344);
+    top: calc((100cqh - var(--w) * 9 / 16) * var(--fy) / 100 + var(--w) * 480 / 1344);
+    width: calc(var(--w) * 104 / 1344);
+    height: calc(var(--w) * 96 / 1344);
+    background: url('../../assets/hub/empty-lawn.webp') 0 0 / 100% 100%;
   }
   .sky-veil {
     position: absolute;
@@ -348,9 +372,14 @@ const layerUrls: MeadowLayerUrls = {
       padding-top: 18px;
     }
   }
-  @media (max-width: 640px) {
+  /* 与 NARROW_VIEW 一致 */
+  @media (max-width: 640px), (max-aspect-ratio: 11/10) {
     .meadow-hero {
       --fx: var(--fx-narrow);
+    }
+  }
+  @media (max-width: 640px) {
+    .meadow-hero {
       min-height: clamp(420px, 64svh, 560px);
     }
     .hero-copy::before {

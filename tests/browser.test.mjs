@@ -103,13 +103,15 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     });
   }
 
-  test('390×844 手机首次加载不超过 500 KB、无第三方请求且不请求 midground-desktop', async () => {
-    const { context, page, requests, responses, errors } = await open('/', {
+  test('390×844 手机夜里首次加载不超过 500 KB、无第三方请求且不请求 midground-desktop', async () => {
+    const { context, page, requests, responses, errors } = await open('/?skyTime=23:00', {
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 2,
       isMobile: true,
     });
     await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.includes('star-faint')));
+    await page.waitForLoadState('networkidle');
     let total = 0;
     for (const url of requests) assert.ok(url.startsWith('data:') || new URL(url).origin === base, url);
     assert.equal(
@@ -326,7 +328,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
         const narrow = innerWidth <= 640;
         const scale = Math.max(hero.width / 1344, hero.height / 756);
         const at = (x, y) => {
-          const px = hero.left + (hero.width - 1344 * scale) * (narrow ? 0.62 : 0.5) + x * scale;
+          const px = hero.left + (hero.width - 1344 * scale) * (narrow ? 0.72 : 0.5) + x * scale;
           const py = hero.top + (hero.height - 756 * scale) * (innerWidth / innerHeight >= 9 / 5 ? 0.7 : 0.36) + y * scale;
           return document.elementFromPoint(px, py)?.closest('a')?.id ?? '';
         };
@@ -716,6 +718,75 @@ describe('框架主页 /', { concurrency: 4 }, () => {
       await context.close();
     });
   }
+
+  for (const [width, height] of [[1440, 900], [390, 844], [820, 1180], [1024, 1366]]) {
+    test(`${width}×${height}：夜里小猫在屋顶，点它不跳转，点旁边的天空照样进天文`, async () => {
+      const { context, page, errors } = await open('/?skyTime=22:00', { viewport: { width, height } });
+      await page.waitForSelector('#meadow-canvas.is-ready');
+      const at = (x, y) => page.evaluate(([x, y]) => {
+        const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+        const k = Math.max(hero.width / 1344, hero.height / 756);
+        return [hero.left + (hero.width - 1344 * k) * (innerWidth <= 640 || innerWidth / innerHeight <= 1.1 ? 0.72 : 0.5) + x * k, hero.top + (hero.height - 756 * k) * 0.36 + y * k];
+      }, [x, y]);
+      const cat = await at(1008, 312);
+      assert.ok(cat[0] > 20 && cat[0] < width - 20, '屋顶的小猫要在画面里');
+      assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest('a')?.id, cat), 'sky-link', '小猫背后是天空链接');
+      await page.mouse.click(...cat);
+      await page.waitForTimeout(400);
+      assert.equal(new URL(page.url()).pathname, '/');
+      // 暂停时也一样：不逗它，但也不跳走
+      await page.locator('#breeze-toggle').click();
+      await page.mouse.click(...cat);
+      await page.waitForTimeout(200);
+      assert.equal(new URL(page.url()).pathname, '/');
+      await page.mouse.click(...await at(900, 300));
+      await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('夜里底图上的小猫被草地盖住，白天不盖：开场不会同时出现两只', async () => {
+    for (const [time, visible] of [['22:00', 'visible'], ['12:30', 'hidden']]) {
+      const { context, page } = await open('/?skyTime=' + time);
+      assert.equal(await page.locator('.empty-lawn').evaluate((e) => getComputedStyle(e).visibility), visible, time);
+      await context.close();
+    }
+  });
+
+  test('夜里素材还在下载就按了暂停：到齐后照样画出此刻的静态画面', async () => {
+    const { context, page } = await open('/?skyTime=22:00');
+    let release;
+    const held = new Promise((done) => { release = done; });
+    await page.route('**/cat-rig*', async (route) => { await held; await route.continue(); });
+    await page.reload({ waitUntil: 'commit' });
+    await page.locator('#breeze-toggle').click();
+    assert.equal(await page.locator('#meadow-canvas.is-ready').count(), 0);
+    release();
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    assert.equal(await page.locator('#breeze-toggle').getAttribute('aria-pressed'), 'true');
+    await context.close();
+  });
+
+  test('暂停着跨过日落，小猫也会换到屋顶', async () => {
+    const { context, page } = await open('/', { timezoneId: 'Asia/Shanghai' });
+    await page.clock.install({ time: new Date('2027-01-17T07:00:00Z') });
+    await page.goto(base + '/');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.locator('#breeze-toggle').click();
+    await page.clock.fastForward('07:00:00');
+    await page.waitForFunction(() => document.getElementById('meadow-hero').dataset.cat === 'roof');
+    const [x, y] = await page.evaluate(() => {
+      const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+      const k = Math.max(hero.width / 1344, hero.height / 756);
+      return [hero.left + (hero.width - 1344 * k) / 2 + 1008 * k, hero.top + (hero.height - 756 * k) * 0.36 + 312 * k];
+    });
+    // 点击被屋顶上的小猫接住，说明画的也是屋顶上那只
+    assert.equal(await page.evaluate(([x, y]) => !document.getElementById('sky-link').dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y })), [x, y]), true);
+    assert.equal(new URL(page.url()).pathname, '/');
+    await context.close();
+  });
 
   test('点小猫会动但不跳转；暂停后点它没有反应', async () => {
     const { context, page, errors } = await open('/?skyTime=12:30');

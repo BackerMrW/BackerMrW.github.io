@@ -1,5 +1,5 @@
 // 首页小猫的绘制与互动。和分层素材一起按需加载，不占首包
-import { CAT_ATLAS as A, CAT_HIT, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
+import { CAT_ATLAS as A, CAT_HIT, CAT_ROOF_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
 
 type Ctx = CanvasRenderingContext2D;
 type Part = (typeof A)['body'];
@@ -12,7 +12,7 @@ export interface CatLight {
 }
 
 // 离屏范围（场景坐标，左上角相对脚底）与精度
-const BOX = { x: -32, y: -74, w: 98, h: 90 };
+const BOX = { x: -32, y: -74, w: 98, h: 124 };
 const RES = 3;
 const SEGMENTS = A.tail.angles.length - 1;
 const RAD = Math.PI / 180;
@@ -38,6 +38,9 @@ export function createCat(atlas: CanvasImageSource) {
   let night: boolean | null = null;
   let touch: CatTouch | null = null;
   let hoverReady = 0;
+  let roof = false;
+  let shown = 1; // 换位时先淡出再淡入，画面里始终只有一只
+  let settled = false;
 
   const part = (g: Ctx, [sx, sy, sw, sh, x, y]: Part) => g.drawImage(atlas, sx, sy, sw, sh, x, y, sw / A.k, sh / A.k);
 
@@ -57,7 +60,7 @@ export function createCat(atlas: CanvasImageSource) {
     let { x, y } = A.tail.root as { x: number; y: number };
     const angle = (i: number) => {
       const s = i / SEGMENTS;
-      return A.tail.angles[i] + pose.tailBend * s ** 0.9 + pose.tailTip * s ** 2.2;
+      return (roof ? CAT_ROOF.angles : A.tail.angles)[i] + pose.tailBend * (roof ? 0.45 : 1) * s ** 0.9 + pose.tailTip * s ** 2.2;
     };
     for (let i = 0; i < SEGMENTS; i++) {
       const a = ((angle(i) + angle(i + 1)) / 2) * RAD;
@@ -108,22 +111,35 @@ export function createCat(atlas: CanvasImageSource) {
 
   return {
     /** t 为画面已播放的秒数；grass 画脚边的草，和草坡吃同样的环境光 */
-    draw(ctx: Ctx, t: number, light: CatLight, grass: (g: Ctx) => void) {
+    draw(ctx: Ctx, t: number, light: CatLight, onRoof: boolean, grass: (g: Ctx) => void) {
       if (!main) return;
       const [c, g] = main;
       // 夜里慢下来；动作表只在两个动作之间切换，不会半路跳变
-      if (lastT !== null) now += Math.min(0.05, Math.max(0, t - lastT)) * (1 - 0.25 * light.nightFactor);
+      const step = lastT === null ? 0 : Math.min(0.05, Math.max(0, t - lastT));
+      now += step * (1 - 0.25 * light.nightFactor);
       lastT = t;
       const dark = light.nightFactor > 0.5;
       if (night === null || (night !== dark && !sampleCatPose(now, night, touch).busy && !sampleCatPose(now, dark, touch).busy)) night = dark;
       const pose = sampleCatPose(now, night, touch);
-      const { x, y } = A.base;
+      if (!settled) {
+        settled = true;
+        roof = onRoof;
+        shown = 1;
+      } else {
+        shown = Math.min(1, Math.max(0, shown + (roof === onRoof ? step : -step) / 0.7));
+        if (shown === 0) roof = onRoof;
+      }
+      const { x, y } = roof ? CAT_ROOF.base : A.base;
+      const size = roof ? CAT_ROOF.size : 1;
+      ctx.save();
+      ctx.globalAlpha = shown;
 
       // 身下的影子
       ctx.save();
       ctx.globalCompositeOperation = 'multiply';
-      ctx.translate(x + 9, y + 0.5);
-      ctx.scale(1, 0.17);
+      if (roof) ctx.transform(1, -0.17, 0, 1, x + 4, y + 1);
+      else ctx.translate(x + 9, y + 0.5);
+      ctx.scale(size * (roof ? 0.62 : 1), 0.17 * size);
       const shade = ctx.createRadialGradient(0, 0, 4, 0, 0, 36);
       const deep = 0.42 + 0.12 * light.nightFactor;
       shade.addColorStop(0, `rgba(44, 58, 40, ${deep})`);
@@ -140,7 +156,7 @@ export function createCat(atlas: CanvasImageSource) {
         g.scale(RES, RES);
         g.translate(-BOX.x, -BOX.y);
       };
-      const blit = () => ctx.drawImage(c, x + BOX.x, y + BOX.y, BOX.w, BOX.h);
+      const blit = () => ctx.drawImage(c, x + BOX.x * size, y + BOX.y * size, BOX.w * size, BOX.h * size);
 
       scene();
       g.scale(A.scale * (1 - 0.005 * pose.breath), A.scale * (1 + 0.02 * pose.breath));
@@ -149,8 +165,9 @@ export function createCat(atlas: CanvasImageSource) {
       part(g, A.body);
       if (pose.mix < 1) drawHead(g, pose.prevHead, pose, Math.min(1, 2 - 2 * pose.mix));
       drawHead(g, pose.head, pose, Math.min(1, pose.mix * 2));
-      tint(light.groundMultiply, 0.95);
-      if (light.catRimGlow > 0.01) {
+      // 屋顶上没有窗光，毛色再沉一点；两种光先乘好再上色，分两次会把毛边染亮
+      tint(roof ? shaded(light.groundMultiply, '#c4cade') : light.groundMultiply, 0.95);
+      if (light.catRimGlow > 0.01 && !roof) {
         // 小屋窗光在右侧勾一道暖边
         g.save();
         g.setTransform(RES, 0, 0, RES, 0, 0);
@@ -162,7 +179,24 @@ export function createCat(atlas: CanvasImageSource) {
         g.fillRect(0, 0, BOX.w, BOX.h);
         g.restore();
       }
+      if (roof) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(10, 14, 28, 0.55)';
+        const k = Math.hypot(ctx.getTransform().a, ctx.getTransform().b);
+        ctx.shadowBlur = 3 * k;
+        ctx.shadowOffsetX = 1.6 * k;
+        ctx.shadowOffsetY = 1.4 * k;
+        ctx.beginPath();
+        ctx.rect(x - 40, y - 2, 90, 60); // 只在瓦面上落影，不在天上
+        ctx.clip();
+        blit();
+        ctx.restore();
+      }
       blit();
+      if (roof) {
+        ctx.restore();
+        return;
+      }
 
       scene();
       g.translate(-x, -y);
@@ -175,9 +209,21 @@ export function createCat(atlas: CanvasImageSource) {
       g.globalCompositeOperation = 'source-over';
       g.globalAlpha = 1;
       blit();
+      ctx.restore();
     },
 
-    hit: (x: number, y: number, pad = 0) => CAT_HIT.some(([x0, y0, x1, y1]) => x > x0 - pad && x < x1 + pad && y > y0 - pad && y < y1 + pad),
+    /** 下一次画的时候直接坐到该坐的地方，不淡入淡出：画面刚回到眼前时用 */
+    settle() {
+      settled = false;
+    },
+
+    /** least：命中范围至少这么宽（场景坐标），手指点得没那么准 */
+    hit(x: number, y: number, least = 0) {
+      const size = roof ? CAT_ROOF.size : 1, { x: bx, y: by } = roof ? CAT_ROOF.base : A.base;
+      const px = (x - bx) / size + A.base.x, py = (y - by) / size + A.base.y;
+      const pad = Math.max(0, (least / size - 42) / 2);
+      return (roof ? CAT_ROOF_HIT : CAT_HIT).some(([x0, y0, x1, y1]) => px > x0 - pad && px < x1 + pad && py > y0 - pad && py < y1 + pad);
+    },
 
     touch(kind: CatTouchKind) {
       if (kind === 'hover' && now < hoverReady) return;

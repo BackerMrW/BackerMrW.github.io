@@ -3,22 +3,23 @@ import test from 'node:test';
 import {
   SKY_KEYFRAMES, HUB_NAV_PALETTE, COTTAGE_WINDOWS,
   sampleSkyAtmosphere, resolveTitleTone, isDaylightPosterWindow, parseDebugSkyMinutes,
-  contrastRatio, compositeOver, hexToRgb, relativeLuminance, skyColorAt, paintSky, sunPosition, moonState,
-  TITLE_REGION, SKY_OUTLINE, skyClipPath, readLocalMoment, resolveSkyClock, solarTimes, toSceneMinutes, debugSkyClock, SCENE_DAY,
+  contrastRatio, compositeOver, hexToRgb, relativeLuminance, skyColorAt, paintSky, sunPosition,
+  TITLE_REGION, SKY_OUTLINE, skyClipPath, resolvePlace, resolveSkyClock, isRoofTime, solarTimes, toSceneMinutes, debugSkyClock, SCENE_DAY,
   CAT_FOREGROUND_TUFT_ANCHORS, CLOUD_SPRITES, FLORA_SPRITES, GRASS_DENSITY_TIERS,
   MEADOW_ASSET_BUDGETS, MEADOW_EXCLUSION_ZONES, MEADOW_GRASS_BOUNDS, MEADOW_MOTION,
   computeCoverTransform, generateGrassTufts, getFocalPoint, getViewportTier,
   isInExclusionZone, isPointInRect, parseLayerUrls, resolveInitialPaused, sampleCloudX,
 } from '../../src/config/meadow-scene.ts';
-import { decodeStars, projectStar } from '../../src/config/meadow-stars.ts';
+import { decodeFaint, decodeStars, project, skyFrame, solarSystem, paintMilkyWay } from '../../src/config/meadow-stars.ts';
 import { STAR_COUNT, STAR_DATA } from '../../src/config/star-catalog.ts';
+import * as faint from '../../src/config/star-faint.ts';
 import sharp from 'sharp';
 
 test('breakpoints and cover match CSS on both crop axes', () => {
   for (const [width, tier] of [[360, 'mobile'], [390, 'mobile'], [391, 'tablet'], [640, 'tablet'], [641, 'desktop'], [1280, 'desktop']]) {
     assert.equal(getViewportTier(width), tier);
-    const focal = getFocalPoint(width);
-    assert.deepEqual(focal, { fx: width <= 640 ? 0.62 : 0.5, fy: 0.36 });
+    const focal = getFocalPoint(width <= 640);
+    assert.deepEqual(focal, { fx: width <= 640 ? 0.72 : 0.5, fy: 0.36 });
     for (const height of [360, 844]) {
       const c = computeCoverTransform(width, height, focal);
       assert.equal(c.scale, Math.max(width / 1344, height / 756));
@@ -27,12 +28,12 @@ test('breakpoints and cover match CSS on both crop axes', () => {
     }
   }
   // 宽屏多裁天空：常见宽屏上小猫脚底都在底部渐隐之上
-  assert.deepEqual(getFocalPoint(1920, true), { fx: 0.5, fy: 0.7 });
+  assert.deepEqual(getFocalPoint(false, true), { fx: 0.5, fy: 0.7 });
   for (const [w, vh, h] of [[1440, 900, 826], [1920, 1080, 1006], [1920, 950, 876], [2560, 1080, 1006], [844, 390, 380], [1366, 650, 576]]) {
-    const c = computeCoverTransform(w, h, getFocalPoint(w, w / vh >= 9 / 5));
+    const c = computeCoverTransform(w, h, getFocalPoint(w <= 640 || w / vh <= 1.1, w / vh >= 9 / 5));
     assert.ok((c.offsetY + 565 * c.scale) / h < 0.84, `${w}×${h}`);
   }
-  assert.deepEqual(computeCoverTransform(100, 50, getFocalPoint(100), { width: 10, height: 10 }),
+  assert.deepEqual(computeCoverTransform(100, 50, getFocalPoint(true), { width: 10, height: 10 }),
     { scale: 10, drawWidth: 100, drawHeight: 100, offsetX: 0, offsetY: -18 });
 });
 
@@ -101,9 +102,9 @@ test('atlas rectangles fit their budgets', () => {
   }
 });
 
-test('layer parser requires all five local asset paths', () => {
+test('layer parser requires all six local asset paths', () => {
   const urls = { midgroundDesktop: '/_astro/d.webp', midgroundMobile: '/m.webp', clouds: './c.webp',
-    floraAtlas: 'f.webp', catRig: '/cat.webp?v=2' };
+    floraAtlas: 'f.webp', catRig: '/cat.webp?v=2', milkyWay: '/sky.webp' };
   assert.deepEqual(parseLayerUrls(JSON.stringify(urls)), urls);
   for (const raw of [null, undefined, '', '{', 'null', '[]', '{}']) assert.equal(parseLayerUrls(raw), null);
   for (const key of Object.keys(urls)) {
@@ -207,91 +208,162 @@ test('poster window is inclusive and all night layers are disabled throughout', 
   }
 });
 
-const moment = (iso, offset, dst = 0, southern = false) => {
-  const epochMs = Date.parse(iso);
-  const local = new Date(epochMs + (offset + dst) * 60000);
-  return {
-    epochMs, clockMinutes: local.getUTCHours() * 60 + local.getUTCMinutes(),
-    dayOfYear: Math.floor((local - Date.UTC(local.getUTCFullYear(), 0, 1)) / 86400000) + 1,
-    standardOffsetMin: offset, dstMin: dst, southern,
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const DEG = 180 / Math.PI;
+const PLACES = { beijing: { lat: 39.9, lon: 116.4 }, sydney: { lat: -33.9, lon: 151.2 }, quito: { lat: -0.2, lon: -78.5 }, fiji: { lat: -18.1, lon: 178.4 } };
+
+test('scene clock follows the real sunrise and sunset of the place', () => {
+  const near = (actual, iso, tolerance = 6) => {
+    const d = new Date(iso);
+    const diff = ((actual - d.getUTCHours() * 60 - d.getUTCMinutes()) % 1440 + 2160) % 1440 - 720;
+    assert.ok(Math.abs(diff) <= tolerance, `${iso}: 差 ${diff} 分钟`);
   };
-};
-
-test('scene clock follows the real sunrise and sunset of the season', () => {
-  // 北京实际日落：冬至约 16:53，夏至约 19:46；按时区中央经线估算，容差半小时
-  const winter = solarTimes(moment('2026-12-22T04:00Z', 480));
-  const summer = solarTimes(moment('2026-06-21T04:00Z', 480));
-  assert.ok(Math.abs(winter.sunset - (16 * 60 + 53)) < 30 && Math.abs(summer.sunset - (19 * 60 + 46)) < 30);
-  // 夏令时只平移钟面，南半球季节相反
-  assert.ok(Math.abs(solarTimes(moment('2026-06-21T04:00Z', 0, 60)).noon - 782) < 3);
-  const south = solarTimes(moment('2026-12-22T04:00Z', 600, 0, true));
-  assert.ok(south.sunset - south.sunrise > 14 * 60);
-  for (const day of ['2026-12-22', '2026-03-20', '2026-06-21']) {
-    const at = (min) => ({ ...moment(day + 'T04:00Z', 480), clockMinutes: min });
-    const real = solarTimes(at(0));
-    for (const k of ['nightEnd', 'sunrise', 'noon', 'sunset', 'nightStart']) {
-      assert.ok(Math.abs(toSceneMinutes(at(real[k])) - SCENE_DAY[k]) < 1e-6, `${day} ${k}`);
-    }
-    // 单调前进、跨午夜连续、一天恰好走一圈
-    let total = 0;
-    for (let m = 0; m < 1440; m++) {
-      const step = (toSceneMinutes(at(m + 1)) - toSceneMinutes(at(m)) + 1440) % 1440;
-      assert.ok(step > 0.4 && step < 2.5, `${day} minute ${m}: ${step}`);
-      total += step;
-    }
-    assert.ok(Math.abs(total - 1440) < 1e-6);
-  }
-  const live = resolveSkyClock(readLocalMoment(Date.now()));
-  assert.ok(live.sceneMinutes >= 0 && live.sceneMinutes < 1440 && live.moonAge >= 0 && live.moonAge < 1);
-});
-
-test('moon phase and sidereal time match published values', () => {
-  // 2026-08-12 日全食即新月；2026-08-28 月偏食即满月（平均朔望月允许约 0.6 天误差）
-  const age = (iso) => resolveSkyClock(moment(iso, 0)).moonAge;
-  const nearNew = age('2026-08-12T17:46Z');
-  assert.ok(Math.min(nearNew, 1 - nearNew) < 0.025, `${nearNew}`);
-  assert.ok(Math.abs(age('2026-08-28T04:13Z') - 0.5) < 0.025);
-  // J2000 历元格林尼治平恒星时 18.697 h
-  assert.ok(Math.abs(resolveSkyClock(moment('2000-01-01T12:00Z', 0)).siderealRad * 12 / Math.PI - 18.6974) < 0.001);
-  assert.equal(moonState(0, 0).visible, false);
-  assert.ok(moonState(0, 0.5).visible && moonState(0, 0.5).lit > 0.99);
-  assert.ok(moonState(1150, 0.2).visible && !moonState(120, 0.2).visible);
-});
-
-test('moon never crosses the hero text, whatever the layout', () => {
-  // 参考坐标里的文字框：桌面、平板/横屏手机、竖屏手机
-  for (const text of [TITLE_REGION, { x0: 60, y0: 150, x1: 760, y1: 360 }, { x0: 590, y0: 100, x1: 975, y1: 270 }]) {
-    for (let m = 0; m < 1440; m++) {
-      const moon = moonState(m, 0.5, text);
-      if (!moon.visible) continue;
-      const inside = moon.x > text.x0 - 18 && moon.x < text.x1 + 18 && moon.y > text.y0 - 18 && moon.y < text.y1 + 14;
-      assert.ok(!inside, JSON.stringify({ m, moon, text }));
+  // 北京实际日落：冬至 16:53，夏至 19:46（东八区）
+  near(solarTimes(PLACES.beijing, Date.parse('2026-12-22T04:00Z')).sunset, '2026-12-22T08:53Z');
+  near(solarTimes(PLACES.beijing, Date.parse('2026-06-21T04:00Z')).sunset, '2026-06-21T11:46Z');
+  // 悉尼夏至日（12 月）20:05 日落（夏令时 UTC+11）
+  near(solarTimes(PLACES.sydney, Date.parse('2026-12-22T04:00Z')).sunset, '2026-12-22T09:05Z');
+  for (const [name, place] of Object.entries(PLACES)) {
+    for (const day of ['2026-12-22', '2026-03-20', '2026-06-21']) {
+      const start = Date.parse(day + 'T00:00Z');
+      const real = solarTimes(place, start);
+      for (const k of ['nightEnd', 'sunrise', 'noon', 'sunset', 'nightStart']) {
+        const at = Math.floor((start + place.lon / 360 * 864e5) / 864e5) * 864e5 + real[k] * 60000;
+        assert.ok(Math.abs(toSceneMinutes(place, at) - SCENE_DAY[k]) < 1.5, `${name} ${day} ${k}`);
+      }
+      // 单调前进、跨午夜连续、一天恰好走一圈
+      let total = 0;
+      for (let m = 0; m < 1440; m++) {
+        const step = (toSceneMinutes(place, start + (m + 1) * 60000) - toSceneMinutes(place, start + m * 60000) + 1440) % 1440;
+        assert.ok(step > 0.3 && step < 4, `${name} ${day} 第 ${m} 分钟: ${step}`);
+        total += step;
+      }
+      assert.ok(Math.abs(total - 1440) < 3, `${name} ${day}: ${total}`);
     }
   }
 });
 
-test('moon stays fully inside the picture when a wide window crops the sky', () => {
-  for (const top of [0, 60, 100, 140]) {
-    for (let m = 0; m < 1440; m++) {
-      const moon = moonState(m, 0.5, TITLE_REGION, top);
-      if (moon.visible) assert.ok(moon.y - 20 >= top, `${top} ${m} ${moon.y}`);
+test('high latitudes stay finite, and a white night never turns fully dark', () => {
+  for (const lat of [60, 70, 90, -65, -90]) {
+    for (const day of ['2026-06-21', '2026-12-21', '2026-03-20']) {
+      for (let m = 0; m < 1440; m += 5) {
+        const scene = toSceneMinutes({ lat, lon: 25 }, Date.parse(day + 'T00:00Z') + m * 60000);
+        assert.ok(scene >= 0 && scene < 1440, `${lat} ${day} ${m}: ${scene}`);
+      }
     }
+  }
+  // 极夜：朗伊尔城整天全黑，特罗姆瑟正午是暮色，且一整天没有突变
+  for (const [lat, lon, low, high] of [[78.2, 15.6, 1160, 1300], [69.6, 19, 1110, 1300]]) {
+    const day = Array.from({ length: 1441 }, (_, m) => toSceneMinutes({ lat, lon }, Date.parse('2026-12-28T00:00Z') + m * 60000));
+    assert.ok(day.every((s, i) => s >= low && s <= high && (!i || Math.abs(s - day[i - 1]) < 3)), `${lat}: ${Math.min(...day)}–${Math.max(...day)}`);
+  }
+  const darkest = (lat) => Math.max(...Array.from({ length: 288 }, (_, i) =>
+    sampleSkyAtmosphere(toSceneMinutes({ lat, lon: 25 }, Date.parse('2026-06-21T00:00Z') + i * 300000)).starAlpha));
+  assert.ok(darkest(60) < 0.7 && darkest(70) < 0.05 && darkest(40) > 0.99);
+});
+
+test('visitor place falls back to the time zone when missing, malformed or a proxy far away', () => {
+  const y = new Date().getFullYear();
+  const offset = -Math.max(new Date(y, 0, 1).getTimezoneOffset(), new Date(y, 6, 1).getTimezoneOffset()) / 4;
+  const zone = ((offset + 180) % 360 + 360) % 360 - 180; // 东十二区以东绕回西经
+  const here = `31.2,${zone}`;
+  assert.deepEqual(resolvePlace(here), { lat: 31.2, lon: zone });
+  for (const raw of [null, undefined, '', 'x', '31.2', '95,0', `31.2,${zone > 0 ? zone - 60 : zone + 60}`]) {
+    const place = resolvePlace(raw);
+    assert.ok(Math.abs(place.lat) === 35 && Math.abs(place.lon - zone) < 1e-9, `${raw}: ${JSON.stringify(place)}`);
+  }
+  assert.deepEqual(resolvePlace('-0.2,-78.5', true), { lat: -0.2, lon: -78.5 });
+  const live = resolveSkyClock(resolvePlace(null), Date.now());
+  assert.ok(live.sceneMinutes >= 0 && live.sceneMinutes < 1440);
+});
+
+test('moon and planets match NASA Horizons within 0.35 degrees', () => {
+  // [地点, 时刻, 天体, 方位角, 高度角]：https://ssd.jpl.nasa.gov/horizons/ 查得（站心、无大气折射）
+  const bodies = { 301: 'moon', 299: 0, 499: 1, 599: 2, 699: 3 };
+  for (const [lat, lon, iso, id, az, alt] of [
+    [40.7, -74, '2030-10-10T02:00Z', 299, 305.73, -39.71],
+    [40.7, -74, '2030-10-10T02:00Z', 301, 142.57, 47.32],
+    [40.7, -74, '2030-10-10T02:00Z', 499, 357.06, -38.23],
+    [40.7, -74, '2030-10-10T02:00Z', 599, 261.18, -19.20],
+    [40.7, -74, '2030-10-10T02:00Z', 699, 73.29, 10.88],
+    [-0.2, -78.5, '2028-04-02T01:00Z', 299, 294.60, 16.22],
+    [-0.2, -78.5, '2028-04-02T01:00Z', 301, 310.90, 47.73],
+    [-0.2, -78.5, '2028-04-02T01:00Z', 499, 273.74, -27.66],
+    [-0.2, -78.5, '2028-04-02T01:00Z', 599, 82.16, 45.67],
+    [-0.2, -78.5, '2028-04-02T01:00Z', 699, 278.98, -9.93],
+    [64.1, -21.9, '2027-02-18T22:00Z', 299, 343.33, -45.97],
+    [64.1, -21.9, '2027-02-18T22:00Z', 301, 143.64, 42.92],
+    [64.1, -21.9, '2027-02-18T22:00Z', 499, 112.85, 27.39],
+    [64.1, -21.9, '2027-02-18T22:00Z', 599, 123.94, 31.84],
+    [64.1, -21.9, '2027-02-18T22:00Z', 699, 266.49, 4.62],
+    [31.2, 121.5, '2026-12-28T14:00Z', 299, 52.17, -65.28],
+    [31.2, 121.5, '2026-12-28T14:00Z', 301, 83.45, 0.98],
+    [31.2, 121.5, '2026-12-28T14:00Z', 499, 78.75, 2.59],
+    [31.2, 121.5, '2026-12-28T14:00Z', 599, 83.01, 14.86],
+    [31.2, 121.5, '2026-12-28T14:00Z', 699, 254.27, 25.85],
+    [-33.9, 151.2, '2026-07-24T10:30Z', 299, 278.66, 2.04],
+    [-33.9, 151.2, '2026-07-24T10:30Z', 301, 311.65, 78.72],
+    [-33.9, 151.2, '2026-07-24T10:30Z', 499, 207.12, -77.79],
+    [-33.9, 151.2, '2026-07-24T10:30Z', 599, 269.16, -37.79],
+    [-33.9, 151.2, '2026-07-24T10:30Z', 699, 107.24, -29.57],
+  ]) {
+    const epochMs = Date.parse(iso);
+    const frame = skyFrame({ lat, lon, epochMs });
+    const system = solarSystem(epochMs, frame.up);
+    const v = id === 301 ? system.moon : system.planets[bodies[id]].at;
+    const facing = lat < 0 ? -1 : 1; // 南半球朝北看，前和右都反过来
+    const [up, north, east] = [dot(v, frame.up), -dot(v, frame.ahead) * facing, -dot(v, frame.right) * facing];
+    const [a, h] = [az / DEG, alt / DEG];
+    const off = Math.acos(Math.min(1, up * Math.sin(h) + Math.cos(h) * (north * Math.cos(a) + east * Math.sin(a)))) * DEG;
+    assert.ok(off < 0.35, `${iso} ${lat},${lon} ${id}: 差 ${off.toFixed(2)}°`);
   }
 });
 
-test('star catalogue decodes and Orion culminates in the south in winter', () => {
+test('moon phase matches published new and full moons', () => {
+  const lit = (iso) => { const s = solarSystem(Date.parse(iso), [0, 0, 0]); return (1 - dot(s.moon, s.sun)) / 2; };
+  // 2026-08-12 日全食即新月；2026-08-28 月偏食即满月
+  assert.ok(lit('2026-08-12T17:46Z') < 0.001 && lit('2026-08-28T04:13Z') > 0.998);
+});
+
+test('star lists decode, and Orion culminates in the south in winter but in the north from Sydney', () => {
   const stars = decodeStars(STAR_DATA);
   assert.equal(stars.length, STAR_COUNT);
+  const dim = decodeFaint(faint.STAR_DATA);
+  assert.equal(dim.length, faint.STAR_COUNT);
+  assert.ok(dim.every(({ at, mag }) => Math.abs(Math.hypot(...at) - 1) < 1e-9 && mag >= 5.5 && mag <= 7.5));
   assert.ok(stars.every((s, i) => !i || s.mag >= stars[i - 1].mag));
-  const deg = (s) => [(Math.atan2(s.sinRa, s.cosRa) * 180 / Math.PI + 360) % 360, Math.asin(s.sinDec) * 180 / Math.PI];
-  const find = (ra, dec) => stars.find((s) => Math.hypot((deg(s)[0] - ra) * s.cosDec, deg(s)[1] - dec) < 0.15);
+  const find = (ra, dec) => stars.find(({ at }) => Math.hypot(((Math.atan2(at[1], at[0]) * DEG + 360) % 360 - ra) * Math.cos(dec / DEG), Math.asin(at[2]) * DEG - dec) < 0.15);
   const [sirius, betelgeuse, rigel] = [find(101.287, -16.716), find(88.793, 7.407), find(78.634, -8.202)];
   assert.equal(stars[0], sirius);
   assert.ok(betelgeuse.tint > rigel.tint, '参宿四偏红，参宿七偏蓝');
-  const { siderealRad } = debugSkyClock(1350); // 1 月中旬 22:30
-  const at = (star) => { const o = { x: 0, y: 0, sinAlt: 0 }; assert.ok(projectStar(star, Math.sin(siderealRad), Math.cos(siderealRad), o)); return o; };
-  const [b, r] = [at(betelgeuse), at(rigel)];
+  const at = (star, clock) => { const o = { x: 0, y: 0, sinAlt: 0 }; assert.ok(project(star.at, skyFrame(clock), o, 200)); return o; };
+  const clock = debugSkyClock(1350); // 1 月中旬 22:30
+  const [b, r] = [at(betelgeuse, clock), at(rigel, clock)];
   assert.ok(b.y < r.y && b.x < r.x && r.x > 500 && r.x < 900 && r.y < 400, JSON.stringify({ b, r }));
+  // 南半球看猎户座是倒过来的
+  const south = { ...PLACES.sydney, epochMs: Date.parse('2027-01-17T11:30Z') };
+  const [b2, r2] = [at(betelgeuse, south), at(rigel, south)];
+  assert.ok(b2.y > r2.y && b2.x > r2.x, JSON.stringify({ b2, r2 }));
+});
+
+test('Milky Way lands where the real one is', () => {
+  // 只在银心处点亮的贴图：画出来的亮点应和人马座 A* 的投影重合
+  const map = { w: 720, h: 120, span: 60, data: new Uint8ClampedArray(720 * 120 * 4) };
+  for (const x of [718, 719, 0, 1]) for (const y of [58, 59, 60, 61]) map.data.fill(255, (y * 720 + x) * 4, (y * 720 + x) * 4 + 3);
+  const frame = skyFrame({ lat: 31.2, lon: 121.5, epochMs: Date.parse('2026-08-13T13:30Z') });
+  const raster = { w: 672, h: 256, top: 0, skyH: 512, out: new Uint8ClampedArray(672 * 256 * 4) };
+  paintMilkyWay(map, frame, raster, 0, 256, [0, 672], () => 1);
+  let [sum, sx, sy] = [0, 0, 0];
+  for (let i = 0; i < 672 * 256; i++) { const v = raster.out[i * 4]; if (v > 8) { sum += v; sx += v * (i % 672 + 0.5) * 2; sy += v * (Math.floor(i / 672) + 0.5) * 2; } }
+  const o = { x: 0, y: 0, sinAlt: 0 };
+  const [ra, dec] = [266.417 / DEG, -29.008 / DEG];
+  assert.ok(project([Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)], frame, o));
+  assert.ok(Math.hypot(sx / sum - o.x, sy / sum - o.y) < 4, JSON.stringify({ x: sx / sum, y: sy / sum, o }));
+});
+
+test('the cat is on the roof only when it is dark', () => {
+  assert.deepEqual([0, 300, 1170, 1439].map(isRoofTime), [true, true, true, true]);
+  assert.deepEqual([320, 735, 1110, 1150].map(isRoofTime), [false, false, false, false]);
 });
 
 test('clickable sky stops above the hills, roof and tree', async () => {
