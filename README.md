@@ -26,7 +26,7 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 | 名字、身份、一句话介绍（主页、网页描述和分享卡片共用）、链接、研究介绍、板块开关 | `src/config/site.ts` |
 | 星空的数量、亮度、冷暖、光变 | `src/config/starfield.ts` |
 | 颜色、字体、圆角、宽度（分 `night` / `hearth`） | `src/styles/tokens/` |
-| 主页首屏底图 | `src/assets/hub/meadow-hero.webp`（无元数据 WebP） |
+| 主页首屏底图 | `src/assets/hub/meadow-hero.webp`，冬季为 `winter-hero.webp`（无元数据 WebP） |
 | 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/`；`hero: true` 的那张只在天文页首屏出现 |
 | 开源项目 | `src/content/projects/` |
 
@@ -44,6 +44,16 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 - **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，画面右下角的「暂停动态」按钮同步控制播放与暂停。
 - **小猫**：平时只有全身缓慢呼吸，每隔十几秒单耳轻抖一次；鼠标停一会儿或点一下，两只耳朵连弹两下。头、身体和尾巴的姿势固定。动作节奏和各部件在图集里的位置都在 `src/config/cat-rig.ts`（纯函数，单元测试直接核对），绘制与逗猫互动在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置（`CAT_ATLAS.base`）或换图集后要重新合成底图，否则动态画面接管时会跳一下；夜里小猫在屋顶，底图上的那只由 `empty-lawn.webp`（从 `midground-desktop.webp` 裁出的同一块草地，边缘羽化）盖住，要一起换。
 - **交互示意归属**：`SATELLITES` 里填了 `parent` 的示意只从所属主题页进入；不填则会单独列在主页和账户页。
+
+## 冬季首屏
+
+北半球当地 12、1、2 月，南半球当地 6、7、8 月，首页换成雪景：飘雪、暖窗雪光，白天小猫蹲在雪坡的毛垫上，夜里坐在屋脊看星。南北纬 23.5° 以内全年是草地。
+
+- **判定**：只在服务端做一次。`src/worker.ts` 用与星空相同的位置估算当地月份（`src/config/meadow-clock.ts` 的 `resolveSeason`），是冬天就把首屏的 `data-season` 和海报地址一起换掉；没有位置，或冬季地址没通过校验时，整页保持草地。前端只读 `data-season`，页面开着不会换季，刷新后更新。位置来自网络出口，走香港、新加坡等热带出口访问时看到的是草地。
+- **本地查看**：加 `?season=winter` 或 `?season=meadow` 指定季节，其他值按位置和日期判断；可与 `?skyTime=23:00` 同用。只在 `npm run dev` 或主机名为 `localhost`、`127.0.0.1` 时有效，线上忽略。
+- **素材**：`src/assets/hub/` 的 `winter-hero.webp`（海报，里面不画猫）、`winter-midground-desktop.webp`、`winter-midground-mobile.webp`（天空透明）、`winter-cat.webp`（蹲猫、坐猫、毛垫三块），云和银河与草地共用。源图命名为 `winter-hero`、`winter-midground`、`winter-cat`，运行 `node scripts/build-meadow-assets.mjs --season winter --src <源图目录>` 压缩并核验，`--season winter --check-only` 只校验现有产物；体积上限在 `meadow-scene.ts` 的 `WINTER_ASSET_BUDGETS`。
+- **换图后要同步**：海报最后一行的平均色写进 `HUB_GROUND_WINTER`（`meadow-sky.ts`）和 `src/pages/index.astro` 的两处字面量；中景轮廓写进 `SKY_OUTLINE_WINTER`；猫的分区和落点在 `src/scripts/meadow-winter.ts`，静态小猫的位置在 `MeadowHero.astro` 的 `.winter-cat`，两处要一致。测试会逐项核对。
+- **减少动态**：系统要求减少动态时不下雪，手动点「恢复动态」后云和猫会动，雪仍不画。
 
 ## 首屏天空
 

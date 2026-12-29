@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { cpSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, join, relative } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
@@ -21,11 +21,20 @@ export function sql(query) {
   return JSON.parse(d1('execute', 'DB', '--json', '--command', query)).flatMap((r) => r.results);
 }
 /** 多数测试与注册方式无关，默认开放注册；邀请制见 invite.test.mjs */
-export async function startWorker({ registration = 'open' } = {}) {
+export async function startWorker({ registration = 'open', patchHome } = {}) {
   const config = JSON.parse(readFileSync(join(root, 'worker.config.json'), 'utf8'));
   if (!config.manifest?.mainModule) throw new Error('Missing Worker bundle');
   if (relative(resolve('.wrangler'), state) !== 'test-state')
     throw new Error('Unexpected state path');
+  let directory = join(root, 'assets');
+  if (patchHome) {
+    const copy = resolve('.wrangler/test-assets');
+    rmSync(copy, { recursive: true, force: true, maxRetries: 5 });
+    cpSync(directory, copy, { recursive: true, dereference: true });
+    const home = join(copy, 'index.html');
+    writeFileSync(home, patchHome(readFileSync(home, 'utf8')));
+    directory = copy;
+  }
   rmSync(state, { recursive: true, force: true, maxRetries: 5 });
   mkdirSync(state, { recursive: true });
   d1('migrations', 'apply', 'DB');
@@ -46,7 +55,7 @@ export async function startWorker({ registration = 'open' } = {}) {
       compatibility_date: config.compatibilityDate,
       compatibility_flags: config.compatibilityFlags,
       assets: {
-        directory: join(root, 'assets'),
+        directory,
         binding: 'ASSETS',
         not_found_handling: config.assets?.notFoundHandling ?? '404-page',
         ...(config.assets?.runWorkerFirst ? { run_worker_first: config.assets.runWorkerFirst } : {}),

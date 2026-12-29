@@ -1,20 +1,42 @@
 // 在真实浏览器里检查首页和 /agn/。默认用 Chrome，本机可设 BROWSER_CHANNEL=msedge
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import sharp from 'sharp';
+import {
+  SKY_OUTLINE_WINTER, computeCoverTransform, getFocalPoint, groundColor, hexToRgb, parseWinterPoster, relativeLuminance, sampleSkyAtmosphere,
+} from '../src/config/meadow-scene.ts';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 // @astrojs/cloudflare@15 的客户端静态产物根目录
 const DIST_CLIENT = '.cloudflare/output/v1/workers/default/assets';
 let server, base, browser;
 
+/** 和 src/worker.ts 同一规则：地址整组通过校验，才把标记和海报一起换成冬季 */
+function toWinter(html) {
+  const [hero] = html.match(/<section\b[^>]*\sid="meadow-hero"[^>]*>/);
+  const [img] = html.match(/<img\b[^>]*\sid="meadow-poster"[^>]*>/);
+  const attr = (name) => hero.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+  const poster = parseWinterPoster(attr('data-winter-src'), attr('data-winter-srcset'));
+  assert.ok(poster, '构建页的冬季海报地址没有通过校验');
+  return html
+    .replace(hero, hero.replace('data-season="meadow"', 'data-season="winter"'))
+    .replace(img, img.replace(/\ssrc="[^"]*"/, ` src="${poster.src}"`).replace(/\ssrcset="[^"]*"/, ` srcset="${poster.srcset}"`));
+}
+
 before(async () => {
   server = createServer((req, res) => {
-    let file = join(DIST_CLIENT, normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
+    const { pathname, searchParams } = new URL(req.url, 'http://x');
+    if (pathname === '/' && searchParams.get('season') === 'winter') {
+      const body = Buffer.from(toWinter(readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8')));
+      res.writeHead(200, { 'content-type': types['.html'], 'content-length': body.length, 'cache-control': 'private, no-store' });
+      res.end(body);
+      return;
+    }
+    let file = join(DIST_CLIENT, normalize(decodeURIComponent(pathname)));
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     const found = existsSync(file);
     if (!found) file = join(DIST_CLIENT, '404.html');
@@ -1013,6 +1035,415 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.waitForURL('**/astro/');
     await context.close();
   });
+});
+// 冬季：静态服务器按 Worker 的规则改写首页（见文件开头），这里查画面与交互；真实链路在 tests/ui/winter.test.mjs
+describe('框架主页 /：冬季', { concurrency: 4 }, () => {
+  const url = (time) => '/?season=winter&skyTime=' + time;
+  const minutes = (time) => time.split(':').reduce((h, m) => h * 60 + Number(m), 0);
+  const groundAt = (time) => hexToRgb(groundColor(sampleSkyAtmosphere(minutes(time)), 'winter'));
+  /** 参考坐标 → 视口坐标，与页面共用同一套换算 */
+  const placeIn = (width, height) => {
+    const xf = computeCoverTransform(width, height, getFocalPoint(width <= 640 || width / height <= 1.1, width / height >= 1.8));
+    return { ...xf, to: (x, y) => [xf.offsetX + x * xf.scale, xf.offsetY + y * xf.scale] };
+  };
+  const skylineAt = (x) => {
+    const i = Math.min(SKY_OUTLINE_WINTER.length - 2, Math.max(0, SKY_OUTLINE_WINTER.findLastIndex(([px]) => px <= x)));
+    const [[x0, y0], [x1, y1]] = [SKY_OUTLINE_WINTER[i], SKY_OUTLINE_WINTER[i + 1]];
+    return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+  };
+  const named = (requests, token) => requests.filter((u) => new URL(u).pathname.includes(token));
+  const SUMMER_ONLY = ['meadow-hero', '/midground-', 'empty-lawn', 'flora-atlas', 'cat-rig', 'meadow-cat'];
+  const canvasUrl = (page) => page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
+  /** 记下每片雪画在哪、每次整幅重绘：雪片贴图是唯一 16×16 的画布 */
+  const watchSnow = () => {
+    window.flakes = [];
+    window.frames = 0;
+    const { drawImage, clearRect } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.drawImage = function (img, ...rest) {
+      if (img instanceof HTMLCanvasElement && img.width === 16 && img.height === 16) window.flakes.push([rest[0] + rest[2] / 2, rest[1] + rest[3] / 2]);
+      return drawImage.call(this, img, ...rest);
+    };
+    CanvasRenderingContext2D.prototype.clearRect = function (...rest) {
+      if (this.canvas.id === 'meadow-canvas') { window.frames++; window.flakes = []; }
+      return clearRect.call(this, ...rest);
+    };
+  };
+  /** 截图里橘猫像素的外框（CSS 像素）；box 为参考坐标范围 */
+  const orangeBox = async (page, view, [x, y, w, h], dpr = 1) => {
+    const [left, top] = view.to(x, y);
+    const clip = { x: Math.floor(left), y: Math.floor(top), width: Math.ceil(w * view.scale), height: Math.ceil(h * view.scale) };
+    const { data, info } = await sharp(await page.screenshot({ clip })).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let count = 0, x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+    for (let j = 0; j < info.height; j++) for (let i = 0; i < info.width; i++) {
+      const [r, , b] = data.subarray((j * info.width + i) * 3);
+      if (r - b < 90) continue;
+      count++;
+      x0 = Math.min(x0, i); x1 = Math.max(x1, i); y0 = Math.min(y0, j); y1 = Math.max(y1, j);
+    }
+    return { count, box: [x0, y0, x1, y1].map((v) => v / dpr) };
+  };
+  const LAWN_CAT = [782, 505, 82, 60];
+
+  for (const [width, height] of [[360, 740], [390, 844], [844, 390], [1280, 720], [1440, 900]]) {
+    test(`${width}×${height}：三个时刻铺满无接缝，标题在雪线上方，标题和胶囊对比度不低于 4.5`, async (t) => {
+      const view = placeIn(width, height);
+      for (const time of ['12:30', '18:30', '23:00']) {
+        const { context, page, errors } = await open(url(time), { viewport: { width, height } });
+        await settled(page);
+        const got = await page.evaluate(() => {
+          const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+          const root = document.documentElement;
+          const lines = [...document.querySelectorAll('.hero-copy h1, .hero-copy p')].flatMap((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return [...range.getClientRects()].map((r) => [r.left, r.top, r.right, r.bottom]);
+          });
+          return {
+            season: document.getElementById('meadow-hero').dataset.season,
+            edges: [hero.top, hero.left, innerWidth - hero.right, innerHeight - hero.bottom, root.scrollWidth - innerWidth, root.scrollHeight - innerHeight],
+            ground: getComputedStyle(root).backgroundColor, hub: getComputedStyle(document.querySelector('.hub-page')).backgroundColor,
+            title: getComputedStyle(document.querySelector('.hero-copy h1')).color, note: getComputedStyle(document.querySelector('.scene-controls .note')).color,
+            lines,
+          };
+        });
+        assert.equal(got.season, 'winter');
+        for (const v of got.edges) assert.ok(Math.abs(v) <= 1, `${time} ${got.edges}`);
+        const ground = groundAt(time);
+        const css = `rgb(${ground.r}, ${ground.g}, ${ground.b})`;
+        assert.deepEqual([got.ground, got.hub], [css, css], '页面底色要接着雪地');
+
+        for (const [l, , r, b] of got.lines) for (let x = l; x <= r; x += 4) {
+          const line = view.to(0, skylineAt((x - view.offsetX) / view.scale))[1];
+          assert.ok(b <= line, `${time} 文字底 ${b} 低于雪线 ${line}`);
+        }
+        const [nav, copy, controls] = await Promise.all(['.hub-nav', '.hero-copy', '.scene-controls'].map((q) => page.locator(q).boundingBox()));
+        assert.ok(apart(nav, copy) && apart(controls, copy) && apart(controls, nav), JSON.stringify({ nav, copy, controls }));
+
+        // 去掉字本身，量文字背后真实画出来的底
+        await page.addStyleTag({ content: '.hero-copy *, .scene-controls * { color: transparent !important; text-decoration-color: transparent !important; transition: none !important }' });
+        const shot = await luminanceMap(await page.screenshot());
+        const parse = (c) => { const [r, g, b] = c.match(/\d+/g).map(Number); return relativeLuminance({ r, g, b }); };
+        const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        const behind = (rects) => {
+          const all = [];
+          for (const [l, top, r, b] of rects) for (let y = Math.ceil(top); y < b; y++) for (let x = Math.ceil(l); x < r; x++) all.push(shot.at(x, y));
+          return all.sort((a, b) => a - b);
+        };
+        const under = behind(got.lines);
+        // 夜里字后面有真实的星点，取 99% 分位；白天和黄昏没有
+        const title = Math.min(ratio(parse(got.title), under[Math.floor(under.length * 0.01)]), ratio(parse(got.title), under[Math.floor(under.length * 0.99)]));
+        // 可见的底上下各缩进 5px，再避开描边和两端圆角
+        const pill = behind([[controls.x + 12, controls.y + 7, controls.x + controls.width - 12, controls.y + controls.height - 7]]);
+        const capsule = ratio(parse(got.note), pill.at(-1));
+        // 底部 12 行与页面底色同一档明暗：雪坡有明有暗，看整行平均
+        const want = relativeLuminance(ground);
+        const rows = Array.from({ length: 12 }, (_, i) => {
+          let sum = 0;
+          for (let x = 0; x < shot.width; x++) sum += shot.at(x, shot.height - 1 - i);
+          return ratio(sum / shot.width, want);
+        });
+        t.diagnostic(`${time} 标题 ${title.toFixed(2)} 胶囊 ${capsule.toFixed(2)} 底行/底色 ${Math.max(...rows).toFixed(2)}`);
+        assert.ok(title >= 4.5, `${time} 标题对比度 ${title.toFixed(2)}`);
+        assert.ok(capsule >= 4.5, `${time} 胶囊对比度 ${capsule.toFixed(2)}`);
+        assert.ok(Math.max(...rows) <= 1.35, `${time} 底行与底色 ${Math.max(...rows).toFixed(2)}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+  }
+
+  for (const [width, height, time] of [[1440, 900, '12:30'], [1440, 900, '18:56'], [390, 844, '23:00']]) {
+    test(`${width}×${height} ${time}：下方有卡片时，雪地接卡片区色差不超过 4`, async (t) => {
+      const { context, page } = await open(url(time), { viewport: { width, height } });
+      await settled(page);
+      const bottom = await page.evaluate(() => {
+        document.querySelector('.hub-page').dataset.hasMore = 'true';
+        const more = document.createElement('div');
+        more.style.height = '240px';
+        document.getElementById('main').appendChild(more);
+        return Math.round(document.getElementById('meadow-hero').getBoundingClientRect().bottom);
+      });
+      const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      assert.ok(bottom + 2 < info.height, '卡片区要露出来');
+      const row = (y) => [0, 1, 2].map((c) => {
+        let sum = 0;
+        for (let x = 0; x < info.width; x++) sum += data[(y * info.width + x) * 3 + c];
+        return sum / info.width;
+      });
+      const [above, below] = [row(bottom - 1), row(bottom + 2)];
+      const delta = Math.max(...above.map((v, i) => Math.abs(v - below[i])));
+      t.diagnostic(`色差 ${delta.toFixed(2)}`);
+      assert.ok(delta <= 4, `接缝色差 ${delta.toFixed(2)} (${above} vs ${below})`);
+      await context.close();
+    });
+  }
+
+  test('390×844 手机夜里首次加载不超过 500 KB，不取夏季素材和桌面中景', async (t) => {
+    const { context, page, requests, responses, errors } = await open(url('23:00'), { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true });
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.includes('star-faint')));
+    await page.waitForLoadState('networkidle');
+    for (const u of requests) assert.ok(u.startsWith('data:') || new URL(u).origin === base, u);
+    for (const token of [...SUMMER_ONLY, 'winter-midground-desktop']) assert.deepEqual(named(requests, token), []);
+    for (const token of ['winter-midground-mobile', 'winter-cat', 'meadow-winter', 'milky-way']) assert.equal(named(requests, token).length, 1, token);
+    const total = responses.reduce((sum, r) => sum + Number(r.headers()['content-length'] ?? 0), 0);
+    t.diagnostic(`冬季手机夜间首次加载 ${(total / 1024).toFixed(1)} KB`);
+    assert.ok(total > 0 && total <= 500 * 1024, `${Math.round(total / 1024)} KB`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('禁用 JS：冬景海报和垫上小猫都在，没有失效按钮，点天空照样到天文页', async () => {
+    const { context, page, requests } = await open('/?season=winter', { javaScriptEnabled: false });
+    assert.match(await page.locator('#meadow-poster').evaluate((img) => img.naturalWidth > 0 && img.currentSrc), /\/winter-hero\./);
+    assert.ok((await orangeBox(page, placeIn(1280, 720), LAWN_CAT)).count > 300, '看得到猫');
+    assert.equal(await page.locator('.empty-lawn').evaluate((e) => getComputedStyle(e).display), 'none');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(217, 219, 222)');
+    assert.equal(await page.locator('#breeze-toggle').isVisible(), false);
+    for (const token of [...SUMMER_ONLY, 'winter-midground', 'meadow-winter']) assert.deepEqual(named(requests, token), []);
+    await page.mouse.click(700, 200);
+    await page.waitForURL('**/astro/');
+    await context.close();
+  });
+
+  test('减少动态的白天：只多取一张冬猫；手动恢复后云和猫动，雪仍不画', async () => {
+    const { context, page, requests, errors } = await open(url('12:30'), { reducedMotion: 'reduce', init: watchSnow });
+    const toggle = page.locator('#breeze-toggle');
+    assert.equal(await toggle.innerText(), '恢复动态');
+    assert.equal(await page.locator('#meadow-canvas.is-ready').count(), 0);
+    assert.ok((await orangeBox(page, placeIn(1280, 720), LAWN_CAT)).count > 300, '看得到猫');
+    assert.equal(named(requests, 'winter-cat').length, 1);
+    for (const token of [...SUMMER_ONLY, 'winter-midground', 'meadow-winter', 'clouds']) assert.deepEqual(named(requests, token), []);
+    await toggle.click();
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    const first = await canvasUrl(page);
+    const frames = await page.evaluate(() => window.frames);
+    await page.waitForFunction((n) => window.frames > n + 20, frames);
+    assert.notEqual(await canvasUrl(page), first, '恢复后画面在动');
+    assert.equal(await page.evaluate(() => window.flakes.length), 0, '减少动态下没有雪');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('减少动态的夜里：画一帧静景，猫在屋顶、没有雪，之后不再重绘', async () => {
+    const { context, page, errors } = await open(url('23:00'), { reducedMotion: 'reduce', init: watchSnow });
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.includes('star-faint')));
+    await page.waitForTimeout(300);
+    const before = [await page.evaluate(() => window.frames), await canvasUrl(page)];
+    await page.waitForTimeout(500);
+    assert.deepEqual([await page.evaluate(() => window.frames), await canvasUrl(page)], before);
+    assert.equal(await page.evaluate(() => window.flakes.length), 0);
+    assert.equal(await page.locator('.winter-cat').isVisible(), false, '地上那只收起来');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('播放中途打开减少动态，雪立即消失', async () => {
+    const { context, page } = await open(url('12:30'), { init: watchSnow });
+    await settled(page);
+    await page.waitForFunction(() => window.flakes.length > 40);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(() => document.getElementById('breeze-toggle').textContent === '恢复动态');
+    assert.equal(await page.evaluate(() => window.flakes.length), 0);
+    await context.close();
+  });
+
+  for (const [name, pattern] of [['中景图', /winter-midground/], ['冬季脚本', /meadow-winter/], ['云图', /clouds/]]) {
+    test(`${name}加载失败：保留冬景海报和小猫，收起按钮，不重试`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      const page = await context.newPage();
+      const thrown = [];
+      let tries = 0;
+      page.on('pageerror', (e) => thrown.push(String(e)));
+      await page.route(pattern, (route) => { tries++; return route.abort(); });
+      await page.goto(base + url('12:30'), { waitUntil: 'networkidle' });
+      await page.waitForFunction(() => !document.getElementById('meadow-canvas'));
+      await page.waitForTimeout(800);
+      assert.equal(tries, 1);
+      assert.equal(await page.locator('#breeze-toggle').isVisible(), false);
+      assert.match(await page.locator('#meadow-poster').evaluate((img) => img.currentSrc), /\/winter-hero\./);
+      assert.ok((await orangeBox(page, placeIn(1280, 720), LAWN_CAT)).count > 300, '看得到猫');
+      assert.deepEqual(thrown, []);
+      await context.close();
+    });
+  }
+
+  for (const [width, height] of [[1280, 720], [390, 844]]) {
+    test(`${width}×${height}：静态小猫和画布上的小猫位置、大小相差不超过 1 像素`, async () => {
+      const view = placeIn(width, height);
+      const size = { viewport: { width, height }, deviceScaleFactor: 2 };
+      const still = await open(url('12:30'), { ...size, reducedMotion: 'reduce' });
+      const poster = await orangeBox(still.page, view, LAWN_CAT, 2);
+      await still.context.close();
+      const live = await open(url('12:30'), size);
+      await settled(live.page);
+      await live.page.locator('#breeze-toggle').click();
+      const drawn = await orangeBox(live.page, view, LAWN_CAT, 2);
+      await live.context.close();
+      poster.box.forEach((v, i) => assert.ok(Math.abs(v - drawn.box[i]) <= 1, JSON.stringify({ poster, drawn })));
+    });
+  }
+
+  for (const time of ['12:30', '23:00']) {
+    test(`${time} 暂停：画布完全定住，点猫也不动；恢复后雪从原处继续`, async () => {
+      const { context, page, errors } = await open(url(time), { init: watchSnow });
+      await settled(page);
+      await page.waitForFunction(() => window.flakes.length > 40 && window.frames > 30);
+      if (time === '23:00') await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.includes('star-faint')));
+      await page.waitForTimeout(400);
+      const toggle = page.locator('#breeze-toggle');
+      // 同一次任务里按下暂停，再读暂停前后两帧的雪
+      const [moving, paused] = await page.evaluate(() => {
+        const last = window.flakes;
+        document.getElementById('breeze-toggle').click();
+        return [last, window.flakes];
+      });
+      assert.equal(await toggle.innerText(), '恢复动态');
+      assert.deepEqual(paused, moving, '停在原处，不跳也不消失');
+      const frozen = await canvasUrl(page);
+      await page.waitForTimeout(400);
+      assert.equal(await canvasUrl(page), frozen);
+      const [x, y] = placeIn(1280, 720).to(...(time === '12:30' ? [822, 540] : [1008, 312]));
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(300);
+      assert.equal(await canvasUrl(page), frozen, '暂停时点猫没有反应');
+      assert.equal(new URL(page.url()).pathname, '/');
+      const resumed = await page.evaluate(() => new Promise((done) => {
+        const from = window.frames;
+        document.getElementById('breeze-toggle').click();
+        const check = () => (window.frames > from ? done(window.flakes) : requestAnimationFrame(check));
+        requestAnimationFrame(check);
+      }));
+      // 一帧最多走 0.05 秒：近处的雪落 1.7 参考像素，加上横摆不到 3
+      const jump = Math.max(...resumed.map(([fx, fy], i) => Math.hypot(fx - paused[i][0], fy - paused[i][1])));
+      assert.equal(resumed.length, paused.length);
+      assert.ok(jump < 6, `恢复时雪跳了 ${jump.toFixed(1)}`);
+      await page.waitForFunction((f) => window.flakes.length && Math.abs(window.flakes[0][1] - f) > 1, paused[0][1]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('切到后台就停画，回来接着画', async () => {
+    const { context, page } = await open(url('12:30'), { init: watchSnow });
+    await settled(page);
+    const hide = (hidden) => page.evaluate((v) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => v });
+      document.dispatchEvent(new Event('visibilitychange'));
+      return window.frames;
+    }, hidden);
+    const stopped = await hide(true);
+    await page.waitForTimeout(500);
+    assert.equal(await page.evaluate(() => window.frames), stopped);
+    await hide(false);
+    await page.waitForFunction((n) => window.frames > n + 5, stopped);
+    await context.close();
+  });
+
+  test('点白天的小猫，它会轻轻一缩再复原，不跳转', async (t) => {
+    const { context, page, errors } = await open(url('12:30'));
+    await settled(page);
+    const view = placeIn(1280, 720);
+    const [x, y] = view.to(822, 540);
+    // 量猫身最上沿附近一条：呼吸只动 0.4px，轻顿约 1.4px
+    const got = await page.evaluate(async ([x, y, k]) => {
+      const canvas = document.getElementById('meadow-canvas');
+      const s = canvas.width / innerWidth;
+      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const [w, h] = [Math.round(70 * k * s), Math.round(24 * k * s)];
+      const read = () => { g.clearRect(0, 0, w, h); g.drawImage(canvas, (x - 35 * k) * s, (y - 30 * k) * s, w, h, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; };
+      const watch = async (ms) => {
+        const base = read();
+        let peak = 0, last = 0;
+        for (const end = performance.now() + ms; performance.now() < end;) {
+          await new Promise(requestAnimationFrame);
+          last = read().reduce((sum, v, i) => sum + Math.abs(v - base[i]), 0) / base.length;
+          peak = Math.max(peak, last);
+        }
+        return { peak, last };
+      };
+      const calm = await watch(600);
+      document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      return { calm: calm.peak, ...(await watch(700)) };
+    }, [x, y, view.scale]);
+    t.diagnostic(JSON.stringify(got));
+    assert.ok(got.peak >= got.calm * 1.5 && got.peak >= 0.5, `没有明显反应 ${JSON.stringify(got)}`);
+    assert.ok(got.last < got.peak * 0.7, `没有复原 ${JSON.stringify(got)}`);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // 1440×900 和 390×844 会裁掉左右两侧，只剩小屋旁的一棵；844×390 三棵都在
+  for (const [width, height, count] of [[1440, 900, 1], [390, 844, 1], [844, 390, 3]]) {
+    test(`${width}×${height}：屋顶的猫、雪松尖和雪坡不是天空入口，旁边的天空是`, async () => {
+      const { context, page, errors } = await open(url('23:00'), { viewport: { width, height } });
+      await settled(page);
+      const view = placeIn(width, height);
+      const { data, info } = await sharp('src/assets/hub/winter-midground-desktop.webp').raw().toBuffer({ resolveWithObject: true });
+      const treetop = (x) => { let y = 0; while (data[(y * info.width + x) * 4 + 3] < 128) y++; return y; };
+      const linkAt = ([x, y]) => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('a')?.id ?? '', [x, y]);
+      const visible = ([x, y]) => x > 2 && x < width - 2 && y > 2 && y < height - 2;
+      let trees = 0;
+      for (const x of [62, 850, 1279]) {
+        const tip = view.to(x, treetop(x) + 8), sky = view.to(x, treetop(x) - 45);
+        if (!visible(tip)) continue;
+        trees++;
+        assert.equal(await linkAt(tip), '', `x=${x} 树尖`);
+        if (visible(sky)) assert.equal(await linkAt(sky), 'sky-link', `x=${x} 树尖上方`);
+      }
+      assert.equal(trees, count, '画面里的雪松棵数');
+      assert.equal(await linkAt(view.to(850, 500)), '', '雪坡');
+      const cat = view.to(1008, 312);
+      assert.ok(visible(cat));
+      assert.equal(await linkAt(cat), 'sky-link', '小猫背后是天空链接');
+      await page.mouse.click(...cat);
+      await page.waitForTimeout(400);
+      assert.equal(new URL(page.url()).pathname, '/');
+      await page.mouse.click(...view.to(900, 300));
+      await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('暂停着跨过日落：猫换到屋顶，地上那只同时收起', async () => {
+    const { context, page } = await open('/?season=winter', { timezoneId: 'Asia/Shanghai' });
+    await page.clock.install({ time: new Date('2027-01-17T07:00:00Z') });
+    await page.goto(base + '/?season=winter');
+    await page.waitForSelector('#meadow-canvas.is-ready');
+    const cats = async () => {
+      const view = placeIn(1280, 720);
+      return { lawn: (await orangeBox(page, view, LAWN_CAT)).count > 60, stat: await page.locator('.winter-cat').isVisible(), at: await page.locator('#meadow-hero').getAttribute('data-cat') };
+    };
+    await page.clock.runFor(8000);
+    await page.locator('#breeze-toggle').click();
+    assert.deepEqual(await cats(), { lawn: true, stat: true, at: 'lawn' });
+    await page.clock.fastForward('07:00:00');
+    await page.waitForFunction(() => document.getElementById('meadow-hero').dataset.cat === 'roof');
+    assert.deepEqual(await cats(), { lawn: false, stat: false, at: 'roof' });
+    await context.close();
+  });
+
+  for (const [width, height, time] of [[1280, 720, '12:30'], [1280, 720, '23:00'], [360, 800, '12:30'], [360, 800, '23:00']]) {
+    test(`${width}×${height} ${time}：键盘选中天空时，雪地上四边的框线也看得清`, async () => {
+      const { context, page } = await open(url(time), { viewport: { width, height } });
+      await settled(page);
+      for (let i = 0; i < 8 && await page.evaluate(() => document.activeElement.id !== 'sky-link'); i++) await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'sky-link');
+      const g = await page.locator('.sky-gate').boundingBox();
+      const shot = await luminanceMap(await page.screenshot());
+      const midX = Math.round(g.x + g.width / 2), midY = Math.round(g.y + g.height / 2);
+      const edges = { 上: (d) => [midX, g.y + d], 下: (d) => [midX, g.y + g.height - 1 - d], 左: (d) => [g.x + d, midY], 右: (d) => [g.x + g.width - 1 - d, midY] };
+      for (const [name, at] of Object.entries(edges)) {
+        const inside = shot.at(...at(11));
+        const best = Math.max(...[4, 5, 6, 7].map((d) => { const v = shot.at(...at(d)); return (Math.max(v, inside) + 0.05) / (Math.min(v, inside) + 0.05); }));
+        assert.ok(best >= 3, `${name}边对比度 ${best.toFixed(2)}`);
+      }
+      await context.close();
+    });
+  }
 });
 
 describe('/astro/ 天文主题页', { concurrency: 4 }, () => {

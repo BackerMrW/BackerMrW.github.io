@@ -3,17 +3,23 @@ import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import sharp from 'sharp';
-import { MEADOW_ASSET_BUDGETS as budgets } from '../src/config/meadow-scene.ts';
+import { MEADOW_ASSET_BUDGETS, WINTER_ASSET_BUDGETS } from '../src/config/meadow-scene.ts';
 
-const { values: { src, out, 'check-only': checkOnly } } = parseArgs({
+const { values: { src, out, season, 'check-only': checkOnly } } = parseArgs({
   options: {
     src: { type: 'string' },
     out: { type: 'string', default: 'src/assets/hub' },
+    season: { type: 'string', default: 'meadow' },
     'check-only': { type: 'boolean' },
   },
 });
+if (season !== 'meadow' && season !== 'winter') {
+  console.error('Invalid --season, expected meadow or winter');
+  process.exit(1);
+}
+const budgets = season === 'winter' ? WINTER_ASSET_BUDGETS : MEADOW_ASSET_BUDGETS;
 if (!checkOnly && !src) {
-  console.error('Usage: node scripts/build-meadow-assets.mjs (--src <sourceDir> | --check-only) [--out <outDir>]');
+  console.error('Usage: node scripts/build-meadow-assets.mjs (--src <sourceDir> | --check-only) [--out <outDir>] [--season meadow|winter]');
   process.exit(1);
 }
 
@@ -49,8 +55,10 @@ async function inspect(input, rule) {
 }
 
 const rows = [];
-const sources = { posterDesktop: 'poster', midgroundDesktop: 'midground', midgroundMobile: 'midground',
-  clouds: 'clouds', floraAtlas: 'flora-atlas', catRig: 'cat-rig' };
+const sources = season === 'winter'
+  ? { posterDesktop: 'winter-hero', midgroundDesktop: 'winter-midground', midgroundMobile: 'winter-midground', cat: 'winter-cat' }
+  : { posterDesktop: 'poster', midgroundDesktop: 'midground', midgroundMobile: 'midground',
+      clouds: 'clouds', floraAtlas: 'flora-atlas', catRig: 'cat-rig' };
 const pending = new Map();
 let poster;
 for (const [key, rule] of Object.entries(budgets)) {

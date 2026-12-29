@@ -6,6 +6,7 @@ import { basename, join, extname } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import sharp from 'sharp';
+import { HUB_GROUND_WINTER } from '../src/config/meadow-scene.ts';
 
 // @astrojs/cloudflare@15 的产物：客户端静态资源与预渲染页面在 assets/，Worker 服务端包在 bundle/
 const DIST_CLIENT = '.cloudflare/output/v1/workers/default/assets';
@@ -107,15 +108,16 @@ const withStaticImports = (file, seen = new Set()) => {
 };
 const gzipOf = (files) => gzipSync(files.map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8')).join('\n')).length;
 
-test('小猫和抬头过渡单独成块、按需加载，各不超过 5 KB', () => {
+test('小猫、冬景和抬头过渡单独成块、按需加载，各不超过 5 KB', (t) => {
   const scripts = readdirSync(join(DIST_CLIENT, '_astro')).filter((f) => f.endsWith('.js'));
   const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
   const first = withStaticImports(home.match(/src="\/_astro\/([^"]+\.js)"/)[1]);
-  for (const name of ['meadow-cat', 'sky-flight']) {
+  for (const name of ['meadow-cat', 'meadow-winter', 'sky-flight']) {
     const file = scripts.find((f) => f.startsWith(name));
     assert.ok(file, name);
     assert.ok(!first.has(file), `${name} 不应进首包`);
     const size = gzipOf([...withStaticImports(file)].filter((f) => !first.has(f)));
+    t.diagnostic(`${name}: ${size} 字节`);
     assert.ok(size <= 5 * 1024, `${name}: ${size} 字节`);
   }
 });
@@ -134,18 +136,43 @@ test('夜空只在天黑时按需下载：绘制和亮星不超过 18 KB，暗�
   assert.ok(map <= 45 * 1024, `银河贴图 ${map} 字节`);
 });
 
+test('构建出的首页恒为夏季，冬季地址只放在 data 属性里等 Worker 改写', () => {
+  const html = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
+  assert.deepEqual([...html.matchAll(/\sdata-season="([^"]*)"/g)].map((m) => m[1]), ['meadow']);
+  const hero = [...html.matchAll(/<section\b[^>]*\sid="meadow-hero"[^>]*>/g)];
+  const poster = [...html.matchAll(/<img\b[^>]*\sid="meadow-poster"[^>]*>/g)];
+  assert.deepEqual([hero.length, poster.length], [1, 1], '首屏和海报各恰好一个');
+  assert.ok(hero[0].index < poster[0].index && poster[0].index < html.indexOf('</section>', hero[0].index), '海报在首屏里面');
+  assert.doesNotMatch(poster[0][0], /winter/);
+  assert.doesNotMatch(html, /<link\b[^>]*winter/, '不预取冬季素材');
+  const attr = (name) => hero[0][0].match(new RegExp(`\\s${name}="([^"]+)"`))?.[1];
+  const srcset = attr('data-winter-srcset').match(/^(\/_astro\/[\w.-]+\.webp) 780w, (\/_astro\/[\w.-]+\.webp) 1344w$/);
+  assert.ok(srcset, attr('data-winter-srcset'));
+  const layers = Object.values(JSON.parse(attr('data-winter-layers').replaceAll('&quot;', '"')));
+  assert.equal(layers.length, 3);
+  for (const url of [attr('data-winter-src'), srcset[1], srcset[2], ...layers]) assert.ok(existsSync(join(DIST_CLIENT, url)), url);
+});
+
+test('首页冬季底色的字面量等于 HUB_GROUND_WINTER', () => {
+  const css = readFileSync('src/pages/index.astro', 'utf8');
+  const rules = [...css.matchAll(/\[data-season='winter'\][^{]*\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.equal(rules.length, 2, 'html 与 .hub-page 各一条');
+  for (const rule of rules) assert.equal(rule.match(/var\(--hub-ground, (#[0-9a-f]{6})\)/)?.[1], HUB_GROUND_WINTER);
+});
+
 test('活动星系核示意只在天文页有入口', () => {
   assert.doesNotMatch(readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8'), /href="\/agn\//);
   assert.match(readFileSync(join(DIST_CLIENT, 'astro', 'index.html'), 'utf8'), /href="\/agn\/"/);
 });
 
-test('首页与 /astro/ 脚本压缩后各自不超过 15 KB', () => {
+test('首页与 /astro/ 脚本压缩后各自不超过 15 KB', (t) => {
   for (const [label, rel] of [['/', 'index.html'], ['/astro/', join('astro', 'index.html')]]) {
     const html = readFileSync(join(DIST_CLIENT, rel), 'utf8');
     const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
     const names = new Set([...html.matchAll(/<script[^>]*src="\/_astro\/([^"]+)"/g)].flatMap((m) => [...withStaticImports(m[1])]));
     const files = [...names].map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8'));
     const size = gzipSync([inline, ...files].join('\n')).length;
+    t.diagnostic(`${label}: ${size} 字节`);
     assert.ok(size > 0 && size <= 15 * 1024, `${label}: ${size} 字节`);
   }
 });

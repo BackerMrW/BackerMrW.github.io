@@ -34,6 +34,9 @@ const hasMore = cardThemes().length > 0 || standaloneSatellites().length > 0;
   :global(html:has(.hub-page[data-has-more='false'])) {
     background-color: var(--hub-ground, #617245);
   }
+  :global(html:has(.hub-page[data-has-more='false'] .meadow-hero[data-season='winter'])) {
+    background-color: var(--hub-ground, #d9dbde);
+  }
   :global(html:has(.hub-page[data-has-more='true'])) {
     background-color: var(--hub-bg, var(--bg));
   }
@@ -59,6 +62,9 @@ const hasMore = cardThemes().length > 0 || standaloneSatellites().length > 0;
   }
   .hub-page[data-has-more='false'] {
     background-color: var(--hub-ground, #617245);
+  }
+  .hub-page[data-has-more='false']:has(.meadow-hero[data-season='winter']) {
+    background-color: var(--hub-ground, #d9dbde);
   }
   .hub-page[data-has-more='true'] {
     background-color: var(--hub-bg, var(--bg));
