@@ -40,6 +40,8 @@ export interface SkyAtmosphere {
   /** 昼夜深浅因子 [0, 1]（白昼窗精确为 0，深夜为 1） */
   readonly nightFactor: number;
   readonly heroFadeMid: string;
+  readonly pageBg: string;
+  readonly heroMaskStartPct: number;
   readonly heroFadeStartPct: number;
   readonly heroFadeMidPct: number;
   /** 标题区天空相对亮度 [0, 1] */
@@ -159,6 +161,17 @@ export const HUB_NAV_PALETTE = {
   night: { bg: hexToRgb('#121c2e'), bgAlpha: 0.72, ink: hexToRgb('#f6f2ea') },
 } as const;
 
+export const HUB_FOOTER_PALETTE = {
+  day: {
+    bg: hexToRgb('#f6f2ea'), bgAlpha: 0.86, ink: hexToRgb('#5a544b'),
+    btnBg: hexToRgb('#fbf8f2'), btnBgAlpha: 0.90, btnInk: hexToRgb('#272420'),
+  },
+  night: {
+    bg: hexToRgb('#121b2d'), bgAlpha: 0.86, ink: hexToRgb('#d4d0c8'),
+    btnBg: hexToRgb('#18243a'), btnBgAlpha: 0.90, btnInk: hexToRgb('#f6f2ea'),
+  },
+} as const;
+
 export const COTTAGE_WINDOWS: readonly CottageWindow[] = [
   { id: 'main1', kind: 'main', x: 922, y: 434, w: 16, h: 26, glowRadius: 34 },
   { id: 'main2', kind: 'main', x: 1012, y: 431, w: 20, h: 29, glowRadius: 36 },
@@ -181,37 +194,39 @@ interface SkyKeyframe {
   readonly channels: readonly number[];
 }
 
-const COLOR_KEYS = 10;
+const COLOR_KEYS = 11;
 
 function frame(
   minutes: number, phase: SkyPhase, sky: readonly [string, string, string, string],
-  [glow, sun, cloudTop, cloudBase, ground, fadeMid]: readonly [string, string, string, string, string, string],
+  colors: readonly [glow: string, sun: string, cloudTop: string, cloudBase: string, ground: string, fadeMid: string, pageBg: string],
   scalars: readonly [number, number, number, number, number, number],
 ): SkyKeyframe {
   return { minutes, phase,
-    channels: [...[...sky, glow, sun, cloudTop, cloudBase, ground, fadeMid].flatMap(toLms), ...scalars] };
+    channels: [...[...sky, ...colors].flatMap(toLms), ...scalars] };
 }
 
 const W = '#ffffff';
 const PAPER = '#f6f2ea';
+const NIGHT_FADE = '#182334';
+const NIGHT_BG = '#121b2d';
 
 export const SKY_KEYFRAMES: readonly SkyKeyframe[] = [
-  frame(15, 'night', ['#0c1428', '#141f3b', '#223152', '#394866'], ['#5a6488', '#ffd9a0', '#2c3957', '#3a4866', '#49587a', '#dad6cd'], [0, 1, 0.42, 0.55, 1, 0]),
-  frame(270, 'night', ['#101a32', '#1b2948', '#2e3f61', '#4c5a78'], ['#8a7488', '#ffc98c', '#34425f', '#46536f', '#4c5b7d', '#dad6cd'], [0.05, 0.96, 0.46, 0.5, 0.98, 0]),
-  frame(308, 'dawn', ['#22365b', '#3c5479', '#6f7c98', '#b0949a'], ['#f0a184', '#ffb877', '#5b6b8a', '#8f8296', '#69789a', '#ddd8d0'], [0.4, 0.55, 0.6, 0.5, 0.78, 0]),
-  frame(338, 'dawn', ['#456590', '#7690b2', '#b3b3c0', '#e8bfa6'], ['#ffb283', '#ffc07c', '#a3aec4', '#e3b8ac', '#98a2b8', '#e5dfd5'], [0.66, 0.12, 0.76, 0.32, 0.46, 0.1]),
-  frame(364, 'dawn', ['#648cb7', '#9ab6cd', '#d3d0cb', '#f8d6ae'], ['#ffc98a', '#ffd08a', '#d5dbe4', '#ffdcbd', '#c9c3bd', '#ede6db'], [0.78, 0, 0.88, 0.14, 0.2, 0.55]),
-  frame(405, 'morning', ['#74a5cd', '#a9cbdd', '#d9e2de', '#f9e8ca'], ['#ffeabd', '#ffecbc', '#f2f5f8', '#fff3e0', '#f1ebdf', '#f4efe6'], [0.6, 0, 0.96, 0, 0.03, 0.4]),
-  frame(480, 'day', ['#78add5', '#abcfe3', '#d6e6ea', '#f3ecda'], ['#fff6dc', '#fff8e2', W, W, W, PAPER], [0.5, 0, 1, 0, 0, 0]),
-  frame(735, 'day', ['#6ca5d3', '#9cc8e3', '#cbe2ea', '#ebeee2'], ['#fdfaec', '#fffdf2', W, W, W, PAPER], [0.4, 0, 1, 0, 0, 0]),
-  frame(960, 'day', ['#77a9d2', '#aacbdf', '#d8e3e2', '#f6e9cd'], ['#fff1cf', '#fff4d2', W, W, W, PAPER], [0.5, 0, 1, 0, 0, 0]),
-  frame(1040, 'day', ['#789fc6', '#b2c2cc', '#e2d6bf', '#fad9a4'], ['#ffdf9f', '#ffe3a0', '#f7f1ea', '#ffeccb', '#f6e0c0', '#f4ebdd'], [0.68, 0, 0.98, 0.04, 0.05, 0.55]),
-  frame(1085, 'dusk', ['#6788b2', '#a3a9bf', '#e0b8a0', '#fcbd7c'], ['#ffbf70', '#ffc673', '#dccbd0', '#ffd0a0', '#e3bc9c', '#ece1d0'], [0.8, 0, 0.94, 0.2, 0.2, 0.9]),
-  frame(1112, 'dusk', ['#4d6b9b', '#8484a9', '#ca9298', '#f79b68'], ['#ff9a58', '#ffa257', '#b9b0cb', '#ffb79a', '#bf9c9a', '#e8dccd'], [0.84, 0.03, 0.88, 0.48, 0.42, 0.75]),
-  frame(1136, 'twilight', ['#30497a', '#5a6393', '#9a7893', '#d98a78'], ['#f98a62', '#ff9150', '#8086b0', '#e59f9c', '#8c86a0', '#e2dad0'], [0.7, 0.2, 0.78, 0.78, 0.64, 0.2]),
-  frame(1164, 'twilight', ['#1c2e57', '#34457a', '#625f88', '#9d7488'], ['#d0787a', '#ff9150', '#4c5b88', '#8d7898', '#667094', '#ddd7ce'], [0.45, 0.56, 0.64, 0.95, 0.82, 0]),
-  frame(1200, 'night', ['#111d3b', '#1f2f56', '#39476c', '#5e5f7c'], ['#8a6c86', '#ff9150', '#334062', '#4d5273', '#505f84', '#dad6cd'], [0.14, 0.9, 0.5, 1, 0.96, 0]),
-  frame(1260, 'night', ['#0d162c', '#172342', '#273759', '#414e6b'], ['#5a6488', '#ff9150', '#2e3b5a', '#3e4b69', '#4a597c', '#dad6cd'], [0, 1, 0.44, 1, 1, 0]),
+  frame(15, 'night', ['#080f20', '#0f1933', '#182745', '#283854'], ['#5a6488', '#ffd9a0', '#2c3957', '#3a4866', '#49587a', NIGHT_FADE, NIGHT_BG], [0, 1, 0.42, 0.55, 1, 0]),
+  frame(270, 'night', ['#0b1428', '#142140', '#223354', '#384866'], ['#8a7488', '#ffc98c', '#34425f', '#46536f', '#4c5b7d', NIGHT_FADE, NIGHT_BG], [0.05, 0.96, 0.46, 0.5, 0.98, 0]),
+  frame(308, 'dawn', ['#22365b', '#3c5479', '#6f7c98', '#b0949a'], ['#f0a184', '#ffb877', '#5b6b8a', '#8f8296', '#69789a', '#39445e', '#2c3750'], [0.4, 0.55, 0.6, 0.5, 0.78, 0]),
+  frame(338, 'dawn', ['#456590', '#7690b2', '#b3b3c0', '#e8bfa6'], ['#ffb283', '#ffc07c', '#a3aec4', '#e3b8ac', '#98a2b8', '#858598', '#818599'], [0.66, 0.12, 0.76, 0.32, 0.46, 0.1]),
+  frame(364, 'dawn', ['#648cb7', '#9ab6cd', '#d3d0cb', '#f8d6ae'], ['#ffc98a', '#ffd08a', '#d5dbe4', '#ffdcbd', '#c9c3bd', '#cfc4b8', '#d8d0c4'], [0.78, 0, 0.88, 0.14, 0.2, 0.55]),
+  frame(405, 'morning', ['#74a5cd', '#a9cbdd', '#d9e2de', '#f9e8ca'], ['#ffeabd', '#ffecbc', '#f2f5f8', '#fff3e0', '#f1ebdf', '#f4efe6', '#f4efe6'], [0.6, 0, 0.96, 0, 0.03, 0.4]),
+  frame(480, 'day', ['#78add5', '#abcfe3', '#d6e6ea', '#f3ecda'], ['#fff6dc', '#fff8e2', W, W, W, PAPER, PAPER], [0.5, 0, 1, 0, 0, 0]),
+  frame(735, 'day', ['#6ca5d3', '#9cc8e3', '#cbe2ea', '#ebeee2'], ['#fdfaec', '#fffdf2', W, W, W, PAPER, PAPER], [0.4, 0, 1, 0, 0, 0]),
+  frame(960, 'day', ['#77a9d2', '#aacbdf', '#d8e3e2', '#f6e9cd'], ['#fff1cf', '#fff4d2', W, W, W, PAPER, PAPER], [0.5, 0, 1, 0, 0, 0]),
+  frame(1040, 'day', ['#789fc6', '#b2c2cc', '#e2d6bf', '#fad9a4'], ['#ffdf9f', '#ffe3a0', '#f7f1ea', '#ffeccb', '#f6e0c0', '#f4ebdd', '#f4efe6'], [0.68, 0, 0.98, 0.04, 0.05, 0.55]),
+  frame(1085, 'dusk', ['#6788b2', '#a3a9bf', '#e0b8a0', '#fcbd7c'], ['#ffbf70', '#ffc673', '#dccbd0', '#ffd0a0', '#e3bc9c', '#ece1d0', '#f0e9dd'], [0.8, 0, 0.94, 0.2, 0.2, 0.9]),
+  frame(1112, 'dusk', ['#4d6b9b', '#8484a9', '#ca9298', '#f79b68'], ['#ff9a58', '#ffa257', '#b9b0cb', '#ffb79a', '#bf9c9a', '#cfc4b8', '#d0c8c0'], [0.84, 0.03, 0.88, 0.48, 0.42, 0.75]),
+  frame(1136, 'twilight', ['#30497a', '#5a6393', '#9a7893', '#d98a78'], ['#f98a62', '#ff9150', '#8086b0', '#e59f9c', '#8c86a0', '#7c7d91', '#787d90'], [0.7, 0.2, 0.78, 0.78, 0.64, 0.2]),
+  frame(1164, 'twilight', ['#1c2e57', '#34457a', '#625f88', '#9d7488'], ['#d0787a', '#ff9150', '#4c5b88', '#8d7898', '#667094', '#39445e', '#2c3750'], [0.45, 0.56, 0.64, 0.95, 0.82, 0]),
+  frame(1200, 'night', ['#0d1730', '#18274a', '#2c3b5e', '#48506e'], ['#8a6c86', '#ff9150', '#334062', '#4d5273', '#505f84', NIGHT_FADE, NIGHT_BG], [0.14, 0.9, 0.5, 1, 0.96, 0]),
+  frame(1260, 'night', ['#091022', '#111c38', '#1c2b4a', '#2e3e5b'], ['#5a6488', '#ff9150', '#2e3b5a', '#3e4b69', '#4a597c', NIGHT_FADE, NIGHT_BG], [0, 1, 0.44, 1, 1, 0]),
 ];
 
 const FRAME_COUNT = SKY_KEYFRAMES.length;
@@ -370,7 +385,8 @@ export function sampleSkyAtmosphere(
     starAlpha, cloudTop: hex(6), cloudBase: hex(7), cloudAlpha,
     groundMultiply: hex(8), groundGlow,
     cottageWarmLift: nightFactor, windowGlow, catRimGlow: windowGlow * nightFactor, nightFactor,
-    heroFadeMid: hex(9), heroFadeStartPct: 84 - 3 * nightFactor, heroFadeMidPct: 96 - nightFactor,
+    heroFadeMid: hex(9), pageBg: hex(10), heroMaskStartPct: 94 + 3 * nightFactor,
+    heroFadeStartPct: 84 + 5 * nightFactor, heroFadeMidPct: 96,
   };
   const { x0, x1, y0, y1 } = text;
   const light = { atmo: base as unknown as SkyAtmosphere };

@@ -47,20 +47,29 @@ import HubFooter from '../components/hub/HubFooter.astro';
     min-height: 100svh;
     display: flex;
     flex-direction: column;
-    background-color: var(--bg);
-    background-image:
-      radial-gradient(ellipse 80% 42% at 18% 54%, rgba(246, 224, 182, 0.28), transparent 72%),
-      radial-gradient(ellipse 75% 42% at 86% 78%, rgba(136, 178, 134, 0.22), transparent 72%),
-      linear-gradient(180deg, #f3efe4 0%, #f6f2ea 52%, #efeae0 100%);
+    background-color: var(--hub-bg, var(--bg));
   }
-  /* 极轻和纸肌理，零外部请求 */
+  /* 白昼暖纸光晕：随夜深平滑淡出，夜晚沉入纯净深靛 */
+  .hub-page::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: calc(1 - var(--hub-night, 0));
+    background-image:
+      radial-gradient(ellipse 80% 42% at 18% 54%, rgba(246, 224, 182, 0.24), transparent 72%),
+      radial-gradient(ellipse 75% 40% at 86% 68%, rgba(136, 178, 134, 0.16), transparent 68%),
+      linear-gradient(180deg, #f3efe4 0%, #f6f2ea 64%, #f6f2ea 100%);
+  }
+  /* 极轻和纸肌理，零外部请求，夜晚同步淡出 */
   .hub-page::before {
     content: '';
     position: fixed;
     inset: 0;
     pointer-events: none;
     z-index: 0;
-    opacity: 0.24;
+    opacity: calc(0.24 * (1 - var(--hub-night, 0)));
     mix-blend-mode: multiply;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.12'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.16'/%3E%3C/svg%3E");
   }

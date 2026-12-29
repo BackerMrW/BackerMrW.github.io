@@ -155,6 +155,24 @@ const isSingle = themes.length === 1;
   .skin-hearth .topic-cta {
     color: var(--accent);
   }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .hub-kicker {
+    color: #ffe4ad;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .topic-card.skin-hearth {
+    background: rgba(20, 30, 48, 0.86);
+    color: #f6f2ea;
+    border-color: rgba(246, 242, 234, 0.16);
+    box-shadow: 0 10px 28px rgba(6, 10, 20, 0.32);
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .topic-card.skin-hearth:hover {
+    border-color: #ffe4ad;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .skin-hearth .topic-body p {
+    color: #c4c0b8;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .skin-hearth .topic-cta {
+    color: #ffe4ad;
+  }
   @media (max-width: 719.98px) {
     .topic-grid.multi {
       grid-template-columns: minmax(0, 1fr);

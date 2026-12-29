@@ -92,10 +92,12 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
   });
   const moonBuf = buffer(112, 112);
   let moonKey = '';
-  // 细图画两张轮流用：一张在台前，一张分几帧慢慢画，画完再换，不卡顿
+  // 细图画两张轮流用：一张在台前，一张分几帧慢慢画，画完再换，不卡顿；暗星与深空单开一张轻量缓冲
   const quick = buffer(336, SKY_HEIGHT / 4);
   const fine = [0, 1].map(() => buffer(MEADOW_REF.width, SKY_HEIGHT));
+  const faintBuf = buffer(MEADOW_REF.width, SKY_HEIGHT);
   let faint: SkyStar[] = [];
+  let faintReady = false;
   let shown: Ctx | null = null, job: MilkyJob | null = null, milkyKey = '', milkyAt = 0;
   const begin = (g: Ctx, { text, span }: NightView): MilkyJob => {
     const { width: w, height: h } = g.canvas, img = g.createImageData(w, h);
@@ -115,8 +117,15 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
     if (work.row < raster.h) return;
     if (work.g !== quick) {
       if (performance.now() > until) return; // 点星星留给下一帧
-      smudge(work.frame, raster, shade);
-      sprinkle(faint, RGB, work.frame, raster, shade);
+      if (faintBuf) {
+        const fi = faintBuf.createImageData(raster.w, raster.h);
+        const fr: SkyRaster = { w: raster.w, h: raster.h, top: 0, skyH: SKY_HEIGHT, out: fi.data };
+        for (let i = 3; i < fi.data.length; i += 4) fi.data[i] = 255;
+        smudge(work.frame, fr, shade);
+        sprinkle(faint, RGB, work.frame, fr, shade);
+        faintBuf.putImageData(fi, 0, 0);
+        faintReady = true;
+      }
     }
     work.g.putImageData(work.img, 0, 0);
     shown = work.g;
@@ -142,12 +151,16 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
     return Math.atan2(q.y - y, q.x - x);
   };
 
-  /** 月光越亮、月亮越高，银河越淡 */
-  const strength = (atmo: SkyAtmosphere, moon: Moon) => {
+  /** 月光越亮、月亮越高，银河越淡；暗星与深空受月光压制较轻，但不盖过银河 */
+  const curve = (atmo: SkyAtmosphere) => clamp((atmo.starAlpha - 0.28) / 0.72) ** 1.25;
+  const washOf = (moon: Moon) => {
     const { up } = frame, m = system.moon;
-    const wash = moon.lit ** 1.5 * clamp((up[0] * m[0] + up[1] * m[1] + up[2] * m[2]) * 3);
-    return 0.76 * (1 - 0.8 * wash) * ((atmo.starAlpha - 0.35) / 0.65) ** 1.5;
+    return moon.lit ** 1.5 * clamp((up[0] * m[0] + up[1] * m[1] + up[2] * m[2]) * 3);
   };
+  const milkyStrength = (atmo: SkyAtmosphere, moon: Moon) =>
+    clamp(0.93 * (1 - 0.48 * washOf(moon)) * curve(atmo));
+  const faintStrength = (atmo: SkyAtmosphere, moon: Moon) =>
+    Math.min(milkyStrength(atmo, moon), clamp(0.85 * (1 - 0.38 * washOf(moon)) * curve(atmo)));
 
   return {
     moon({ atmo, clock, text }: NightView): Moon {
@@ -195,7 +208,7 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
 
     drawMilkyWay(target: Ctx, view: NightView, moon: Moon, still: boolean) {
       const { atmo, clock, text, span } = view;
-      if (!map || atmo.starAlpha <= 0.35) return;
+      if (!map || atmo.starAlpha <= 0.28) return;
       sync(clock);
       // 开场天色快进时每帧重画小图；停稳后换细图，之后每 20 秒更新一次。离开几分钟再回来，先留着旧的细图，不糊一下
       const rushing = Math.abs(clock.epochMs - milkyAt) > (shown === quick ? 2000 : 300000) && milkyAt > 0 && !still;
@@ -217,28 +230,41 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
       if (!shown) return;
       target.save();
       target.globalCompositeOperation = 'screen';
-      target.globalAlpha = strength(atmo, moon);
       target.imageSmoothingQuality = 'high';
+      target.globalAlpha = milkyStrength(atmo, moon);
       target.drawImage(shown.canvas, 0, 0, MEADOW_REF.width, SKY_HEIGHT);
+      if (faintReady && faintBuf) {
+        target.globalAlpha = faintStrength(atmo, moon);
+        target.drawImage(faintBuf.canvas, 0, 0, MEADOW_REF.width, SKY_HEIGHT);
+      }
       target.restore();
     },
 
-    /** 抬头时首屏上沿以外的银河：从 edge 往上接着画，越高越淡 */
+    /** 抬头时首屏上沿以外的银河与暗星：从 edge 往上接着画，越高越淡，与首屏同公式无缝衔接 */
     drawMilkyAbove(target: Ctx, { atmo, clock, text, span }: NightView, moon: Moon, edge: number) {
-      const rise = 260, w = MEADOW_REF.width, g = map && atmo.starAlpha > 0.35 ? buffer(w, rise) : null;
+      const rise = 260, w = MEADOW_REF.width, g = map && atmo.starAlpha > 0.28 ? buffer(w, rise) : null;
       if (!map || !g) return;
       sync(clock);
       const img = g.createImageData(w, rise), top = edge + 4 - rise; // 过渡层比首屏上沿多盖两像素，银河也多画一点
       const raster = { w, h: rise, top, skyH: rise, out: img.data };
       const shade = (x: number, y: number) => smooth((y - top) / rise) * (1 - 0.72 * overText(text, x, y, 170));
       paintMilkyWay(map, frame, raster, 0, rise, [Math.max(0, Math.floor(span[0])), Math.min(w, Math.ceil(span[1]))], shade);
-      smudge(frame, raster, shade);
-      sprinkle(faint, RGB, frame, raster, shade);
       g.putImageData(img, 0, 0);
       target.save();
       target.globalCompositeOperation = 'screen';
-      target.globalAlpha = strength(atmo, moon);
+      target.globalAlpha = milkyStrength(atmo, moon);
       target.drawImage(g.canvas, 0, top);
+      const fg = buffer(w, rise);
+      if (fg) {
+        const fi = fg.createImageData(w, rise);
+        const fr = { w, h: rise, top, skyH: rise, out: fi.data };
+        for (let i = 3; i < fi.data.length; i += 4) fi.data[i] = 255;
+        smudge(frame, fr, shade);
+        sprinkle(faint, RGB, frame, fr, shade);
+        fg.putImageData(fi, 0, 0);
+        target.globalAlpha = faintStrength(atmo, moon);
+        target.drawImage(fg.canvas, 0, top);
+      }
       target.restore();
     },
 
@@ -256,18 +282,18 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
         if (emerge <= 0) continue;
         const twinkle = still || planet ? 1 : 1 - (0.05 + 0.2 * (1 - at.sinAlt)) * (0.5 + 0.5 * Math.sin(t * (1.1 + (i % 7) * 0.23) + i * 2.4));
         const lift = pointer.now > 0.01 ? 1 + 0.75 * pointer.now * Math.exp(-((at.x - pointer.x) ** 2 + (at.y - pointer.y) ** 2) / 22500) : 1;
-        g.globalAlpha = Math.min(1, (1.14 - mag * 0.125) * emerge * Math.min(1, 0.25 + at.sinAlt * 2) * twinkle * lift) * (reach ? Math.max(0, 1 - (top - at.y) / reach) : 1) * (1 - 0.95 * Math.min(1, 1.4 * overText(text, at.x, at.y, 17))); // 字后面的星只留一点影子
+        g.globalAlpha = Math.min(1, (1.23 - mag * 0.105) * emerge * Math.min(1, 0.25 + at.sinAlt * 2) * twinkle * lift) * (reach ? Math.max(0, 1 - (top - at.y) / reach) : 1) * (1 - 0.95 * Math.min(1, 1.4 * overText(text, at.x, at.y, 17))); // 字后面的星只留一点影子
         const r = Math.max(0.66, 2.1 - mag * 0.3 + 0.12 * Math.max(0, 2 - mag)) * (0.6 + 0.4 * lift);
         const halo = glow[star.tint];
-        if (mag < 4.2 && halo) {
+        if (mag < 5.0 && halo) {
           const h = r * (6.5 + 6 * clamp((2.5 - mag) / 3.5)), a = g.globalAlpha;
-          g.globalAlpha = a * clamp((4.6 - mag) / 1.8);
+          g.globalAlpha = a * clamp((5.2 - mag) / 2.2) * (1 - 0.9 * overText(text, at.x, at.y, 48));
           g.drawImage(halo, at.x - h, at.y - h, h * 2, h * 2);
           g.globalAlpha = a;
         }
         g.fillStyle = STAR_TINTS[star.tint];
         g.beginPath();
-        g.arc(at.x, at.y, r * 0.8, 0, Math.PI * 2);
+        g.arc(at.x, at.y, r * 0.9, 0, Math.PI * 2);
         g.fill();
       }
       g.restore();
