@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CAT_ATLAS, CAT_EVENTS, CAT_HIT, CAT_LOOP_SEC, CAT_MIN_GAP_SEC, sampleCatPose } from '../../src/config/cat-rig.ts';
+import { CAT_ATLAS, CAT_EVENTS, CAT_HIT, CAT_LOOK_HOLD_SEC, CAT_LOOP_SEC, CAT_MIN_GAP_SEC, sampleCatPose } from '../../src/config/cat-rig.ts';
 import { MEADOW_ASSET_BUDGETS } from '../../src/config/meadow-scene.ts';
 
 const big = (night) => CAT_EVENTS[night ? 'night' : 'day'].filter((e) => ['tail', 'up', 'back'].includes(e.kind)).sort((a, b) => a.at - b.at);
@@ -61,6 +61,10 @@ test('被点到时立刻回头、眨眼再转回去；自己安排的动作让�
     }
     assert.deepEqual(seen, ['half', 'back', 'blink', 'back', 'half', 'front'], `at=${at}`);
   }
+  // 已经回头正视时再次逗猫，无缝续看，不会退回侧脸
+  const reTouch = sampleCatPose(20, false, { at: 20 - CAT_LOOK_HOLD_SEC, kind: 'tap' });
+  assert.equal(reTouch.head, 'back');
+  assert.equal(reTouch.mix, 1);
   // 点天空时跟着抬头
   assert.ok(sampleCatPose(50.5, false, { at: 50, kind: 'up' }).headDeg > 8);
 });

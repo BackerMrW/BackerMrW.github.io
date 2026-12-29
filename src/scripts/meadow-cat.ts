@@ -1,5 +1,5 @@
 // 首页小猫的绘制与互动。和分层素材一起按需加载，不占首包
-import { CAT_ATLAS as A, CAT_HIT, CAT_ROOF_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
+import { CAT_ATLAS as A, CAT_HIT, CAT_LOOK_HOLD_SEC, CAT_ROOF_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
 
 type Ctx = CanvasRenderingContext2D;
 type Part = (typeof A)['body'];
@@ -241,7 +241,7 @@ export function createCat(atlas: CanvasImageSource) {
       }
       hoverReady = now + HOVER_COOLDOWN;
       // 已经转过来时接着看，不从头再转一遍
-      touch = { at: face === 'front' ? now : now - 0.26, kind };
+      touch = { at: face === 'front' ? now : now - CAT_LOOK_HOLD_SEC, kind };
     },
   };
 }

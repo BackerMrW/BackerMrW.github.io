@@ -118,6 +118,8 @@ const LOOK: readonly (readonly [number, CatHead])[] = [
 ];
 /** 转头柔和过渡不生硬弹跳；眨眼慢慢合上 */
 const SWAP_SEC = { turn: 0.12, blink: 0.16 };
+/** 已完全转过来正视访客时的回溯起点（供重复逗猫无缝续看） */
+export const CAT_LOOK_HOLD_SEC = LOOK[1][0] + SWAP_SEC.turn + 0.02;
 
 const ease = (x: number) => {
   const v = Math.min(1, Math.max(0, x));

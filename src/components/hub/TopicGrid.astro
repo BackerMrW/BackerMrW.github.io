@@ -44,7 +44,11 @@ const isSingle = themes.length === 1;
     margin-top: clamp(20px, 3vw, 32px);
   }
   .hub-kicker {
+    display: inline-block;
     margin: 0 0 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(246, 242, 234, 0.86);
     font-size: 13px;
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -156,6 +160,7 @@ const isSingle = themes.length === 1;
     color: var(--accent);
   }
   :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .hub-kicker {
+    background: rgba(18, 27, 45, 0.86);
     color: #ffe4ad;
   }
   :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .topic-card.skin-hearth {
@@ -166,6 +171,10 @@ const isSingle = themes.length === 1;
   }
   :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .topic-card.skin-hearth:hover {
     border-color: #ffe4ad;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .topic-card.skin-hearth:focus-visible {
+    outline: 2px solid #ffe8a6;
+    outline-offset: 4px;
   }
   :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .skin-hearth .topic-body p {
     color: #c4c0b8;

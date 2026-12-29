@@ -113,6 +113,10 @@ const satellites = standaloneSatellites();
   :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-card:hover {
     border-color: #ffe4ad;
   }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-card:focus-visible {
+    outline: 2px solid #ffe8a6;
+    outline-offset: 4px;
+  }
   :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-meta,
   :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-cta {
     color: #ffe4ad;

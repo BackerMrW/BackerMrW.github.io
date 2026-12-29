@@ -92,10 +92,11 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
   });
   const moonBuf = buffer(112, 112);
   let moonKey = '';
-  // 细图画两张轮流用：一张在台前，一张分几帧慢慢画，画完再换，不卡顿；暗星与深空单开一张轻量缓冲
+  // 细图画两张轮流用：一张在台前，一张分几帧慢慢画，画完再换，不卡顿；暗星与深空单开一张轻量缓冲并复用像素数组
   const quick = buffer(336, SKY_HEIGHT / 4);
   const fine = [0, 1].map(() => buffer(MEADOW_REF.width, SKY_HEIGHT));
   const faintBuf = buffer(MEADOW_REF.width, SKY_HEIGHT);
+  const faintImg = faintBuf?.createImageData(MEADOW_REF.width, SKY_HEIGHT) ?? null;
   let faint: SkyStar[] = [];
   let faintReady = false;
   let shown: Ctx | null = null, job: MilkyJob | null = null, milkyKey = '', milkyAt = 0;
@@ -117,13 +118,14 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
     if (work.row < raster.h) return;
     if (work.g !== quick) {
       if (performance.now() > until) return; // 点星星留给下一帧
-      if (faintBuf) {
-        const fi = faintBuf.createImageData(raster.w, raster.h);
-        const fr: SkyRaster = { w: raster.w, h: raster.h, top: 0, skyH: SKY_HEIGHT, out: fi.data };
-        for (let i = 3; i < fi.data.length; i += 4) fi.data[i] = 255;
+      if (faintBuf && faintImg) {
+        const d = faintImg.data;
+        d.fill(0);
+        for (let i = 3; i < d.length; i += 4) d[i] = 255;
+        const fr: SkyRaster = { w: raster.w, h: raster.h, top: 0, skyH: SKY_HEIGHT, out: d };
         smudge(work.frame, fr, shade);
         sprinkle(faint, RGB, work.frame, fr, shade);
-        faintBuf.putImageData(fi, 0, 0);
+        faintBuf.putImageData(faintImg, 0, 0);
         faintReady = true;
       }
     }
@@ -214,6 +216,7 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
       const rushing = Math.abs(clock.epochMs - milkyAt) > (shown === quick ? 2000 : 300000) && milkyAt > 0 && !still;
       milkyAt = clock.epochMs;
       if (rushing || !shown) {
+        faintReady = false;
         if (quick) advance(begin(quick, view), Infinity);
         job = null;
         milkyKey = '';
@@ -233,7 +236,7 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
       target.imageSmoothingQuality = 'high';
       target.globalAlpha = milkyStrength(atmo, moon);
       target.drawImage(shown.canvas, 0, 0, MEADOW_REF.width, SKY_HEIGHT);
-      if (faintReady && faintBuf) {
+      if (shown !== quick && faintReady && faintBuf) {
         target.globalAlpha = faintStrength(atmo, moon);
         target.drawImage(faintBuf.canvas, 0, 0, MEADOW_REF.width, SKY_HEIGHT);
       }
