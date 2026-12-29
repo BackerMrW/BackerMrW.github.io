@@ -1,5 +1,5 @@
 // 首页小猫的绘制与互动。和分层素材一起按需加载，不占首包
-import { CAT_ATLAS as A, CAT_HIT, CAT_ROOF_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
+import { CAT_ATLAS as A, CAT_HIT, CAT_LOOK_HOLD_SEC, CAT_ROOF_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
 
 type Ctx = CanvasRenderingContext2D;
 type Part = (typeof A)['body'];
@@ -60,7 +60,9 @@ export function createCat(atlas: CanvasImageSource) {
     let { x, y } = A.tail.root as { x: number; y: number };
     const angle = (i: number) => {
       const s = i / SEGMENTS;
-      return (roof ? CAT_ROOF.angles : A.tail.angles)[i] + pose.tailBend * (roof ? 0.45 : 1) * s ** 0.9 + pose.tailTip * s ** 2.2;
+      // 从尾根到尾尖带行波延迟，像真猫慵懒摆尾而不是整条硬弯
+      const wave = Math.sin(now * 1.15 - s * 1.9) * 3.2 * s;
+      return (roof ? CAT_ROOF.angles : A.tail.angles)[i] + pose.tailBend * (roof ? 0.45 : 1) * s ** 1.15 + (pose.tailTip + wave) * s ** 2;
     };
     for (let i = 0; i < SEGMENTS; i++) {
       const a = ((angle(i) + angle(i + 1)) / 2) * RAD;
@@ -159,12 +161,17 @@ export function createCat(atlas: CanvasImageSource) {
       const blit = () => ctx.drawImage(c, x + BOX.x * size, y + BOX.y * size, BOX.w * size, BOX.h * size);
 
       scene();
-      g.scale(A.scale * (1 - 0.005 * pose.breath), A.scale * (1 + 0.02 * pose.breath));
+      // 柔和的静息呼吸，避免头部橡皮式上下拉扯；抬头/回头时脊背顺势微倾，摆脱“身子定住只转头”的僵硬感
+      g.scale(A.scale * (1 - 0.003 * pose.breath), A.scale * (1 + 0.009 * pose.breath));
       g.translate(-A.foot.x, -A.foot.y);
       drawTail(g, pose);
-      part(g, A.body);
-      if (pose.mix < 1) drawHead(g, pose.prevHead, pose, Math.min(1, 2 - 2 * pose.mix));
-      drawHead(g, pose.head, pose, Math.min(1, pose.mix * 2));
+      const bodyLean = pose.headDeg * 0.18;
+      turn(g, A.foot, bodyLean, () => {
+        part(g, A.body);
+        const headPose = { ...pose, headDeg: pose.headDeg - bodyLean };
+        if (pose.mix < 1) drawHead(g, pose.prevHead, headPose, 1 - pose.mix * pose.mix);
+        drawHead(g, pose.head, headPose, Math.min(1, pose.mix * 1.45));
+      });
       // 屋顶上没有窗光，毛色再沉一点；两种光先乘好再上色，分两次会把毛边染亮
       tint(roof ? shaded(light.groundMultiply, '#c4cade') : light.groundMultiply, 0.95);
       if (light.catRimGlow > 0.01 && !roof) {
@@ -234,7 +241,7 @@ export function createCat(atlas: CanvasImageSource) {
       }
       hoverReady = now + HOVER_COOLDOWN;
       // 已经转过来时接着看，不从头再转一遍
-      touch = { at: face === 'front' ? now : now - 0.26, kind };
+      touch = { at: face === 'front' ? now : now - CAT_LOOK_HOLD_SEC, kind };
     },
   };
 }

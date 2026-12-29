@@ -78,7 +78,7 @@ interface CatEvent {
 /** 动作表的循环长度（秒）与大动作起点的最小间隔 */
 export const CAT_LOOP_SEC = 240;
 export const CAT_MIN_GAP_SEC = 5;
-const DURATION: Readonly<Record<EventKind, number>> = { tail: 3, up: 3.8, back: 2.7, earL: 0.42, earR: 0.42 };
+const DURATION: Readonly<Record<EventKind, number>> = { tail: 3.4, up: 4.2, back: 3.1, earL: 0.42, earR: 0.42 };
 /** 每种动作隔多久来一次 */
 const EVERY = {
   day: { tail: [10, 16], up: [20, 35], back: [45, 70] },
@@ -112,21 +112,23 @@ function schedule(night: boolean): readonly CatEvent[] {
 
 export const CAT_EVENTS = { day: schedule(false), night: schedule(true) } as const;
 
-// 回头：侧过来 → 看你 → 慢慢眨眼 → 转回去
+// 回头：放慢侧身过渡 → 柔和看你 → 慢慢眨眼 → 从容转回去
 const LOOK: readonly (readonly [number, CatHead])[] = [
-  [0, 'half'], [0.15, 'back'], [0.95, 'blink'], [1.35, 'back'], [2.35, 'half'], [2.5, 'front'],
+  [0, 'half'], [0.28, 'back'], [1.15, 'blink'], [1.55, 'back'], [2.62, 'half'], [2.9, 'front'],
 ];
-/** 转头换得快，不留两只耳朵的重影；眨眼时头不动，可以慢慢合上 */
-const SWAP_SEC = { turn: 0.045, blink: 0.12 };
+/** 转头柔和过渡不生硬弹跳；眨眼慢慢合上 */
+const SWAP_SEC = { turn: 0.12, blink: 0.16 };
+/** 已完全转过来正视访客时的回溯起点（供重复逗猫无缝续看） */
+export const CAT_LOOK_HOLD_SEC = LOOK[1][0] + SWAP_SEC.turn + 0.02;
 
 const ease = (x: number) => {
   const v = Math.min(1, Math.max(0, x));
-  return v * v * (3 - 2 * v);
+  return v * v * v * (v * (v * 6 - 15) + 10);
 };
 /** 0 → 1 → 0：用 rise 秒起、fall 秒落 */
 const hold = (u: number, total: number, rise: number, fall: number) => Math.min(ease(u / rise), ease((total - u) / fall));
-/** 耳朵快速弹两下 */
-const flick = (u: number) => (u < 0 || u > DURATION.earL ? 0 : 12 * Math.abs(Math.sin((u / DURATION.earL) * Math.PI * 2)) * (1 - u / DURATION.earL * 0.45));
+/** 耳朵轻柔一抖，无尖锐折返 */
+const flick = (u: number) => (u < 0 || u > DURATION.earL ? 0 : 7 * Math.sin((u / DURATION.earL) * Math.PI) ** 2);
 
 export function sampleCatPose(tSec: number, night = false, touch: CatTouch | null = null): CatPose {
   const t = Math.max(0, tSec);
@@ -148,21 +150,21 @@ export function sampleCatPose(tSec: number, night = false, touch: CatTouch | nul
     else if (kind === 'earR') earRDeg = flick(u);
     else {
       busy = true;
-      if (kind === 'tail') tailBend = 38 * Math.sin((u / 3) * Math.PI * 4) * Math.sin((u / 3) * Math.PI);
+      if (kind === 'tail') tailBend = 18 * Math.sin((u / DURATION.tail) * Math.PI * 2) * Math.sin((u / DURATION.tail) * Math.PI) ** 1.4;
       // 被人逗的时候，自己安排的抬头和回头让位
-      else if (looking && start > touch.at - 4 && start < touch.at + 3.5) continue;
-      else if (kind === 'up') headDeg = 9 * hold(u, DURATION.up, 0.7, 0.6);
+      else if (looking && start > touch.at - 4 && start < touch.at + 3.8) continue;
+      else if (kind === 'up') headDeg = 8.2 * hold(u, DURATION.up, 1.15, 1.05);
       else lookAge = u;
     }
   }
   if (touch && touchAge >= 0) {
     if (touch.kind === 'up' && touchAge < DURATION.up) {
-      headDeg = Math.max(headDeg, 9 * hold(touchAge, DURATION.up, 0.32, 0.6));
+      headDeg = Math.max(headDeg, 8.4 * hold(touchAge, DURATION.up, 0.42, 0.85));
       busy = true;
     } else if (looking && touchAge < DURATION.back) {
       lookAge = touchAge;
       busy = true;
-      if (touch.kind === 'tap') tailBend -= 30 * hold(touchAge, 1.8, 0.35, 0.9);
+      if (touch.kind === 'tap') tailBend -= 18 * hold(touchAge, 2.2, 0.5, 1.1);
     }
   }
 
@@ -177,13 +179,13 @@ export function sampleCatPose(tSec: number, night = false, touch: CatTouch | nul
       const blinking = face === 'blink' || prevHead === 'blink';
       mix = Math.min(1, (lookAge - at) / (blinking ? SWAP_SEC.blink : SWAP_SEC.turn));
     }
-    headDeg += 2.4 * hold(lookAge, LOOK[LOOK.length - 1][0], 0.4, 0.5);
+    headDeg += 1.6 * hold(lookAge, LOOK[LOOK.length - 1][0], 0.65, 0.75);
   }
 
   return {
-    breath: (1 - Math.cos((2 * Math.PI * t) / 3.8)) / 2,
+    breath: (1 - Math.cos((2 * Math.PI * t) / 4.8)) / 2,
     tailBend,
-    tailTip: 15 * Math.sin((2 * Math.PI * t) / 3.1) + 5 * Math.sin((2 * Math.PI * t) / 1.9),
+    tailTip: 6.5 * Math.sin((2 * Math.PI * t) / 5.2) + 2.5 * Math.sin((2 * Math.PI * t) / 3.3),
     headDeg, earLDeg, earRDeg, head, prevHead, mix, busy,
   };
 }

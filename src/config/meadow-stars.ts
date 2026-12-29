@@ -174,7 +174,7 @@ export function sprinkle(stars: readonly SkyStar[], tints: readonly (readonly nu
     if (!project(star.at, f, at, Math.max(0, -top))) continue;
     const x = at.x / 1344 * w - 0.5, y = (at.y - top) / skyH * h - 0.5, x0 = Math.floor(x), y0 = Math.floor(y);
     if (x0 < 0 || y0 < 0 || x0 >= w - 1 || y0 >= h - 1) continue;
-    const power = 190 * 10 ** (-0.26 * (star.mag - 5.5)) * Math.min(1, 0.2 + at.sinAlt * 2) * shade(at.x, at.y);
+    const power = 225 * 10 ** (-0.26 * (star.mag - 5.5)) * Math.min(1, 0.2 + at.sinAlt * 2) * shade(at.x, at.y);
     const u = x - x0, t = y - y0;
     for (const [dx, dy, part] of [[0, 0, (1 - u) * (1 - t)], [1, 0, u * (1 - t)], [0, 1, (1 - u) * t], [1, 1, u * t]]) {
       const p = ((y0 + dy) * w + x0 + dx) * 4;

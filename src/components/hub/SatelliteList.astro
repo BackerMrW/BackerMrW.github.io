@@ -105,6 +105,28 @@ const satellites = standaloneSatellites();
     color: var(--accent);
     white-space: nowrap;
   }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-card {
+    background: rgba(20, 30, 48, 0.86);
+    border-color: rgba(246, 242, 234, 0.16);
+    box-shadow: 0 8px 24px rgba(6, 10, 20, 0.28);
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-card:hover {
+    border-color: #ffe4ad;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-card:focus-visible {
+    outline: 2px solid #ffe8a6;
+    outline-offset: 4px;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-meta,
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-cta {
+    color: #ffe4ad;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-info strong {
+    color: #f6f2ea;
+  }
+  :global(.hub-page:has(.meadow-hero[data-sky-tone='night'])) .sat-desc {
+    color: #c4c0b8;
+  }
   @media (max-width: 520px) {
     .sat-card {
       flex-wrap: wrap;

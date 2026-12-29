@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  SKY_KEYFRAMES, HUB_NAV_PALETTE, COTTAGE_WINDOWS,
+  SKY_KEYFRAMES, HUB_NAV_PALETTE, HUB_FOOTER_PALETTE, COTTAGE_WINDOWS,
   sampleSkyAtmosphere, resolveTitleTone, isDaylightPosterWindow, parseDebugSkyMinutes,
   contrastRatio, compositeOver, hexToRgb, relativeLuminance, skyColorAt, paintSky, sunPosition,
   TITLE_REGION, SKY_OUTLINE, skyClipPath, resolvePlace, resolveSkyClock, isRoofTime, solarTimes, toSceneMinutes, debugSkyClock, SCENE_DAY,
@@ -119,7 +119,7 @@ test('sky closes at midnight, never jumps, and keeps moving between keyframes', 
   assert.ok(times.every((t, i) => !i || t > times[i - 1]));
   assert.deepEqual(sampleSkyAtmosphere(-0.25), sampleSkyAtmosphere(1439.75));
   assert.deepEqual(sampleSkyAtmosphere(0), sampleSkyAtmosphere(1440));
-  const colors = (a) => [...a.skyStops, a.groundMultiply, a.heroFadeMid, a.cloudTop, a.cloudBase].map(hexToRgb);
+  const colors = (a) => [...a.skyStops, a.groundMultiply, a.heroFadeMid, a.pageBg, a.cloudTop, a.cloudBase].map(hexToRgb);
   let previous = colors(sampleSkyAtmosphere(1439));
   for (let m = 0; m < 1440; m++) {
     const current = colors(sampleSkyAtmosphere(m));
@@ -154,10 +154,11 @@ test('sunset light comes from the sun side and the sun sets behind the hills', (
   assert.ok(out.every((v, i) => i % 4 !== 3 || v === 255));
 });
 
-test('title and nav stay readable on sky and clouds at every minute', (t) => {
+test('title, nav, footer and footer button stay readable at every minute', (t) => {
   assert.equal(contrastRatio(hexToRgb('#000000'), hexToRgb('#ffffff')), 21);
   assert.equal(relativeLuminance(hexToRgb('#ffffff')), 1);
   let title = 21, nav = 21, prev, flips = 0;
+  let footer = 21, button = 21;
   for (let m = 0; m < 1440; m++) {
     const tracked = sampleSkyAtmosphere(m, prev);
     assert.equal(tracked.titleTone, resolveTitleTone(tracked.titleBgLuminance, prev));
@@ -176,10 +177,15 @@ test('title and nav stay readable on sky and clouds at every minute', (t) => {
         nav = Math.min(nav, contrastRatio(palette.ink, compositeOver(palette.bg, palette.bgAlpha, bg)));
       }
       assert.ok(title >= 4.5 && nav >= 4.5, `minute ${m}: title ${title}, nav ${nav}`);
+      const p = HUB_FOOTER_PALETTE[a.titleTone];
+      const footerBg = compositeOver(p.bg, p.bgAlpha, hexToRgb(a.pageBg));
+      footer = Math.min(footer, contrastRatio(p.ink, footerBg));
+      button = Math.min(button, contrastRatio(p.btnInk, compositeOver(p.btnBg, p.btnBgAlpha, footerBg)));
+      assert.ok(footer >= 4.5 && button >= 4.5, `minute ${m}: footer ${footer}, button ${button}`);
     }
   }
   assert.equal(flips, 2, '一天只在清晨和黄昏各换一次字色');
-  t.diagnostic(`Minimum contrast: title ${title}, nav ${nav}`);
+  t.diagnostic(`Minimum contrast: title ${title}, nav ${nav}, footer ${footer}, button ${button}`);
 });
 
 test('tone retains its state at both hysteresis boundaries', () => {
@@ -202,6 +208,7 @@ test('poster window is inclusive and all night layers are disabled throughout', 
     assert.equal(a.titleTone, 'day');
     for (const key of ['groundMultiply', 'cloudTop', 'cloudBase']) assert.equal(a[key], '#ffffff');
     assert.equal(a.heroFadeMid, '#f6f2ea');
+    assert.equal(a.pageBg, '#f6f2ea');
     for (const key of ['starAlpha', 'windowGlow', 'catRimGlow', 'cottageWarmLift', 'nightFactor', 'groundGlow']) {
       assert.equal(a[key], 0);
     }

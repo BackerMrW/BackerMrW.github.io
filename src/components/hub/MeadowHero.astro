@@ -114,6 +114,7 @@ const layerUrls: MeadowLayerUrls = {
     --hero-fade-mid: #f6f2ea;
     --hero-fade-start: 84%;
     --hero-fade-mid-stop: 96%;
+    --hero-mask-start: 94%;
     --sky-veil: none;
     --fx: var(--fx-wide);
     --fy: var(--fy-base);
@@ -178,10 +179,10 @@ const layerUrls: MeadowLayerUrls = {
   #meadow-canvas.is-ready {
     opacity: 1;
   }
-  /* 底部先降到纸色，再整体淡出，露出正文背景，不留接缝 */
+  /* 底部先降到过渡色，再整体淡出，露出正文背景，不留接缝 */
   .meadow-stage {
-    -webkit-mask-image: linear-gradient(180deg, #000 94%, transparent 100%);
-    mask-image: linear-gradient(180deg, #000 94%, transparent 100%);
+    -webkit-mask-image: linear-gradient(180deg, #000 var(--hero-mask-start), transparent 100%);
+    mask-image: linear-gradient(180deg, #000 var(--hero-mask-start), transparent 100%);
   }
   .meadow-stage::after {
     content: '';
@@ -190,9 +191,11 @@ const layerUrls: MeadowLayerUrls = {
     pointer-events: none;
     background: linear-gradient(
       180deg,
-      rgba(246, 242, 234, 0) var(--hero-fade-start),
+      transparent var(--hero-fade-start),
+      color-mix(in srgb, var(--hero-fade-mid) 22%, transparent) calc(var(--hero-fade-start) + (var(--hero-fade-mid-stop) - var(--hero-fade-start)) * 0.35),
+      color-mix(in srgb, var(--hero-fade-mid) 68%, transparent) calc(var(--hero-fade-start) + (var(--hero-fade-mid-stop) - var(--hero-fade-start)) * 0.72),
       var(--hero-fade-mid) var(--hero-fade-mid-stop),
-      var(--bg) 100%
+      var(--hub-bg, var(--bg)) 100%
     );
   }
   /* 点击区与画面用同一套 cover 几何：外框随首屏裁切，链接再按山脊和屋顶剪出天空 */

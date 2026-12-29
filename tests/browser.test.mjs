@@ -630,7 +630,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.goto(base + '/?skyTime=12:30');
     await readyToFly(page);
     await page.mouse.click(700, 200);
-    await page.waitForFunction(() => (window.moves ??= document.getAnimations().filter((a) => a.effect.target?.matches('.flight-layer'))).some((a) => a.playState === 'finished'));
+    await page.waitForFunction(() => (window.moves?.length ? window.moves : (window.moves = document.getAnimations().filter((a) => a.effect.target?.matches('.flight-layer')))).some((a) => a.playState === 'finished'));
     release();
     await page.waitForURL('**/astro/');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('opacity')), '1');

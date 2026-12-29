@@ -321,13 +321,15 @@ export function initMeadow(): MeadowScene | undefined {
 
   let domKey = '';
   let onRoof = false;
+  const page = hero.closest<HTMLElement>('.hub-page');
   const applyHeroAtmosphereDom = (atmo: SkyAtmosphere, clock: SkyClock) => {
     lastTone = atmo.titleTone;
     // 开场天色快进时，小猫已经在此刻该在的地方
     onRoof = isRoofTime((arrivalLeft ? currentClock(true) : clock).sceneMinutes);
     const cat = onRoof ? 'roof' : 'lawn';
     if (hero.dataset.cat !== cat) hero.dataset.cat = cat;
-    const key = [atmo.titleTone, atmo.phase, atmo.heroFadeMid, atmo.heroFadeStartPct, atmo.scrimAlpha, atmo.skyStops].join();
+    const nightStr = atmo.nightFactor.toFixed(3);
+    const key = [atmo.titleTone, atmo.phase, atmo.heroFadeMid, atmo.heroFadeStartPct, atmo.heroMaskStartPct, atmo.pageBg, nightStr, atmo.scrimAlpha, atmo.skyStops].join();
     if (key === domKey) return;
     domKey = key;
     // 分层素材到齐之前，先给白天底图罩上此刻的天色，夜里打开不会闪一下白天
@@ -341,6 +343,9 @@ export function initMeadow(): MeadowScene | undefined {
     hero.style.setProperty('--hero-fade-mid', atmo.heroFadeMid);
     hero.style.setProperty('--hero-fade-start', `${atmo.heroFadeStartPct}%`);
     hero.style.setProperty('--hero-fade-mid-stop', `${atmo.heroFadeMidPct}%`);
+    hero.style.setProperty('--hero-mask-start', `${atmo.heroMaskStartPct}%`);
+    page?.style.setProperty('--hub-bg', atmo.pageBg);
+    page?.style.setProperty('--hub-night', nightStr);
   };
 
   const teardown = () => {
@@ -403,7 +408,7 @@ export function initMeadow(): MeadowScene | undefined {
     skyBuf ??= buffer(SKY_W, SKY_H);
     if (!skyBuf) return;
     const [c, g] = skyBuf;
-    const strength = moon ? 0.34 * moon.lit * moon.halo : 0;
+    const strength = moon ? 0.22 * moon.lit * moon.halo : 0;
     const key = [atmo.minutesOfDay.toFixed(1), strength.toFixed(3), moon?.x.toFixed()].join();
     if (key !== skyKey) {
       skyKey = key;
