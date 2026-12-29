@@ -41,9 +41,6 @@ export interface SkyAtmosphere {
   readonly nightFactor: number;
   readonly heroFadeMid: string;
   readonly pageBg: string;
-  readonly heroMaskStartPct: number;
-  readonly heroFadeStartPct: number;
-  readonly heroFadeMidPct: number;
   /** 标题区天空相对亮度 [0, 1] */
   readonly titleBgLuminance: number;
   /** 经滞后回差判定后的明暗主题态 */
@@ -161,15 +158,23 @@ export const HUB_NAV_PALETTE = {
   night: { bg: hexToRgb('#121c2e'), bgAlpha: 0.72, ink: hexToRgb('#f6f2ea') },
 } as const;
 
-export const HUB_FOOTER_PALETTE = {
-  day: {
-    bg: hexToRgb('#f6f2ea'), bgAlpha: 0.86, ink: hexToRgb('#5a544b'),
-    btnBg: hexToRgb('#fbf8f2'), btnBgAlpha: 0.90, btnInk: hexToRgb('#272420'),
-  },
-  night: {
-    bg: hexToRgb('#121b2d'), bgAlpha: 0.86, ink: hexToRgb('#d4d0c8'),
-    btnBg: hexToRgb('#18243a'), btnBgAlpha: 0.90, btnInk: hexToRgb('#f6f2ea'),
-  },
+/** 白天草地色：底图最后一行的平均色 */
+export const HUB_GROUND_DAY = '#617245';
+const grass = hexToRgb(HUB_GROUND_DAY);
+
+export function groundColor(atmo: Pick<SkyAtmosphere, 'groundMultiply'>): string {
+  const { r, g, b } = hexToRgb(atmo.groundMultiply);
+  return rgbToHex({
+    r: Math.round(grass.r * r / 255),
+    g: Math.round(grass.g * g / 255),
+    b: Math.round(grass.b * b / 255),
+  });
+}
+
+/** 右下角控件，日夜同色 */
+export const SCENE_CONTROL_PALETTE = {
+  bg: hexToRgb('#141a16'), bgAlpha: 0.66,
+  ink: hexToRgb('#f6f2ea'), accent: hexToRgb('#ffe8a6'),
 } as const;
 
 export const COTTAGE_WINDOWS: readonly CottageWindow[] = [
@@ -385,8 +390,7 @@ export function sampleSkyAtmosphere(
     starAlpha, cloudTop: hex(6), cloudBase: hex(7), cloudAlpha,
     groundMultiply: hex(8), groundGlow,
     cottageWarmLift: nightFactor, windowGlow, catRimGlow: windowGlow * nightFactor, nightFactor,
-    heroFadeMid: hex(9), pageBg: hex(10), heroMaskStartPct: 94 + 3 * nightFactor,
-    heroFadeStartPct: 84 + 5 * nightFactor, heroFadeMidPct: 96,
+    heroFadeMid: hex(9), pageBg: hex(10),
   };
   const { x0, x1, y0, y1 } = text;
   const light = { atmo: base as unknown as SkyAtmosphere };

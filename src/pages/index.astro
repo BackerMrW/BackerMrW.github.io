@@ -4,23 +4,26 @@ import HubNav from '../components/hub/HubNav.astro';
 import MeadowHero from '../components/hub/MeadowHero.astro';
 import TopicGrid from '../components/hub/TopicGrid.astro';
 import SatelliteList from '../components/hub/SatelliteList.astro';
-import HubFooter from '../components/hub/HubFooter.astro';
+import { cardThemes, standaloneSatellites } from '../config/themes';
+
+const hasMore = cardThemes().length > 0 || standaloneSatellites().length > 0;
 ---
 
 <Base theme="hearth">
   {/* 「活动星系核示意」的返回链接仍指向 /#research，这一节已经搬到天文页 */}
   <script is:inline slot="head">if (location.hash === '#research') location.replace('/astro/#research');</script>
   <a class="skip" href="#main">跳到正文</a>
-  <div class="hub-page" data-hub="true">
+  <div class="hub-page" data-hub="true" data-has-more={hasMore ? 'true' : 'false'}>
     <HubNav />
     <main id="main" class="hub-main" tabindex="-1">
       <MeadowHero />
-      <div class="wrap hub-more">
-        <TopicGrid />
-        <SatelliteList />
-      </div>
+      {hasMore && (
+        <div class="wrap hub-more">
+          <TopicGrid />
+          <SatelliteList />
+        </div>
+      )}
     </main>
-    <HubFooter />
   </div>
   <script>
     import '../scripts/meadow';
@@ -28,6 +31,12 @@ import HubFooter from '../components/hub/HubFooter.astro';
 </Base>
 
 <style>
+  :global(html:has(.hub-page[data-has-more='false'])) {
+    background-color: var(--hub-ground, #617245);
+  }
+  :global(html:has(.hub-page[data-has-more='true'])) {
+    background-color: var(--hub-bg, var(--bg));
+  }
   .skip {
     position: fixed;
     top: 12px;
@@ -47,10 +56,15 @@ import HubFooter from '../components/hub/HubFooter.astro';
     min-height: 100svh;
     display: flex;
     flex-direction: column;
+  }
+  .hub-page[data-has-more='false'] {
+    background-color: var(--hub-ground, #617245);
+  }
+  .hub-page[data-has-more='true'] {
     background-color: var(--hub-bg, var(--bg));
   }
-  /* 白昼暖纸光晕：随夜深平滑淡出，夜晚沉入纯净深靛 */
-  .hub-page::after {
+  /* 白昼暖纸光晕：仅在有下方卡片区时启用，随夜深平滑淡出 */
+  .hub-page[data-has-more='true']::after {
     content: '';
     position: fixed;
     inset: 0;
@@ -62,8 +76,8 @@ import HubFooter from '../components/hub/HubFooter.astro';
       radial-gradient(ellipse 75% 40% at 86% 68%, rgba(136, 178, 134, 0.16), transparent 68%),
       linear-gradient(180deg, #f3efe4 0%, #f6f2ea 64%, #f6f2ea 100%);
   }
-  /* 极轻和纸肌理，零外部请求，夜晚同步淡出 */
-  .hub-page::before {
+  /* 极轻和纸肌理，零外部请求，仅在有卡片区时启用 */
+  .hub-page[data-has-more='true']::before {
     content: '';
     position: fixed;
     inset: 0;
@@ -73,7 +87,6 @@ import HubFooter from '../components/hub/HubFooter.astro';
     mix-blend-mode: multiply;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.12'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.16'/%3E%3C/svg%3E");
   }
-  /* 首屏撑满整屏，页脚紧跟在下面；有别的主题时卡片接在首屏之后 */
   .hub-main {
     position: relative;
     z-index: 2;

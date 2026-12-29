@@ -1,5 +1,5 @@
 // 首页小猫的绘制与互动。和分层素材一起按需加载，不占首包
-import { CAT_ATLAS as A, CAT_HIT, CAT_LOOK_HOLD_SEC, CAT_ROOF_HIT, CAT_ROOF, sampleCatPose, type CatHead, type CatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
+import { CAT_ATLAS as A, CAT_HIT, CAT_ROOF_HIT, CAT_ROOF, CAT_TOUCH_SEC, sampleCatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
 
 type Ctx = CanvasRenderingContext2D;
 type Part = (typeof A)['body'];
@@ -35,7 +35,6 @@ export function createCat(atlas: CanvasImageSource) {
   const mask = layer();
   let now = 0;
   let lastT: number | null = null;
-  let night: boolean | null = null;
   let touch: CatTouch | null = null;
   let hoverReady = 0;
   let roof = false;
@@ -53,19 +52,15 @@ export function createCat(atlas: CanvasImageSource) {
     g.restore();
   };
 
-  const drawTail = (g: Ctx, pose: CatPose) => {
+  /** 沿静止自然弧线绘出尾巴，不随时间摆动 */
+  const drawTail = (g: Ctx) => {
     const [sx, sy, sw, sh] = A.tail.src;
     const step = A.tail.length / SEGMENTS;
-    const lap = 7; // 相邻段互相压住，弯到最大也不开缝
+    const lap = 7;
+    const angles = roof ? CAT_ROOF.angles : A.tail.angles;
     let { x, y } = A.tail.root as { x: number; y: number };
-    const angle = (i: number) => {
-      const s = i / SEGMENTS;
-      // 从尾根到尾尖带行波延迟，像真猫慵懒摆尾而不是整条硬弯
-      const wave = Math.sin(now * 1.15 - s * 1.9) * 3.2 * s;
-      return (roof ? CAT_ROOF.angles : A.tail.angles)[i] + pose.tailBend * (roof ? 0.45 : 1) * s ** 1.15 + (pose.tailTip + wave) * s ** 2;
-    };
     for (let i = 0; i < SEGMENTS; i++) {
-      const a = ((angle(i) + angle(i + 1)) / 2) * RAD;
+      const a = ((angles[i] + angles[i + 1]) / 2) * RAD;
       const from = i ? i * step - lap : 0;
       const to = Math.min(A.tail.length, (i + 1) * step + lap);
       g.save();
@@ -77,19 +72,6 @@ export function createCat(atlas: CanvasImageSource) {
       x += Math.cos(a) * step;
       y += Math.sin(a) * step;
     }
-  };
-
-  const drawHead = (g: Ctx, face: CatHead, pose: CatPose, alpha: number) => {
-    if (alpha <= 0) return;
-    g.globalAlpha = alpha;
-    turn(g, A.neck, pose.headDeg, () => {
-      if (face === 'front') {
-        turn(g, A.earLRoot, -pose.earLDeg, () => part(g, A.earL));
-        turn(g, A.earRRoot, pose.earRDeg, () => part(g, A.earR));
-      }
-      part(g, A.heads[face]);
-    });
-    g.globalAlpha = 1;
   };
 
   /** 乘上环境光再按原透明度裁回，边缘不会溢色 */
@@ -116,13 +98,10 @@ export function createCat(atlas: CanvasImageSource) {
     draw(ctx: Ctx, t: number, light: CatLight, onRoof: boolean, grass: (g: Ctx) => void) {
       if (!main) return;
       const [c, g] = main;
-      // 夜里慢下来；动作表只在两个动作之间切换，不会半路跳变
       const step = lastT === null ? 0 : Math.min(0.05, Math.max(0, t - lastT));
       now += step * (1 - 0.25 * light.nightFactor);
       lastT = t;
-      const dark = light.nightFactor > 0.5;
-      if (night === null || (night !== dark && !sampleCatPose(now, night, touch).busy && !sampleCatPose(now, dark, touch).busy)) night = dark;
-      const pose = sampleCatPose(now, night, touch);
+      const pose = sampleCatPose(now, touch);
       if (!settled) {
         settled = true;
         roof = onRoof;
@@ -161,17 +140,14 @@ export function createCat(atlas: CanvasImageSource) {
       const blit = () => ctx.drawImage(c, x + BOX.x * size, y + BOX.y * size, BOX.w * size, BOX.h * size);
 
       scene();
-      // 柔和的静息呼吸，避免头部橡皮式上下拉扯；抬头/回头时脊背顺势微倾，摆脱“身子定住只转头”的僵硬感
+      // 整只猫共享同一个脚底锚点缓慢呼吸，头身不分离、不转头
       g.scale(A.scale * (1 - 0.003 * pose.breath), A.scale * (1 + 0.009 * pose.breath));
       g.translate(-A.foot.x, -A.foot.y);
-      drawTail(g, pose);
-      const bodyLean = pose.headDeg * 0.18;
-      turn(g, A.foot, bodyLean, () => {
-        part(g, A.body);
-        const headPose = { ...pose, headDeg: pose.headDeg - bodyLean };
-        if (pose.mix < 1) drawHead(g, pose.prevHead, headPose, 1 - pose.mix * pose.mix);
-        drawHead(g, pose.head, headPose, Math.min(1, pose.mix * 1.45));
-      });
+      drawTail(g);
+      part(g, A.body);
+      turn(g, A.earLRoot, -pose.earLDeg, () => part(g, A.earL));
+      turn(g, A.earRRoot, pose.earRDeg, () => part(g, A.earR));
+      part(g, A.heads.front);
       // 屋顶上没有窗光，毛色再沉一点；两种光先乘好再上色，分两次会把毛边染亮
       tint(roof ? shaded(light.groundMultiply, '#c4cade') : light.groundMultiply, 0.95);
       if (light.catRimGlow > 0.01 && !roof) {
@@ -233,15 +209,10 @@ export function createCat(atlas: CanvasImageSource) {
     },
 
     touch(kind: CatTouchKind) {
+      if (touch && now - touch.at < CAT_TOUCH_SEC) return;
       if (kind === 'hover' && now < hoverReady) return;
-      const face = sampleCatPose(now, night ?? false, touch).head;
-      if (kind === 'up') {
-        if (face === 'front') touch = { at: now, kind };
-        return;
-      }
+      touch = { at: now, kind };
       hoverReady = now + HOVER_COOLDOWN;
-      // 已经转过来时接着看，不从头再转一遍
-      touch = { at: face === 'front' ? now : now - CAT_LOOK_HOLD_SEC, kind };
     },
   };
 }

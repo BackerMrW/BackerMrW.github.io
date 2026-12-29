@@ -1,0 +1,100 @@
+---
+import { HUB_HERO } from '../../config/themes';
+---
+
+<div class="scene-controls">
+  <span class="note">{HUB_HERO.footerNote}</span>
+  <button
+    type="button"
+    id="breeze-toggle"
+    data-label-pause={HUB_HERO.toggleLabel.pause}
+    data-label-resume={HUB_HERO.toggleLabel.resume}
+    hidden
+  >
+    {HUB_HERO.toggleLabel.pause}
+  </button>
+</div>
+
+<style>
+  .scene-controls {
+    position: absolute;
+    z-index: 4;
+    right: clamp(16px, 4vw, 32px);
+    bottom: clamp(16px, 2.2vw, 24px);
+    display: inline-flex;
+    align-items: center;
+    height: 44px;
+    isolation: isolate;
+    white-space: nowrap;
+    font-size: 13px;
+    line-height: 1;
+    color: #f6f2ea;
+    transition: opacity 0.2s ease;
+  }
+  .scene-controls::before {
+    content: '';
+    position: absolute;
+    inset: 5px 0;
+    z-index: -1;
+    border-radius: 999px;
+    background: rgba(20, 26, 22, 0.66);
+    border: 1px solid rgba(246, 242, 234, 0.16);
+    pointer-events: none;
+  }
+  :global(.hub-page[data-has-more='true']) .scene-controls {
+    bottom: calc(var(--hero-band) + 16px);
+  }
+  :global(.is-looking-up) .scene-controls {
+    opacity: 0;
+  }
+  .note {
+    padding: 0 10px 0 16px;
+  }
+  .scene-controls:has(#breeze-toggle[hidden]) .note {
+    padding-right: 16px;
+  }
+  button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    height: 44px;
+    padding: 0 16px 0 14px;
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.15s ease;
+  }
+  #breeze-toggle[hidden] {
+    display: none;
+  }
+  #breeze-toggle::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: currentColor;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  button:hover {
+    color: #ffe8a6;
+  }
+  button:focus-visible {
+    outline: 2px solid #ffe8a6;
+    outline-offset: -7px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scene-controls,
+    button {
+      transition: none;
+    }
+  }
+</style>
