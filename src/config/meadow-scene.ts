@@ -239,7 +239,7 @@ export const FLORA_SPRITES: readonly FloraSpriteDef[] = [
 }));
 
 export const MEADOW_ASSET_BUDGETS: Readonly<Record<
-  'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'clouds' | 'floraAtlas' | 'catRig',
+  'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'clouds' | 'floraAtlas' | 'catSummer',
   AssetBudgetRule
 >> = {
   posterDesktop: { filename: 'meadow-hero.webp', ...MEADOW_REF, maxBytes: 160 * 1024, alpha: false },
@@ -248,17 +248,18 @@ export const MEADOW_ASSET_BUDGETS: Readonly<Record<
   midgroundMobile: { filename: 'midground-mobile.webp', width: 780, height: 439, maxBytes: 120 * 1024, alpha: true },
   clouds: { filename: 'clouds.webp', width: 1024, height: 256, maxBytes: 56 * 1024, alpha: true },
   floraAtlas: { filename: 'flora-atlas.webp', width: 512, height: 256, maxBytes: 35 * 1024, alpha: true },
-  catRig: { filename: 'cat-rig.webp', width: 512, height: 288, maxBytes: 48 * 1024, alpha: true },
+  catSummer: { filename: 'cat-summer-sheet.webp', width: 864, height: 864, maxBytes: 112 * 1024, alpha: true },
 };
 
 export const WINTER_ASSET_BUDGETS: Readonly<Record<
-  'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'cat', AssetBudgetRule
+  'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'cat' | 'catWinter', AssetBudgetRule
 >> = {
   posterDesktop: { filename: 'winter-hero.webp', ...MEADOW_REF, maxBytes: 110 * 1024, alpha: false },
   posterMobile: { filename: 'winter-hero-780.webp', width: 780, height: 439, maxBytes: 45 * 1024, alpha: false },
   midgroundDesktop: { filename: 'winter-midground-desktop.webp', ...MEADOW_REF, maxBytes: 120 * 1024, alpha: true },
   midgroundMobile: { filename: 'winter-midground-mobile.webp', width: 780, height: 439, maxBytes: 60 * 1024, alpha: true },
   cat: { filename: 'winter-cat.webp', width: 256, height: 256, maxBytes: 28 * 1024, alpha: true },
+  catWinter: { filename: 'cat-winter-sheet.webp', width: 1120, height: 544, maxBytes: 120 * 1024, alpha: true },
 };
 
 export function getViewportTier(viewportWidth: number): ViewportTier {

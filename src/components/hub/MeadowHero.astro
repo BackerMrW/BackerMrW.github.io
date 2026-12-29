@@ -6,11 +6,12 @@ import milkyWay from '../../assets/hub/milky-way.webp';
 import midgroundMobile from '../../assets/hub/midground-mobile.webp';
 import cloudsAtlas from '../../assets/hub/clouds.webp';
 import floraAtlas from '../../assets/hub/flora-atlas.webp';
-import catRig from '../../assets/hub/cat-rig.webp';
+import catSummerSheet from '../../assets/hub/cat-summer-sheet.webp';
 import winterHero from '../../assets/hub/winter-hero.webp';
 import winterMidgroundDesktop from '../../assets/hub/winter-midground-desktop.webp';
 import winterMidgroundMobile from '../../assets/hub/winter-midground-mobile.webp';
 import winterCat from '../../assets/hub/winter-cat.webp';
+import catWinterSheet from '../../assets/hub/cat-winter-sheet.webp';
 import { HUB_HERO, skyTheme } from '../../config/themes';
 import {
   MEADOW_FOCAL,
@@ -39,7 +40,7 @@ const winterPoster = await getImage({ src: winterHero, widths: [780, 1344], form
 const winterLayerUrls: WinterLayerUrls = {
   midgroundDesktop: winterMidgroundDesktop.src,
   midgroundMobile: winterMidgroundMobile.src,
-  cat: winterCat.src,
+  cat: catWinterSheet.src,
 };
 
 const pct = (v: number) => `${v * 100}`;
@@ -59,7 +60,7 @@ const layerUrls: MeadowLayerUrls = {
   milkyWay: milkyWay.src,
   clouds: cloudsAtlas.src,
   floraAtlas: floraAtlas.src,
-  catRig: catRig.src,
+  catRig: catSummerSheet.src,
 };
 ---
 
@@ -244,10 +245,10 @@ const layerUrls: MeadowLayerUrls = {
     background-size: 100% calc(256 / 56 * 100%);
   }
   .winter-cat::after {
-    left: calc((100cqw - var(--w)) * var(--fx) / 100 + var(--w) * 789 / 1344);
-    top: calc((100cqh - var(--w) * 9 / 16) * var(--fy) / 100 + var(--w) * 513 / 1344);
-    width: calc(var(--w) * 66 / 1344);
-    height: calc(var(--w) * 51 / 1344);
+    left: calc((100cqw - var(--w)) * var(--fx) / 100 + var(--w) * 790.26 / 1344);
+    top: calc((100cqh - var(--w) * 9 / 16) * var(--fy) / 100 + var(--w) * 506.52 / 1344);
+    width: calc(var(--w) * 62.61 / 1344);
+    height: calc(var(--w) * 55.65 / 1344);
     background-position: 0 0;
     background-size: calc(256 / 144 * 100%) calc(256 / 128 * 100%);
   }

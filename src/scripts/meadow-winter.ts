@@ -1,26 +1,36 @@
-// 冬季按需模块：飘雪、冬天小猫（白天雪坡毛垫母鸡蹲，夜晚屋脊坐直观星）与雪地暖窗反光。
-// 仅用 import type，顶层不碰 DOM，支持 Node 直接单测且不拆动首包。
+// 冬季按需模块：飘雪、冬天小猫整猫帧动画（白天雪坡毛垫母鸡蹲，夜晚屋脊坐直观星）与雪地暖窗反光。
+// 顶层不碰 DOM，运行时仅引入 cat-clips.ts 与 cat-winter.ts，支持 Node 直接单测且不拆动首包。
+import {
+  catBlit,
+  createCatState,
+  requestCatZone,
+  sampleCatFrame,
+  setCatCalm,
+  settleCatZone,
+  stepCatState,
+  triggerCatTouch,
+  type CatState,
+  type CatZone,
+} from '../config/cat-clips.ts';
+import {
+  hitWinterCat,
+  sampleSnowCrumbs,
+  trackSnowCrumbs,
+  WINTER_CAT_MOVES,
+  WINTER_CAT_SHEET,
+  WINTER_MAT,
+  type SnowCrumbBurst,
+} from '../config/cat-winter.ts';
 import type { CatLight, MeadowCat } from './meadow-cat';
 import type { Rect, ViewportTier } from '../config/meadow-scene';
 
-/** winter-cat.webp (256×256) 内互不重叠的三个区域 */
+/** 静态首屏图 winter-cat.webp (256×256) 内互不重叠的两个区域 */
 export const WINTER_CAT_ATLAS: {
   readonly cat: Rect;
-  readonly roof: Rect;
   readonly mat: Rect;
 } = {
   cat: { x: 0, y: 0, w: 144, h: 128 },
-  roof: { x: 148, y: 0, w: 108, h: 184 },
   mat: { x: 0, y: 196, w: 256, h: 56 },
-};
-
-/** 冬猫在 1344×756 参考坐标中的落点与缩放 */
-export const WINTER_CAT_PLACE: Readonly<Record<
-  'lawn' | 'roof',
-  { readonly x: number; readonly y: number; readonly size: number; readonly tiltDeg: number }
->> = {
-  lawn: { x: 822, y: 560, size: 1, tiltDeg: 0 },
-  roof: { x: 1008, y: 334, size: 0.72, tiltDeg: 0 },
 };
 
 export interface Snowflake {
@@ -133,13 +143,12 @@ export interface WinterScene {
 type Ctx = CanvasRenderingContext2D;
 const BOX = { x: -48, y: -88, w: 96, h: 120 };
 const RES = 3;
-const TOUCH_SEC = 0.56;
-const HOVER_COOLDOWN = 6;
 
 const shaded = (a: string, b: string) =>
   `rgb(${[1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) * parseInt(b.slice(i, i + 2), 16)) / 255)).join(' ')})`;
 
 function makeBuf(w: number, h: number): [HTMLCanvasElement, Ctx] | null {
+  if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -161,13 +170,11 @@ export function createWinter(atlas: CanvasImageSource): WinterScene {
     g.fillRect(0, 0, 16, 16);
   }
 
-  let now = 0;
+  const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let state: CatState | null = null;
   let lastT: number | null = null;
-  let touchAt = -10;
-  let hoverReady = 0;
-  let roof = false;
-  let shown = 1;
-  let settled = false;
+  let pendingSettle = false;
+  let crumbs: SnowCrumbBurst | null = null;
 
   const flakes: Record<ViewportTier, readonly Snowflake[]> = {
     desktop: createSnowflakes('desktop'),
@@ -197,32 +204,38 @@ export function createWinter(atlas: CanvasImageSource): WinterScene {
     draw(ctx: Ctx, t: number, light: CatLight, onRoof: boolean) {
       if (!main) return;
       const [c, g] = main;
-      const step = lastT === null ? 0 : Math.min(0.05, Math.max(0, t - lastT));
-      now += step * (1 - 0.25 * light.nightFactor);
-      lastT = t;
-      if (!settled) {
-        settled = true;
-        roof = onRoof;
-        shown = 1;
+      const zone: CatZone = onRoof ? 'roof' : 'lawn';
+      const calm = reduced?.matches ?? false;
+      if (!state) {
+        state = createCatState(WINTER_CAT_MOVES, { zone, calm });
+        pendingSettle = false;
       } else {
-        shown = Math.min(1, Math.max(0, shown + (roof === onRoof ? step : -step) / 0.7));
-        if (shown === 0) roof = onRoof;
+        state = setCatCalm(state, WINTER_CAT_MOVES, calm);
+        if (pendingSettle) {
+          state = settleCatZone(state, WINTER_CAT_MOVES, zone);
+          pendingSettle = false;
+        } else {
+          state = requestCatZone(state, WINTER_CAT_MOVES, zone);
+        }
+        const dtMs = lastT === null ? 0 : (t - lastT) * 1000;
+        state = stepCatState(state, WINTER_CAT_MOVES, dtMs);
       }
-      const place = roof ? WINTER_CAT_PLACE.roof : WINTER_CAT_PLACE.lawn;
-      const breath = (1 - Math.cos((2 * Math.PI * now) / 5.2)) / 2;
-      const age = now - touchAt;
-      const dip = age >= 0 && age < TOUCH_SEC ? Math.sin((age / TOUCH_SEC) * Math.PI) ** 2 : 0;
-      const sy = 1 + 0.008 * breath - 0.03 * dip;
-      const sx = 1 - 0.003 * breath + 0.015 * dip;
+      lastT = t;
+
+      const sample = sampleCatFrame(state, WINTER_CAT_MOVES);
+      const roof = sample.zone === 'roof';
+      const place = WINTER_CAT_SHEET.places[sample.zone];
+      const [x, y] = place.base;
+      const size = place.size;
 
       ctx.save();
-      ctx.globalAlpha = shown;
+      ctx.globalAlpha = sample.alpha;
 
       // 接触阴影
       ctx.save();
       ctx.globalCompositeOperation = 'multiply';
-      if (roof) ctx.transform(1, -0.17, 0, 1, place.x + 2, place.y + 1);
-      else ctx.translate(place.x, place.y + 1.5);
+      if (roof) ctx.transform(1, -0.17, 0, 1, x + 2, y + 1);
+      else ctx.translate(x, y + 1.5);
       ctx.scale(roof ? 0.56 : 1.05, 0.2);
       const sh = ctx.createRadialGradient(0, 0, 4, 0, 0, 40);
       const deep = 0.34 + 0.14 * light.nightFactor;
@@ -240,23 +253,16 @@ export function createWinter(atlas: CanvasImageSource): WinterScene {
       g.translate(-BOX.x, -BOX.y);
 
       if (!roof) {
-        // 白天：羊毛小垫 + 团坐母鸡蹲冬猫
-        const m = WINTER_CAT_ATLAS.mat;
-        g.drawImage(atlas, m.x, m.y, m.w, m.h, -39, -11, 78, 18);
-        g.save();
-        g.scale(sx, sy);
-        const k = WINTER_CAT_ATLAS.cat;
-        g.drawImage(atlas, k.x, k.y, k.w, k.h, -33, -47, 66, 51);
-        g.restore();
-      } else {
-        // 夜晚：屋脊坐直观星，不带垫子
-        g.save();
-        if (place.tiltDeg) g.rotate((place.tiltDeg * Math.PI) / 180);
-        g.scale(sx, sy);
-        const r = WINTER_CAT_ATLAS.roof;
-        g.drawImage(atlas, r.x, r.y, r.w, r.h, -20, -50, 42, 72);
-        g.restore();
+        // 白天先画毛垫（不随呼吸缩放），再画猫
+        const [msx, msy, msw, msh] = WINTER_MAT.src;
+        const [mdx, mdy, mdw, mdh] = WINTER_MAT.dest;
+        g.drawImage(atlas, msx, msy, msw, msh, mdx, mdy, mdw, mdh);
       }
+      const [sx, sy, sw, sh2, dx, dy, dw, dh] = catBlit(WINTER_CAT_SHEET, sample.zone, sample.frame);
+      g.save();
+      g.scale(1, sample.scaleY);
+      g.drawImage(atlas, sx, sy, sw, sh2, dx, dy, dw, dh);
+      g.restore();
 
       tint(roof ? shaded(light.groundMultiply, '#c4cade') : light.groundMultiply, 0.94);
       if (light.catRimGlow > 0.01 && !roof) {
@@ -270,27 +276,24 @@ export function createWinter(atlas: CanvasImageSource): WinterScene {
         g.fillRect(0, 0, BOX.w, BOX.h);
         g.restore();
       }
-      ctx.drawImage(c, place.x + BOX.x, place.y + BOX.y, BOX.w, BOX.h);
+      ctx.drawImage(c, x + BOX.x * size, y + BOX.y * size, BOX.w * size, BOX.h * size);
       ctx.restore();
+
+      crumbs = trackSnowCrumbs(crumbs, state, t);
     },
 
     settle() {
-      settled = false;
+      pendingSettle = true;
     },
 
     hit(x: number, y: number, least = 0) {
-      const p = roof ? WINTER_CAT_PLACE.roof : WINTER_CAT_PLACE.lawn;
-      const hw = Math.max(roof ? 22 : 34, least / 2);
-      const top = roof ? p.y - 54 : p.y - 50;
-      const bot = roof ? p.y + 24 : p.y + 10;
-      return x >= p.x - hw && x <= p.x + hw && y >= top && y <= bot;
+      if (!state) return false;
+      return hitWinterCat(state.zone, x, y, least);
     },
 
     touch(kind) {
-      if (now - touchAt < TOUCH_SEC) return;
-      if (kind === 'hover' && now < hoverReady) return;
-      touchAt = now;
-      hoverReady = now + HOVER_COOLDOWN;
+      if (!state) return;
+      state = triggerCatTouch(state, WINTER_CAT_MOVES, kind);
     },
   };
 
@@ -327,6 +330,17 @@ export function createWinter(atlas: CanvasImageSource): WinterScene {
         ctx.globalAlpha = a;
         const d = f.r * 2.2;
         ctx.drawImage(sprite, x - d / 2, y - d / 2, d, d);
+      }
+      // 甩头抖落的雪屑：直接用 arc 绘制，不复用 16×16 雪片画布以免干扰雪片计数测试
+      const list = sampleSnowCrumbs(crumbs, tSec);
+      if (list.length > 0) {
+        ctx.fillStyle = '#f4f8ff';
+        for (const p of list) {
+          ctx.globalAlpha = p.alpha;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.restore();
     },

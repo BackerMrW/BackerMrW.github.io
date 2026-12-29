@@ -38,7 +38,7 @@ async function visit(query, { js = true, ...size } = {}) {
   return { context, page, names, errors };
 }
 
-const SUMMER_ONLY = ['meadow-hero', 'midground-desktop', 'midground-mobile', 'empty-lawn', 'flora-atlas', 'cat-rig', 'meadow-cat'];
+const SUMMER_ONLY = ['meadow-hero', 'midground-desktop', 'midground-mobile', 'empty-lawn', 'flora-atlas', 'cat-summer-sheet', 'meadow-cat'];
 const SIZES = [['desktop', { width: 1280, height: 800 }], ['mobile', { width: 390, height: 844 }]];
 
 describe('首页按季节只下载自己的素材', () => {
@@ -47,7 +47,7 @@ describe('首页按季节只下载自己的素材', () => {
       const { context, page, names, errors } = await visit(`season=winter&skyTime=${time}`, size);
       const got = names();
       assert.deepEqual(got.filter((n) => SUMMER_ONLY.includes(n)), []);
-      for (const name of ['winter-hero', `winter-midground-${tier}`, 'winter-cat', 'meadow-winter', 'clouds']) assert.ok(got.includes(name), `缺少 ${name}: ${got}`);
+      for (const name of ['winter-hero', `winter-midground-${tier}`, 'winter-cat', 'cat-winter-sheet', 'meadow-winter', 'clouds']) assert.ok(got.includes(name), `缺少 ${name}: ${got}`);
       assert.ok(!got.includes(`winter-midground-${tier === 'mobile' ? 'desktop' : 'mobile'}`), '中景只取一档');
       assert.equal(got.includes('milky-way'), time === '23:00');
       assert.equal(await page.locator('#meadow-hero').getAttribute('data-season'), 'winter');
@@ -60,7 +60,7 @@ describe('首页按季节只下载自己的素材', () => {
       const { context, page, names, errors } = await visit(`season=meadow&skyTime=${time}`, size);
       const got = names();
       assert.deepEqual(got.filter((n) => n.includes('winter')), []);
-      for (const name of ['meadow-hero', `midground-${tier}`, 'flora-atlas', 'cat-rig', 'meadow-cat']) assert.ok(got.includes(name), `缺少 ${name}: ${got}`);
+      for (const name of ['meadow-hero', `midground-${tier}`, 'flora-atlas', 'cat-summer-sheet', 'meadow-cat']) assert.ok(got.includes(name), `缺少 ${name}: ${got}`);
       assert.equal(await page.locator('#meadow-hero').getAttribute('data-season'), 'meadow');
       assert.deepEqual(errors, []);
       await context.close();

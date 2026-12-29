@@ -122,6 +122,31 @@ test('小猫、冬景和抬头过渡单独成块、按需加载，各不超过 5
   }
 });
 
+test('两季小猫各带各的动作：共享块不进首页、不含动作数据，每季未压缩不超过 11,000 字节', (t) => {
+  const scripts = readdirSync(join(DIST_CLIENT, '_astro')).filter((f) => f.endsWith('.js'));
+  const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
+  const first = withStaticImports(home.match(/src="\/_astro\/([^"]+\.js)"/)[1]);
+  const code = (f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8');
+  const [shared, summer, winter] = ['cat-clips', 'meadow-cat', 'meadow-winter'].map((name) => {
+    const found = scripts.filter((f) => f.startsWith(name + '.'));
+    assert.equal(found.length, 1, `${name} 应恰好一块：${found}`);
+    return found[0];
+  });
+  assert.ok(![...first].some((f) => f.startsWith('cat-clips')), '共享块不应进首包');
+  assert.match(code(summer), /idle_tail/);
+  assert.match(code(winter), /winter_doze/);
+  assert.doesNotMatch(code(summer), /winter_doze/, '夏季块里有冬季动作');
+  assert.doesNotMatch(code(winter), /idle_tail/, '冬季块里有夏季动作');
+  assert.doesNotMatch(code(shared), /idle_tail|winter_doze/, '共享块里有动作数据');
+  for (const [name, file] of [['meadow-cat', summer], ['meadow-winter', winter]]) {
+    const files = [...withStaticImports(file)].filter((f) => !first.has(f));
+    assert.ok(files.includes(shared), `${name} 应引用共享块`);
+    const size = files.reduce((sum, f) => sum + statSync(join(DIST_CLIENT, '_astro', f)).size, 0);
+    t.diagnostic(`${name} + cat-clips 未压缩: ${size} 字节`);
+    assert.ok(size <= 11000, `${name}: ${size} 字节`);
+  }
+});
+
 test('夜空只在天黑时按需下载：绘制和亮星不超过 18 KB，暗星 70 KB，银河贴图 45 KB', () => {
   const files = readdirSync(join(DIST_CLIENT, '_astro'));
   const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');

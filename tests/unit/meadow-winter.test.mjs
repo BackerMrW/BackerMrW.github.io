@@ -52,7 +52,8 @@ test('避让区在内部取 weight、向外 40px 回到 1、重叠取最小值',
   assert.ok(mid > 0.3 && mid < 1);
 });
 
-test('冬猫图集矩形都在 256×256 内且互不重叠', () => {
+test('冬猫静态图只有 cat 与 mat 两区，都在 256×256 内且互不重叠', () => {
+  assert.deepEqual(Object.keys(WINTER_CAT_ATLAS).sort(), ['cat', 'mat']);
   const rects = Object.values(WINTER_CAT_ATLAS);
   for (const [i, a] of rects.entries()) {
     assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= 256 && a.y + a.h <= 256);

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import sharp from 'sharp';
-import { HUB_GROUND_WINTER, MEADOW_REF, SKY_OUTLINE_WINTER, WINTER_ASSET_BUDGETS, hexToRgb } from '../../src/config/meadow-scene.ts';
+import { SUMMER_CAT_SHEET } from '../../src/config/cat-summer.ts';
+import { WINTER_CAT_SHEET, WINTER_MAT } from '../../src/config/cat-winter.ts';
+import { HUB_GROUND_WINTER, MEADOW_ASSET_BUDGETS, MEADOW_REF, SKY_OUTLINE_WINTER, WINTER_ASSET_BUDGETS, hexToRgb } from '../../src/config/meadow-scene.ts';
 import { WINTER_CAT_ATLAS, createWinter } from '../../src/scripts/meadow-winter.ts';
 
 const DIR = 'src/assets/hub/';
 const pixels = (file) => sharp(DIR + file).raw().toBuffer({ resolveWithObject: true });
-const { posterDesktop, posterMobile, midgroundDesktop, midgroundMobile, cat } = WINTER_ASSET_BUDGETS;
+const { posterDesktop, posterMobile, midgroundDesktop, midgroundMobile, cat, catWinter } = WINTER_ASSET_BUDGETS;
 
 test('冬季地面底色等于海报最后一行的平均色，每通道差不超过 4', async () => {
   const { data, info } = await pixels(posterDesktop.filename);
@@ -47,7 +49,7 @@ test('冬季素材的尺寸、透明度、体积合规，不带元数据', async
     const { length } = Buffer.isBuffer(input) ? input : await readFile(input);
     assert.ok(length <= rule.maxBytes, `${rule.filename}: ${length} 字节`);
   };
-  for (const rule of [posterDesktop, midgroundDesktop, midgroundMobile, cat]) await check(DIR + rule.filename, rule);
+  for (const rule of [posterDesktop, midgroundDesktop, midgroundMobile, cat, catWinter]) await check(DIR + rule.filename, rule);
   // 780 宽的海报由构建生成，这里按同样的尺寸抽检
   await check(await sharp(DIR + posterDesktop.filename).resize(posterMobile.width, posterMobile.height).webp({ quality: 80 }).toBuffer(), posterMobile);
 });
@@ -64,7 +66,7 @@ test('中景屋檐左下方没有残留白昼天色', async () => {
   }
 });
 
-test('冬猫图集：蹲猫、坐猫、毛垫各有内容，区域之外全透明', async () => {
+test('冬猫静态图：蹲猫、毛垫各有内容，区域之外全透明', async () => {
   const { data, info } = await pixels(cat.filename);
   const inside = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
   const solid = Object.fromEntries(Object.keys(WINTER_CAT_ATLAS).map((k) => [k, 0]));
@@ -80,6 +82,46 @@ test('冬猫图集：蹲猫、坐猫、毛垫各有内容，区域之外全透�
     const { w, h } = WINTER_CAT_ATLAS[name];
     assert.ok(n > w * h * 0.25, `${name} 只有 ${n} 个可见像素`);
   }
+});
+
+/** 图集里一格或一块区域的可见像素：占比，以及离四边最近的距离 */
+const measure = ({ data, info }, left, top, w, h) => {
+  let count = 0, edge = Infinity;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (data[((top + y) * info.width + left + x) * 4 + 3] < 24) continue;
+    count++;
+    edge = Math.min(edge, x, y, w - 1 - x, h - 1 - y);
+  }
+  return { share: count / (w * h), edge };
+};
+
+for (const [name, rule, sheet] of [['夏', MEADOW_ASSET_BUDGETS.catSummer, SUMMER_CAT_SHEET], ['冬', catWinter, WINTER_CAT_SHEET]]) {
+  test(`${name}猫动作图集：每帧都有完整的猫，离格边至少 4 像素`, async (t) => {
+    const image = await pixels(rule.filename);
+    assert.deepEqual([image.info.width, image.info.height, image.info.channels], [sheet.width, sheet.height, 4]);
+    const frames = Array.from({ length: sheet.frames }, (_, n) =>
+      measure(image, (n % sheet.cols) * sheet.cell, Math.floor(n / sheet.cols) * sheet.cell, sheet.cell, sheet.cell));
+    for (const [n, { share, edge }] of frames.entries()) {
+      assert.ok(share >= 0.15 && share <= 0.6, `第 ${n} 帧可见像素占 ${(share * 100).toFixed(1)}%`);
+      assert.ok(edge >= 4, `第 ${n} 帧离格边 ${edge} 像素`);
+    }
+    t.diagnostic(`${sheet.frames} 帧，最少占 ${(Math.min(...frames.map((f) => f.share)) * 100).toFixed(1)}%，离格边最近 ${Math.min(...frames.map((f) => f.edge))} 像素`);
+  });
+}
+
+test('冬猫动作图集的毛垫行：毛垫有内容，其余全透明', async () => {
+  const image = await pixels(catWinter.filename);
+  const { data, info } = image;
+  const [mx, my, mw, mh] = WINTER_MAT.src;
+  assert.ok(measure(image, mx, my, mw, mh).share >= 0.25);
+  const rows = Math.ceil(WINTER_CAT_SHEET.frames / WINTER_CAT_SHEET.cols) * WINTER_CAT_SHEET.cell;
+  assert.ok(my >= rows && my + mh <= info.height && mx + mw <= info.width, '毛垫不和动作帧重叠');
+  let stray = 0;
+  for (let y = rows; y < info.height; y++) for (let x = 0; x < info.width; x++) {
+    if (x >= mx && x < mx + mw && y >= my && y < my + mh) continue;
+    if (data[(y * info.width + x) * 4 + 3] > 0) stray++;
+  }
+  assert.equal(stray, 0, `毛垫外有 ${stray} 个不透明像素`);
 });
 
 test('窗灯在雪地上的反光四边都淡到 0，不留矩形硬边', () => {
