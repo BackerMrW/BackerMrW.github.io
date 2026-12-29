@@ -1,14 +1,25 @@
 ---
-import { Image } from 'astro:assets';
+import { getImage, Image } from 'astro:assets';
 import meadowPoster from '../../assets/hub/meadow-hero.webp';
 import midgroundDesktop from '../../assets/hub/midground-desktop.webp';
 import milkyWay from '../../assets/hub/milky-way.webp';
 import midgroundMobile from '../../assets/hub/midground-mobile.webp';
 import cloudsAtlas from '../../assets/hub/clouds.webp';
 import floraAtlas from '../../assets/hub/flora-atlas.webp';
-import catRig from '../../assets/hub/cat-rig.webp';
+import catSummerSheet from '../../assets/hub/cat-summer-sheet.webp';
+import winterHero from '../../assets/hub/winter-hero.webp';
+import winterMidgroundDesktop from '../../assets/hub/winter-midground-desktop.webp';
+import winterMidgroundMobile from '../../assets/hub/winter-midground-mobile.webp';
+import winterCat from '../../assets/hub/winter-cat.webp';
+import catWinterSheet from '../../assets/hub/cat-winter-sheet.webp';
 import { HUB_HERO, skyTheme } from '../../config/themes';
-import { MEADOW_FOCAL, skyClipPath, type MeadowLayerUrls } from '../../config/meadow-scene';
+import {
+  MEADOW_FOCAL,
+  SKY_OUTLINE_WINTER,
+  skyClipPath,
+  type MeadowLayerUrls,
+  type WinterLayerUrls,
+} from '../../config/meadow-scene';
 import M31Picture from '../M31Picture.astro';
 import SceneControls from './SceneControls.astro';
 
@@ -25,9 +36,22 @@ for (const link of HUB_HERO.ledeLinks) {
   rest = rest.slice(at + link.text.length);
 }
 lede.push({ text: rest });
+const winterPoster = await getImage({ src: winterHero, widths: [780, 1344], format: 'webp' });
+const winterLayerUrls: WinterLayerUrls = {
+  midgroundDesktop: winterMidgroundDesktop.src,
+  midgroundMobile: winterMidgroundMobile.src,
+  cat: catWinterSheet.src,
+};
+
 const pct = (v: number) => `${v * 100}`;
 const focalVars = [
-  `--fx-wide:${pct(MEADOW_FOCAL.desktop.fx)}`, `--fx-narrow:${pct(MEADOW_FOCAL.mobile.fx)}`, `--fy-base:${pct(MEADOW_FOCAL.desktop.fy)}`, `--fy-wide:${pct(MEADOW_FOCAL.wideFy)}`,
+  `--fx-wide:${pct(MEADOW_FOCAL.desktop.fx)}`,
+  `--fx-narrow:${pct(MEADOW_FOCAL.mobile.fx)}`,
+  `--fy-base:${pct(MEADOW_FOCAL.desktop.fy)}`,
+  `--fy-wide:${pct(MEADOW_FOCAL.wideFy)}`,
+  `--sky-clip:${skyClipPath()}`,
+  `--sky-clip-winter:${skyClipPath(SKY_OUTLINE_WINTER)}`,
+  `--winter-cat:url(${winterCat.src})`,
 ].join(';');
 
 const layerUrls: MeadowLayerUrls = {
@@ -36,11 +60,21 @@ const layerUrls: MeadowLayerUrls = {
   milkyWay: milkyWay.src,
   clouds: cloudsAtlas.src,
   floraAtlas: floraAtlas.src,
-  catRig: catRig.src,
+  catRig: catSummerSheet.src,
 };
 ---
 
-<section class="meadow-hero" id="meadow-hero" data-sky-tone="day" data-sky-phase="day" style={focalVars}>
+<section
+  class="meadow-hero"
+  id="meadow-hero"
+  data-season="meadow"
+  data-sky-tone="day"
+  data-sky-phase="day"
+  data-winter-src={winterPoster.src}
+  data-winter-srcset={winterPoster.srcSet.attribute}
+  data-winter-layers={JSON.stringify(winterLayerUrls)}
+  style={focalVars}
+>
   <div class="meadow-stage">
     {
       hasVideo ? (
@@ -72,6 +106,7 @@ const layerUrls: MeadowLayerUrls = {
             aria-hidden="true"
           />
           <div class="empty-lawn" aria-hidden="true"></div>
+          <div class="winter-cat" aria-hidden="true"></div>
           <div class="sky-veil" aria-hidden="true"></div>
           <canvas
             id="meadow-canvas"
@@ -93,7 +128,6 @@ const layerUrls: MeadowLayerUrls = {
           class="sky-link"
           href={sky.path}
           aria-label={sky.cta}
-          style={`clip-path:${skyClipPath()}`}
         />
       </div>
     )
@@ -166,6 +200,9 @@ const layerUrls: MeadowLayerUrls = {
   .meadow-hero[data-cat='roof'] .empty-lawn {
     visibility: visible;
   }
+  .meadow-hero[data-season='winter'] .empty-lawn {
+    display: none;
+  }
   .empty-lawn::before {
     --w: max(100cqw, 100cqh * 16 / 9);
     content: '';
@@ -175,6 +212,45 @@ const layerUrls: MeadowLayerUrls = {
     width: calc(var(--w) * 104 / 1344);
     height: calc(var(--w) * 96 / 1344);
     background: url('../../assets/hub/empty-lawn.webp') 0 0 / 100% 100%;
+  }
+  /* 冬季海报不含地面小猫；无 JS、减动效、或分层加载前直接用同一张冬猫图集垫出白天毛垫与团坐小猫 */
+  .winter-cat {
+    display: none;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    container-type: size;
+    pointer-events: none;
+  }
+  .meadow-hero[data-season='winter'] .winter-cat {
+    display: block;
+  }
+  .meadow-hero[data-season='winter'][data-cat='roof'] .winter-cat {
+    visibility: hidden;
+  }
+  .winter-cat::before,
+  .winter-cat::after {
+    --w: max(100cqw, 100cqh * 16 / 9);
+    content: '';
+    position: absolute;
+    background-image: var(--winter-cat);
+    background-repeat: no-repeat;
+  }
+  .winter-cat::before {
+    left: calc((100cqw - var(--w)) * var(--fx) / 100 + var(--w) * 783 / 1344);
+    top: calc((100cqh - var(--w) * 9 / 16) * var(--fy) / 100 + var(--w) * 549 / 1344);
+    width: calc(var(--w) * 78 / 1344);
+    height: calc(var(--w) * 18 / 1344);
+    background-position: 0 calc(196 / 200 * 100%);
+    background-size: 100% calc(256 / 56 * 100%);
+  }
+  .winter-cat::after {
+    left: calc((100cqw - var(--w)) * var(--fx) / 100 + var(--w) * 790.26 / 1344);
+    top: calc((100cqh - var(--w) * 9 / 16) * var(--fy) / 100 + var(--w) * 506.52 / 1344);
+    width: calc(var(--w) * 62.61 / 1344);
+    height: calc(var(--w) * 55.65 / 1344);
+    background-position: 0 0;
+    background-size: calc(256 / 144 * 100%) calc(256 / 128 * 100%);
   }
   .sky-veil {
     position: absolute;
@@ -207,9 +283,13 @@ const layerUrls: MeadowLayerUrls = {
     top: calc((100cqh - var(--h)) * var(--fy) / 100);
     width: var(--w);
     height: var(--h);
+    clip-path: var(--sky-clip);
     pointer-events: auto;
     outline: none;
     -webkit-tap-highlight-color: transparent;
+  }
+  .meadow-hero[data-season='winter'] .sky-link {
+    clip-path: var(--sky-clip-winter);
   }
   .hero-inner {
     pointer-events: none;

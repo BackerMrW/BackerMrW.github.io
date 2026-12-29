@@ -9,6 +9,7 @@ import {
   MEADOW_ASSET_BUDGETS, MEADOW_EXCLUSION_ZONES, MEADOW_GRASS_BOUNDS, MEADOW_MOTION,
   computeCoverTransform, generateGrassTufts, getFocalPoint, getViewportTier,
   isInExclusionZone, isPointInRect, parseLayerUrls, resolveInitialPaused, sampleCloudX,
+  HUB_GROUND_WINTER, SKY_OUTLINE_WINTER, parseWinterLayerUrls, parseWinterPoster,
 } from '../../src/config/meadow-scene.ts';
 import { decodeFaint, decodeStars, project, skyFrame, solarSystem, paintMilkyWay } from '../../src/config/meadow-stars.ts';
 import { STAR_COUNT, STAR_DATA } from '../../src/config/star-catalog.ts';
@@ -114,6 +115,48 @@ test('layer parser requires all six local asset paths', () => {
   }
 });
 
+const invalidPaths = [undefined, null, 42, [], {}, '', ' ', 'https://example.org/a.webp', '//example.org/a.webp',
+  'javascript:void(0)', 'data:image/webp,abc', '/a".webp', "/a'.webp", '/a\\b.webp', '/a b.webp', '/<a>.webp'];
+
+test('winter layers require three local paths and discard unknown keys', () => {
+  const urls = { midgroundDesktop: '/_astro/d.webp', midgroundMobile: './m.webp', cat: '/cat.webp?v=2' };
+  assert.deepEqual(parseWinterLayerUrls(JSON.stringify({ ...urls, extra: 'ignored' })), urls);
+  for (const raw of [null, undefined, '', '{', 'null', '[]', '{}', '"text"']) {
+    assert.equal(parseWinterLayerUrls(raw), null);
+  }
+  for (const key of Object.keys(urls)) {
+    for (const invalid of invalidPaths) {
+      assert.equal(parseWinterLayerUrls(JSON.stringify({ ...urls, [key]: invalid })), null, key);
+    }
+  }
+});
+
+test('winter poster validates both raw attributes together, with root-relative dev paths only in DEV', () => {
+  const src = '/_astro/winter-hero.A_1.webp', small = '/_astro/winter-hero.B-2.webp';
+  const srcset = `${small} 780w, ${src} 1344w`;
+  assert.deepEqual(parseWinterPoster(src, srcset), { src, srcset });
+  const devSrc = '/_image?href=%2Fsrc%2Fwinter.webp&amp;w=1344';
+  const devSet = `/src/small.webp 780w, ${devSrc} 1344w`;
+  assert.deepEqual(parseWinterPoster(devSrc, devSet, true), { src: devSrc, srcset: devSet });
+  for (const bad of [devSrc, '/winter.webp', '/_astro/sub/a.webp', '/_astro/a.png', `${src}?v=1`, '/_astro/&#34;.webp']) {
+    assert.equal(parseWinterPoster(bad, srcset), null);
+    assert.equal(parseWinterPoster(src, `${bad} 780w, ${src} 1344w`), null);
+    assert.equal(parseWinterPoster(src, `${small} 780w, ${bad} 1344w`), null);
+  }
+  for (const dev of [false, true]) {
+    for (const bad of [...invalidPaths, '{', './image.webp', '/a,b.webp']) {
+      assert.equal(parseWinterPoster(bad, srcset, dev), null);
+      assert.equal(parseWinterPoster(src, bad, dev), null);
+      assert.equal(parseWinterPoster(src, `${bad} 780w, ${src} 1344w`, dev), null);
+      assert.equal(parseWinterPoster(src, `${small} 780w, ${bad} 1344w`, dev), null);
+    }
+    for (const bad of [`${src} 1344w`, `${srcset}, ${src} 1600w`, `${src} 1344w, ${small} 780w`,
+      `${small} 780w, ${src} 2x`, `${small} 780w,${src} 1344w`, `${srcset} `, JSON.stringify({ src, srcset })]) {
+      assert.equal(parseWinterPoster(src, bad, dev), null, bad);
+    }
+  }
+});
+
 test('sky closes at midnight, never jumps, and keeps moving between keyframes', () => {
   const times = SKY_KEYFRAMES.map((k) => k.minutes);
   assert.ok(times.every((t, i) => !i || t > times[i - 1]));
@@ -171,6 +214,32 @@ test('ground follows the scene light without fade stops', () => {
   }
   const a = sampleSkyAtmosphere(735);
   for (const key of ['heroMaskStartPct', 'heroFadeStartPct', 'heroFadeMidPct']) assert.ok(!(key in a));
+});
+
+test('winter ground uses the same light on snow instead of grass', () => {
+  assert.equal(groundColor(sampleSkyAtmosphere(750), 'winter'), HUB_GROUND_WINTER);
+  assert.equal(groundColor(sampleSkyAtmosphere(1260), 'winter'), '#3f4c6c');
+  for (const m of [750, 1110, 1260, 1380]) {
+    const a = sampleSkyAtmosphere(m);
+    assert.equal(groundColor(a, 'meadow'), groundColor(a));
+  }
+});
+
+test('title, controls and at least one sky focus line stay readable over winter ground', () => {
+  const { bg, bgAlpha, ink, accent } = SCENE_CONTROL_PALETTE;
+  const focus = ['#f6f2ea', '#272420'].map(hexToRgb);
+  for (const [minutes, sample] of [[750, '#dce4ef'], [1110, '#b8a8b2'], [1380, '#3a4863']]) {
+    const a = sampleSkyAtmosphere(minutes);
+    const [r, g, b] = a.scrimRgb.split(',').map(Number);
+    for (const color of [sample, groundColor(a, 'winter')]) {
+      const ground = hexToRgb(color);
+      const title = compositeOver({ r, g, b }, a.scrimAlpha, ground);
+      assert.ok(contrastRatio(hexToRgb(a.titleInk), title) >= 4.5, `title ${color}`);
+      const controls = compositeOver(bg, bgAlpha, ground);
+      for (const fg of [ink, accent]) assert.ok(contrastRatio(fg, controls) >= 4.5, `controls ${color}`);
+      assert.ok(Math.max(...focus.map(line => contrastRatio(line, ground))) >= 3, `focus ${color}`);
+    }
+  }
 });
 
 test('title and nav stay readable at every minute', (t) => {
@@ -385,6 +454,17 @@ test('Milky Way lands where the real one is', () => {
 test('the cat is on the roof only when it is dark', () => {
   assert.deepEqual([0, 300, 1170, 1439].map(isRoofTime), [true, true, true, true]);
   assert.deepEqual([320, 735, 1110, 1150].map(isRoofTime), [false, false, false, false]);
+});
+
+test('sky clip keeps the summer polygon by default and accepts a separate winter outline', () => {
+  const summer = 'polygon(0% 0%, 100% 0%, 100% 46.83%, 95.98% 44.44%, 94.35% 45.24%, 92.71% 48.41%, ' +
+    '91.37% 51.59%, 89.29% 48.15%, 85.12% 40.08%, 71.43% 44.71%, 65.33% 53.97%, 64.58% 56.75%, ' +
+    '59.15% 58.2%, 53.57% 56.61%, 49.11% 57.67%, 44.64% 59.26%, 38.69% 58.2%, 32.74% 56.35%, ' +
+    '24.18% 57.54%, 21.21% 56.08%, 17.86% 55.69%, 13.39% 52.78%, 10.79% 52.65%, 7.81% 53.31%, 4.46% 54.1%, 0% 54.5%)';
+  assert.equal(skyClipPath(), summer);
+  assert.equal(skyClipPath(SKY_OUTLINE), summer);
+  assert.notEqual(skyClipPath(SKY_OUTLINE_WINTER), summer);
+  assert.equal(skyClipPath([[0, 378], [1344, 189]]), 'polygon(0% 0%, 100% 0%, 100% 25%, 0% 50%)');
 });
 
 test('clickable sky stops above the hills, roof and tree', async () => {

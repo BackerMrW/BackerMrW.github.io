@@ -110,6 +110,17 @@ export interface MeadowLayerUrls {
   readonly milkyWay: string;
 }
 
+export interface WinterLayerUrls {
+  readonly midgroundDesktop: string;
+  readonly midgroundMobile: string;
+  readonly cat: string;
+}
+
+export interface WinterPoster {
+  readonly src: string;
+  readonly srcset: string;
+}
+
 export interface AssetBudgetRule {
   readonly filename: string;
   readonly width: number;
@@ -148,10 +159,17 @@ export const SKY_OUTLINE: readonly (readonly [number, number])[] = [
   [1144, 303], [1200, 364], [1228, 390], [1246, 366], [1268, 342], [1290, 336], [1344, 354],
 ];
 
+/** 冬季另避开雪松和屋脊积雪（由 winter-midground-desktop.webp 透明边界校准）。 */
+export const SKY_OUTLINE_WINTER: readonly (readonly [number, number])[] = [
+  [0, 412], [40, 406], [62, 388], [84, 404], [145, 398], [180, 400], [240, 421], [285, 424], [325, 436], [440, 426],
+  [520, 442], [600, 449], [660, 437], [720, 428], [795, 440], [836, 428], [850, 406], [864, 424], [884, 398], [960, 328],
+  [1144, 294], [1160, 304], [1212, 358], [1234, 328], [1254, 346], [1279, 298], [1300, 336], [1328, 334], [1344, 360],
+];
+
 /** 整片天空的 clip-path，百分比坐标随画面缩放 */
-export function skyClipPath(): string {
+export function skyClipPath(outline: readonly (readonly [number, number])[] = SKY_OUTLINE): string {
   const pct = (v: number, full: number) => `${Math.round((v / full) * 10000) / 100}%`;
-  return `polygon(0% 0%, 100% 0%, ${[...SKY_OUTLINE].reverse()
+  return `polygon(0% 0%, 100% 0%, ${[...outline].reverse()
     .map(([x, y]) => `${pct(x, MEADOW_REF.width)} ${pct(y, MEADOW_REF.height)}`).join(', ')})`;
 }
 
@@ -221,7 +239,7 @@ export const FLORA_SPRITES: readonly FloraSpriteDef[] = [
 }));
 
 export const MEADOW_ASSET_BUDGETS: Readonly<Record<
-  'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'clouds' | 'floraAtlas' | 'catRig',
+  'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'clouds' | 'floraAtlas' | 'catSummer',
   AssetBudgetRule
 >> = {
   posterDesktop: { filename: 'meadow-hero.webp', ...MEADOW_REF, maxBytes: 160 * 1024, alpha: false },
@@ -230,7 +248,18 @@ export const MEADOW_ASSET_BUDGETS: Readonly<Record<
   midgroundMobile: { filename: 'midground-mobile.webp', width: 780, height: 439, maxBytes: 120 * 1024, alpha: true },
   clouds: { filename: 'clouds.webp', width: 1024, height: 256, maxBytes: 56 * 1024, alpha: true },
   floraAtlas: { filename: 'flora-atlas.webp', width: 512, height: 256, maxBytes: 35 * 1024, alpha: true },
-  catRig: { filename: 'cat-rig.webp', width: 512, height: 288, maxBytes: 48 * 1024, alpha: true },
+  catSummer: { filename: 'cat-summer-sheet.webp', width: 864, height: 864, maxBytes: 112 * 1024, alpha: true },
+};
+
+export const WINTER_ASSET_BUDGETS: Readonly<Record<
+  'posterDesktop' | 'posterMobile' | 'midgroundDesktop' | 'midgroundMobile' | 'cat' | 'catWinter', AssetBudgetRule
+>> = {
+  posterDesktop: { filename: 'winter-hero.webp', ...MEADOW_REF, maxBytes: 110 * 1024, alpha: false },
+  posterMobile: { filename: 'winter-hero-780.webp', width: 780, height: 439, maxBytes: 45 * 1024, alpha: false },
+  midgroundDesktop: { filename: 'winter-midground-desktop.webp', ...MEADOW_REF, maxBytes: 120 * 1024, alpha: true },
+  midgroundMobile: { filename: 'winter-midground-mobile.webp', width: 780, height: 439, maxBytes: 60 * 1024, alpha: true },
+  cat: { filename: 'winter-cat.webp', width: 256, height: 256, maxBytes: 28 * 1024, alpha: true },
+  catWinter: { filename: 'cat-winter-sheet.webp', width: 1120, height: 544, maxBytes: 120 * 1024, alpha: true },
 };
 
 export function getViewportTier(viewportWidth: number): ViewportTier {
@@ -305,16 +334,15 @@ export function sampleCloudX(initialX: number, speedPx: number, tSec: number, sp
   return (position < 0 ? position + span : position) - spriteWidth / 2;
 }
 
-export function parseLayerUrls(raw: string | undefined | null): MeadowLayerUrls | null {
-  if (!raw) return null;
+function parseLayers<K extends string>(raw: string | null | undefined, keys: readonly K[]): Record<K, string> | null {
+  if (typeof raw !== 'string' || !raw) return null;
   try {
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-    const keys = ['midgroundDesktop', 'midgroundMobile', 'clouds', 'floraAtlas', 'catRig', 'milkyWay'] as const;
-    const urls = {} as Record<keyof MeadowLayerUrls, string>;
+    const urls = {} as Record<K, string>;
     for (const key of keys) {
       const value = data[key];
-      if (typeof value !== 'string' || !value.trim() || /[\x00-\x20\\]/.test(value) ||
+      if (typeof value !== 'string' || !value.trim() || /[\x00-\x20\\"'<>]/.test(value) ||
           value.startsWith('//') || /^[^/?#]*:/.test(value)) return null;
       urls[key] = value;
     }
@@ -322,4 +350,23 @@ export function parseLayerUrls(raw: string | undefined | null): MeadowLayerUrls 
   } catch {
     return null;
   }
+}
+
+export function parseLayerUrls(raw: string | undefined | null): MeadowLayerUrls | null {
+  return parseLayers(raw, ['midgroundDesktop', 'midgroundMobile', 'clouds', 'floraAtlas', 'catRig', 'milkyWay']);
+}
+
+export function parseWinterLayerUrls(raw: string | null | undefined): WinterLayerUrls | null {
+  return parseLayers(raw, ['midgroundDesktop', 'midgroundMobile', 'cat']);
+}
+
+/** Worker 读取的是 HTML 属性原文。两档地址按构建顺序一起校验，不解码或重排。 */
+export function parseWinterPoster(
+  src: string | null | undefined, srcset: string | null | undefined, dev = false,
+): WinterPoster | null {
+  if (typeof src !== 'string' || typeof srcset !== 'string') return null;
+  const path = dev ? /^\/(?!\/)[^\s,"'<>\\]+$/ : /^\/_astro\/[\w.-]+\.webp$/;
+  const pair = /^([^\s,]+) 780w, ([^\s,]+) 1344w$/.exec(srcset);
+  if (!pair || !path.test(src) || !path.test(pair[1]) || !path.test(pair[2])) return null;
+  return { src, srcset };
 }

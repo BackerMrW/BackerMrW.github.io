@@ -1,3 +1,5 @@
+import type { Season } from './meadow-clock.ts';
+
 export type SkyTone = 'day' | 'night';
 
 export type SkyPhase = 'night' | 'dawn' | 'morning' | 'day' | 'dusk' | 'twilight';
@@ -158,16 +160,19 @@ export const HUB_NAV_PALETTE = {
   night: { bg: hexToRgb('#121c2e'), bgAlpha: 0.72, ink: hexToRgb('#f6f2ea') },
 } as const;
 
-/** 白天草地色：底图最后一行的平均色 */
+/** 白天地面色：各季底图最后一行的平均色 */
 export const HUB_GROUND_DAY = '#617245';
+export const HUB_GROUND_WINTER = '#d9dbde';
 const grass = hexToRgb(HUB_GROUND_DAY);
+const snow = hexToRgb(HUB_GROUND_WINTER);
 
-export function groundColor(atmo: Pick<SkyAtmosphere, 'groundMultiply'>): string {
+export function groundColor(atmo: Pick<SkyAtmosphere, 'groundMultiply'>, season: Season = 'meadow'): string {
+  const ground = season === 'winter' ? snow : grass;
   const { r, g, b } = hexToRgb(atmo.groundMultiply);
   return rgbToHex({
-    r: Math.round(grass.r * r / 255),
-    g: Math.round(grass.g * g / 255),
-    b: Math.round(grass.b * b / 255),
+    r: Math.round(ground.r * r / 255),
+    g: Math.round(ground.g * g / 255),
+    b: Math.round(ground.b * b / 255),
   });
 }
 

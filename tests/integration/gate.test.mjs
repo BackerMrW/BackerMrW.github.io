@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { setup, register, verify, moved, email, password } from '../helpers/flow.mjs';
+import { setup, register, verify, member, moved, email, password } from '../helpers/flow.mjs';
 
 /** 原样发送路径；fetch 会先把 /./ 之类规范化 */
 const raw = (base, path, cookie) =>
@@ -36,6 +36,33 @@ const PAGES = [
     others: ['/agn/?x=1', '/agn', '/agn/index.html', '/agn/index', '/agn.html', '/agn//', '//agn/', '/./agn/', '/%61gn/', '/agn%2F', '/AGN/'],
   },
 ];
+
+// 只读实际展示的 img 属性，不能把 section 上未启用的备用地址当作已切换。
+function homePoster(html) {
+  const hero = html.match(/<section\b[^>]*\sid="meadow-hero"[^>]*>/)?.[0];
+  const image = html.match(/<img\b[^>]*\sid="meadow-poster"[^>]*>/)?.[0];
+  assert.ok(hero && image, '缺少首屏或海报');
+  return {
+    season: hero.match(/\sdata-season="([^"]+)"/)?.[1],
+    src: image.match(/\ssrc="([^"]+)"/)?.[1],
+    srcset: image.match(/\ssrcset="([^"]+)"/)?.[1],
+  };
+}
+
+async function homeHtml(a, season) {
+  const page = await a.get('/?season=' + season);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('cache-control'), 'private, no-store');
+  const html = await page.text();
+  assert.match(html, /<\/html>\s*$/);
+  const place = html.match(/<meta name="sky-place" content="([^"]+)">/)?.[1];
+  assert.ok(place, '仍要注入星空位置');
+  for (const [key, value] of page.headers) {
+    assert.ok(!value.includes(place), '坐标不进响应头');
+    assert.doesNotMatch(key + ':' + value, /season|winter|meadow|sky-place/i);
+  }
+  return html;
+}
 
 test('主页、天文和 /agn/ 要登录才能看', async (t) => {
   const { base, a, b } = await setup(t);
@@ -100,4 +127,44 @@ test('主页、天文和 /agn/ 要登录才能看', async (t) => {
     await moved(a.get(path), gate(path));
     await moved(b.get(path), gate(path));
   }
+});
+
+test('首页季节仅在登录后改写，标记和两档海报同步切换', async (t) => {
+  const { base, a } = await setup(t);
+  const guest = await a.get('/?season=winter');
+  assert.equal(guest.status, 303);
+  assert.equal(new URL(guest.headers.get('location'), base).pathname, '/auth/login');
+  assert.equal(guest.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await guest.text(), '');
+  await member(a, base);
+
+  const html = await homeHtml(a, 'winter');
+  const src = html.match(/\sdata-winter-src="([^"]+)"/)?.[1];
+  const srcset = html.match(/\sdata-winter-srcset="([^"]+)"/)?.[1];
+  assert.match(src, /^\/_astro\/winter-hero\.[\w.-]+\.webp$/);
+  assert.match(srcset, /^\/_astro\/winter-hero\.[\w.-]+\.webp 780w, \/_astro\/winter-hero\.[\w.-]+\.webp 1344w$/);
+  assert.deepEqual(homePoster(html), { season: 'winter', src, srcset });
+
+  const summer = homePoster(await homeHtml(a, 'meadow'));
+  assert.equal(summer.season, 'meadow');
+  assert.match(summer.src, /^\/_astro\/meadow-hero\.[\w.-]+\.webp$/);
+  assert.match(summer.srcset, /^\/_astro\/meadow-hero\.[\w.-]+\.webp 780w, \/_astro\/meadow-hero\.[\w.-]+\.webp 1344w$/);
+});
+
+test('冬季 srcset 损坏时整组保留夏季，正文不截断', async (t) => {
+  const { base, a } = await setup(t, {
+    patchHome(html) {
+      const attr = /data-winter-srcset="[^"]+"/;
+      assert.match(html, attr, '构建首页必须先有冬季地址');
+      return html.replace(attr, 'data-winter-srcset="broken"');
+    },
+  });
+  await member(a, base);
+  const summer = homePoster(await homeHtml(a, 'meadow'));
+  assert.equal(summer.season, 'meadow');
+  assert.match(summer.src, /\/meadow-hero\./);
+  assert.match(summer.srcset, /780w, .*1344w$/);
+  const html = await homeHtml(a, 'winter');
+  assert.match(html, /data-winter-srcset="broken"/);
+  assert.deepEqual(homePoster(html), summer);
 });

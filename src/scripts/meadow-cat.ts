@@ -1,8 +1,20 @@
-// 首页小猫的绘制与互动。和分层素材一起按需加载，不占首包
-import { CAT_ATLAS as A, CAT_HIT, CAT_ROOF_HIT, CAT_ROOF, CAT_TOUCH_SEC, sampleCatPose, type CatTouch, type CatTouchKind } from '../config/cat-rig';
+// 首页夏猫的整猫帧动画绘制与互动。和分层素材一起按需加载，不占首包
+import {
+  catBlit,
+  createCatState,
+  requestCatZone,
+  sampleCatFrame,
+  setCatCalm,
+  settleCatZone,
+  stepCatState,
+  triggerCatTouch,
+  type CatState,
+  type CatTouchKind,
+  type CatZone,
+} from '../config/cat-clips';
+import { hitSummerCat, SUMMER_CAT_MOVES, SUMMER_CAT_SHEET } from '../config/cat-summer';
 
 type Ctx = CanvasRenderingContext2D;
-type Part = (typeof A)['body'];
 
 /** 小猫此刻要用到的环境光 */
 export interface CatLight {
@@ -14,15 +26,14 @@ export interface CatLight {
 // 离屏范围（场景坐标，左上角相对脚底）与精度
 const BOX = { x: -32, y: -74, w: 98, h: 124 };
 const RES = 3;
-const SEGMENTS = A.tail.angles.length - 1;
-const RAD = Math.PI / 180;
-const HOVER_COOLDOWN = 6;
 const GRASS = '#66782f';
 
 /** 两个颜色逐通道相乘 */
-const shaded = (a: string, b: string) => `rgb(${[1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) * parseInt(b.slice(i, i + 2), 16)) / 255)).join(' ')})`;
+const shaded = (a: string, b: string) =>
+  `rgb(${[1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) * parseInt(b.slice(i, i + 2), 16)) / 255)).join(' ')})`;
 
 function layer(): [HTMLCanvasElement, Ctx] | null {
+  if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = BOX.w * RES;
   c.height = BOX.h * RES;
@@ -33,46 +44,10 @@ function layer(): [HTMLCanvasElement, Ctx] | null {
 export function createCat(atlas: CanvasImageSource) {
   const main = layer();
   const mask = layer();
-  let now = 0;
+  const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let state: CatState | null = null;
   let lastT: number | null = null;
-  let touch: CatTouch | null = null;
-  let hoverReady = 0;
-  let roof = false;
-  let shown = 1; // 换位时先淡出再淡入，画面里始终只有一只
-  let settled = false;
-
-  const part = (g: Ctx, [sx, sy, sw, sh, x, y]: Part) => g.drawImage(atlas, sx, sy, sw, sh, x, y, sw / A.k, sh / A.k);
-
-  const turn = (g: Ctx, at: { x: number; y: number }, deg: number, draw: () => void) => {
-    g.save();
-    g.translate(at.x, at.y);
-    g.rotate(deg * RAD);
-    g.translate(-at.x, -at.y);
-    draw();
-    g.restore();
-  };
-
-  /** 沿静止自然弧线绘出尾巴，不随时间摆动 */
-  const drawTail = (g: Ctx) => {
-    const [sx, sy, sw, sh] = A.tail.src;
-    const step = A.tail.length / SEGMENTS;
-    const lap = 7;
-    const angles = roof ? CAT_ROOF.angles : A.tail.angles;
-    let { x, y } = A.tail.root as { x: number; y: number };
-    for (let i = 0; i < SEGMENTS; i++) {
-      const a = ((angles[i] + angles[i + 1]) / 2) * RAD;
-      const from = i ? i * step - lap : 0;
-      const to = Math.min(A.tail.length, (i + 1) * step + lap);
-      g.save();
-      g.translate(x, y);
-      g.rotate(a);
-      g.drawImage(atlas, sx + from * A.k, sy, Math.min(sw - from * A.k, (to - from) * A.k), sh,
-        from - i * step, -sh / A.k / 2, to - from, sh / A.k);
-      g.restore();
-      x += Math.cos(a) * step;
-      y += Math.sin(a) * step;
-    }
-  };
+  let pendingSettle = false;
 
   /** 乘上环境光再按原透明度裁回，边缘不会溢色 */
   const tint = (color: string, alpha: number) => {
@@ -98,22 +73,32 @@ export function createCat(atlas: CanvasImageSource) {
     draw(ctx: Ctx, t: number, light: CatLight, onRoof: boolean, grass: (g: Ctx) => void) {
       if (!main) return;
       const [c, g] = main;
-      const step = lastT === null ? 0 : Math.min(0.05, Math.max(0, t - lastT));
-      now += step * (1 - 0.25 * light.nightFactor);
-      lastT = t;
-      const pose = sampleCatPose(now, touch);
-      if (!settled) {
-        settled = true;
-        roof = onRoof;
-        shown = 1;
+      const zone: CatZone = onRoof ? 'roof' : 'lawn';
+      const calm = reduced?.matches ?? false;
+      if (!state) {
+        state = createCatState(SUMMER_CAT_MOVES, { zone, calm });
+        pendingSettle = false;
       } else {
-        shown = Math.min(1, Math.max(0, shown + (roof === onRoof ? step : -step) / 0.7));
-        if (shown === 0) roof = onRoof;
+        state = setCatCalm(state, SUMMER_CAT_MOVES, calm);
+        if (pendingSettle) {
+          state = settleCatZone(state, SUMMER_CAT_MOVES, zone);
+          pendingSettle = false;
+        } else {
+          state = requestCatZone(state, SUMMER_CAT_MOVES, zone);
+        }
+        const dtMs = lastT === null ? 0 : (t - lastT) * 1000;
+        state = stepCatState(state, SUMMER_CAT_MOVES, dtMs);
       }
-      const { x, y } = roof ? CAT_ROOF.base : A.base;
-      const size = roof ? CAT_ROOF.size : 1;
+      lastT = t;
+
+      const sample = sampleCatFrame(state, SUMMER_CAT_MOVES);
+      const roof = sample.zone === 'roof';
+      const place = SUMMER_CAT_SHEET.places[sample.zone];
+      const [x, y] = place.base;
+      const size = place.size;
+
       ctx.save();
-      ctx.globalAlpha = shown;
+      ctx.globalAlpha = sample.alpha;
 
       // 身下的影子
       ctx.save();
@@ -140,14 +125,12 @@ export function createCat(atlas: CanvasImageSource) {
       const blit = () => ctx.drawImage(c, x + BOX.x * size, y + BOX.y * size, BOX.w * size, BOX.h * size);
 
       scene();
-      // 整只猫共享同一个脚底锚点缓慢呼吸，头身不分离、不转头
-      g.scale(A.scale * (1 - 0.003 * pose.breath), A.scale * (1 + 0.009 * pose.breath));
-      g.translate(-A.foot.x, -A.foot.y);
-      drawTail(g);
-      part(g, A.body);
-      turn(g, A.earLRoot, -pose.earLDeg, () => part(g, A.earL));
-      turn(g, A.earRRoot, pose.earRDeg, () => part(g, A.earR));
-      part(g, A.heads.front);
+      const [sx, sy, sw, sh, dx, dy, dw, dh] = catBlit(SUMMER_CAT_SHEET, sample.zone, sample.frame);
+      g.save();
+      g.scale(1, sample.scaleY);
+      g.drawImage(atlas, sx, sy, sw, sh, dx, dy, dw, dh);
+      g.restore();
+
       // 屋顶上没有窗光，毛色再沉一点；两种光先乘好再上色，分两次会把毛边染亮
       tint(roof ? shaded(light.groundMultiply, '#c4cade') : light.groundMultiply, 0.95);
       if (light.catRimGlow > 0.01 && !roof) {
@@ -197,22 +180,18 @@ export function createCat(atlas: CanvasImageSource) {
 
     /** 下一次画的时候直接坐到该坐的地方，不淡入淡出：画面刚回到眼前时用 */
     settle() {
-      settled = false;
+      pendingSettle = true;
     },
 
     /** least：命中范围至少这么宽（场景坐标），手指点得没那么准 */
     hit(x: number, y: number, least = 0) {
-      const size = roof ? CAT_ROOF.size : 1, { x: bx, y: by } = roof ? CAT_ROOF.base : A.base;
-      const px = (x - bx) / size + A.base.x, py = (y - by) / size + A.base.y;
-      const pad = Math.max(0, (least / size - 42) / 2);
-      return (roof ? CAT_ROOF_HIT : CAT_HIT).some(([x0, y0, x1, y1]) => px > x0 - pad && px < x1 + pad && py > y0 - pad && py < y1 + pad);
+      if (!state) return false;
+      return hitSummerCat(state.zone, x, y, least);
     },
 
     touch(kind: CatTouchKind) {
-      if (touch && now - touch.at < CAT_TOUCH_SEC) return;
-      if (kind === 'hover' && now < hoverReady) return;
-      touch = { at: now, kind };
-      hoverReady = now + HOVER_COOLDOWN;
+      if (!state) return;
+      state = triggerCatTouch(state, SUMMER_CAT_MOVES, kind);
     },
   };
 }

@@ -26,7 +26,7 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 | 名字、身份、一句话介绍（主页、网页描述和分享卡片共用）、链接、研究介绍、板块开关 | `src/config/site.ts` |
 | 星空的数量、亮度、冷暖、光变 | `src/config/starfield.ts` |
 | 颜色、字体、圆角、宽度（分 `night` / `hearth`） | `src/styles/tokens/` |
-| 主页首屏底图 | `src/assets/hub/meadow-hero.webp`（无元数据 WebP） |
+| 主页首屏底图 | `src/assets/hub/meadow-hero.webp`，冬季为 `winter-hero.webp`（无元数据 WebP） |
 | 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/`；`hero: true` 的那张只在天文页首屏出现 |
 | 开源项目 | `src/content/projects/` |
 
@@ -40,16 +40,26 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 
 ## 替换主页首屏底图、分层素材或循环视频
 
-- **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、会动的小猫），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-rig.webp`）。银河贴图 `milky-way.webp` 单独生成，见下文「首屏天空」。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。
+- **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、会动的小猫），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-summer-sheet.webp`）。银河贴图 `milky-way.webp` 单独生成，见下文「首屏天空」。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。只换其中几张时加 `--only <键[,键]>`（如 `--only catSummer`，键名见 `meadow-scene.ts` 的预算表），其他文件不动。
 - **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，画面右下角的「暂停动态」按钮同步控制播放与暂停。
-- **小猫**：平时只有全身缓慢呼吸，每隔十几秒单耳轻抖一次；鼠标停一会儿或点一下，两只耳朵连弹两下。头、身体和尾巴的姿势固定。动作节奏和各部件在图集里的位置都在 `src/config/cat-rig.ts`（纯函数，单元测试直接核对），绘制与逗猫互动在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置（`CAT_ATLAS.base`）或换图集后要重新合成底图，否则动态画面接管时会跳一下；夜里小猫在屋顶，底图上的那只由 `empty-lawn.webp`（从 `midground-desktop.webp` 裁出的同一块草地，边缘羽化）盖住，要一起换。
+- **小猫**：每一帧都是整只猫，按时间表换帧。平时轻微呼吸，隔几秒到十几秒做一个小动作：白天有甩尾、动耳、望天、舔爪、打哈欠、偷看，夜里在屋顶甩尾、看星、动耳；鼠标停一会儿或点一下，它会回头看你或歪头，白天连点三下会打个哈欠再看你。减少动态时手动恢复，只保留幅度小的动作，不呼吸。图集 `cat-summer-sheet.webp` 为 864×864，6×6 格，每格 144×144，格序就是帧号；换图时网格不能变，脚本遇到尺寸不符会报错，不会缩放。网格、落点（`SUMMER_CAT_SHEET`）、动作表和点击范围在 `src/config/cat-summer.ts`，两季共用的播放规则在 `src/config/cat-clips.ts`（都是纯函数，单元测试直接核对），绘制在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置或换掉第 0 帧后要重新合成底图，否则动态画面接管时会跳一下；夜里小猫在屋顶，底图上的那只由 `empty-lawn.webp`（从 `midground-desktop.webp` 裁出的同一块草地，边缘羽化）盖住，要一起换。
 - **交互示意归属**：`SATELLITES` 里填了 `parent` 的示意只从所属主题页进入；不填则会单独列在主页和账户页。
+
+## 冬季首屏
+
+北半球当地 12、1、2 月，南半球当地 6、7、8 月，首页换成雪景：飘雪、暖窗雪光，白天小猫蹲在雪坡的毛垫上，夜里坐在屋脊看星。南北纬 23.5° 以内全年是草地。
+
+- **判定**：只在服务端做一次。`src/worker.ts` 用与星空相同的位置估算当地月份（`src/config/meadow-clock.ts` 的 `resolveSeason`），是冬天就把首屏的 `data-season` 和海报地址一起换掉；没有位置，或冬季地址没通过校验时，整页保持草地。前端只读 `data-season`，页面开着不会换季，刷新后更新。位置来自网络出口，走香港、新加坡等热带出口访问时看到的是草地。
+- **本地查看**：加 `?season=winter` 或 `?season=meadow` 指定季节，其他值按位置和日期判断；可与 `?skyTime=23:00` 同用。只在 `npm run dev` 或主机名为 `localhost`、`127.0.0.1` 时有效，线上忽略。
+- **素材**：`src/assets/hub/` 的 `winter-hero.webp`（海报，里面不画猫）、`winter-midground-desktop.webp`、`winter-midground-mobile.webp`（天空透明）、`winter-cat.webp`（静态图，睁眼蹲猫和毛垫两块，供无 JS、减少动态和动态画面接管前使用）、`cat-winter-sheet.webp`（动作图集，1120×544，7×3 格，每格 160×160，最下面一行放毛垫），云和银河与草地共用。源图命名为 `winter-hero`、`winter-midground`、`winter-cat`、`cat-winter-sheet`，运行 `node scripts/build-meadow-assets.mjs --season winter --src <源图目录>` 压缩并核验，`--season winter --check-only` 只校验现有产物；体积上限在 `meadow-scene.ts` 的 `WINTER_ASSET_BUDGETS`。
+- **换图后要同步**：海报最后一行的平均色写进 `HUB_GROUND_WINTER`（`meadow-sky.ts`）和 `src/pages/index.astro` 的两处字面量；中景轮廓写进 `SKY_OUTLINE_WINTER`；猫的网格、落点、毛垫位置和动作表在 `src/config/cat-winter.ts`，静态图的分区在 `src/scripts/meadow-winter.ts`，静态小猫的位置在 `MeadowHero.astro` 的 `.winter-cat`，三处要一致；静态图的蹲猫要和图集第 0 帧出自同一张原图。测试会逐项核对。
+- **减少动态**：系统要求减少动态时不下雪，手动点「恢复动态」后云和猫会动，雪仍不画。
 
 ## 首屏天空
 
 天空按访客所在地此刻的真实天象变化。位置由服务端取 Cloudflare 按网络出口估算的经纬度，舍入到 0.1° 后写进首页的 `<meta name="sky-place">`（`src/server/platform/place.ts`），不弹定位请求，本站代码不保存、不写日志；取不到、或和浏览器时区差 3 小时以上（多半走了代理）时按时区推算。`src/config/meadow-clock.ts` 由位置和时刻算出当天日出日落，映射到场景时间（06:00 日出、18:30 日落）；`src/config/meadow-sky.ts` 的 `SKY_KEYFRAMES` 是一天里的配色，想调颜色改这里。本地加 `?skyTime=18:30` 可固定在某个场景时间，加 `?place=31.2,121.5&at=2026-08-13T13:30Z` 可查看任意地点和时刻。
 
-夜空的计算在 `src/config/meadow-stars.ts`，绘制在 `src/scripts/night-sky.ts`，天黑时才下载。北半球朝正南、南半球朝正北，仰角约 0–62°；星、金星、火星、木星、土星、月亮的位置和月相、银河都是真实的（单元测试与 NASA Horizons 核对，误差小于 0.5°），太阳在画面里的路径为构图而定。日落后约 45 分钟到日出前约 45 分钟，小猫坐在屋脊上（`cat-rig.ts` 的 `CAT_ROOF`）。
+夜空的计算在 `src/config/meadow-stars.ts`，绘制在 `src/scripts/night-sky.ts`，天黑时才下载。北半球朝正南、南半球朝正北，仰角约 0–62°；星、金星、火星、木星、土星、月亮的位置和月相、银河都是真实的（单元测试与 NASA Horizons 核对，误差小于 0.5°），太阳在画面里的路径为构图而定。日落后约 45 分钟到日出前约 45 分钟，小猫坐在屋脊上（`cat-summer.ts`、`cat-winter.ts` 里 `places.roof` 为落点）。
 
 数据来源：
 

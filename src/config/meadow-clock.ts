@@ -8,6 +8,25 @@ export interface Place {
   readonly lon: number;
 }
 
+export type Season = 'meadow' | 'winter';
+
+export function parseSeasonOverride(raw: string | null | undefined): Season | 'auto' {
+  return raw === 'winter' || raw === 'meadow' ? raw : 'auto';
+}
+
+export function allowSeasonOverride(dev: boolean, hostname: string): boolean {
+  return dev || hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+/** 按经度取当地月份，不用服务器时区；没有位置时不推测季节。 */
+export function resolveSeason(place: Place | null, epochMs: number, override: Season | 'auto' = 'auto'): Season {
+  if (override === 'winter' || override === 'meadow') return override;
+  if (!place || Math.abs(place.lat) < 23.5) return 'meadow';
+  const month = new Date(epochMs + place.lon / 15 * 3600000).getUTCMonth();
+  const winter = place.lat > 0 ? month === 11 || month <= 1 : month >= 5 && month <= 7;
+  return winter ? 'winter' : 'meadow';
+}
+
 export interface SkyClock extends Place {
   readonly epochMs: number;
   /** 场景分钟数 [0, 1440)，驱动天空颜色、太阳位置与灯光 */

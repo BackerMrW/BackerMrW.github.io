@@ -20,12 +20,14 @@ import {
   paintSky,
   parseDebugSkyMinutes,
   parseLayerUrls,
+  parseWinterLayerUrls,
   resolvePlace,
   resolveSkyClock,
   resolveInitialPaused,
   sampleCloudX,
   sampleSkyAtmosphere,
   type GrassTuftInstance,
+  type Season,
   type SkyAtmosphere,
   type SkyClock,
   isRoofTime,
@@ -34,6 +36,7 @@ import {
   type ViewportTier,
 } from '../config/meadow-scene';
 import type { MeadowCat } from './meadow-cat';
+import type { SnowShelter, WinterScene } from './meadow-winter';
 import type { FlightScene, SkyFlight } from './sky-flight';
 import type { Moon, Night } from './night-sky';
 
@@ -144,8 +147,9 @@ const SKY_H = 64;
 interface LoadedLayers {
   midground: HTMLImageElement;
   clouds: HTMLImageElement;
-  floraAtlas: HTMLImageElement;
+  floraAtlas: HTMLImageElement | null;
   cat: MeadowCat;
+  winter: WinterScene | null;
 }
 
 const POLLEN = Array.from({ length: 8 }, (_, i) => ({
@@ -236,8 +240,10 @@ export function initMeadow(): MeadowScene | undefined {
   // 模式 B：Canvas2D 五层昼夜物理动态引擎
   const poster = document.getElementById('meadow-poster') as HTMLImageElement | null;
   const canvas = document.getElementById('meadow-canvas') as HTMLCanvasElement | null;
+  const season: Season = hero.dataset.season === 'winter' ? 'winter' : 'meadow';
   const urls = parseLayerUrls(canvas?.dataset.layers);
-  if (!poster || !canvas || !urls) {
+  const winterUrls = season === 'winter' ? parseWinterLayerUrls(hero.dataset.winterLayers) : null;
+  if (!poster || !canvas || !urls || (season === 'winter' && !winterUrls)) {
     canvas?.remove();
     if (btn) btn.hidden = true;
     return;
@@ -302,17 +308,32 @@ export function initMeadow(): MeadowScene | undefined {
     }
   };
 
-  // 文字在参考坐标里的实际位置，决定柔光浓淡和月亮的避让
+  // 文字和右下控件在参考坐标里的实际位置，决定柔光、月亮避让与飘雪避让
   const copy = hero.querySelector('.hero-copy');
+  const controls = hero.querySelector('.scene-controls');
   let textRegion: TextRegion | undefined;
+  let snowShelters: readonly SnowShelter[] = [];
+  const windowShelters: readonly SnowShelter[] = COTTAGE_WINDOWS.map((w) => ({
+    rect: { x: w.x - w.glowRadius * 0.6, y: w.y - w.glowRadius * 0.6, w: w.w + w.glowRadius * 1.2, h: w.h + w.glowRadius * 1.2 },
+    weight: 0.3,
+  }));
   const measureText = () => {
     if (!copy) return;
     const h = hero.getBoundingClientRect();
-    const c = copy.getBoundingClientRect();
     const xf = cover(h.width, h.height);
-    const x = (v: number) => (v - h.left - xf.offsetX) / xf.scale;
-    const y = (v: number) => (v - h.top - xf.offsetY) / xf.scale;
-    textRegion = { x0: x(c.left), y0: y(c.top), x1: x(c.right), y1: y(c.bottom) };
+    const toRect = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const x0 = (r.left - h.left - xf.offsetX) / xf.scale;
+      const y0 = (r.top - h.top - xf.offsetY) / xf.scale;
+      const x1 = (r.right - h.left - xf.offsetX) / xf.scale;
+      const y1 = (r.bottom - h.top - xf.offsetY) / xf.scale;
+      return { x0, y0, x1, y1, rect: { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) } };
+    };
+    const c = toRect(copy);
+    textRegion = { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 };
+    const next: SnowShelter[] = [{ rect: c.rect, weight: 0.15 }, ...windowShelters];
+    if (controls) next.push({ rect: toRect(controls).rect, weight: 0.15 });
+    snowShelters = next;
   };
   measureText();
 
@@ -339,7 +360,7 @@ export function initMeadow(): MeadowScene | undefined {
     hero.style.setProperty('--hero-scrim-rgb', atmo.scrimRgb);
     hero.style.setProperty('--hero-scrim-alpha', String(atmo.scrimAlpha));
     hero.style.setProperty('--hero-fade-mid', atmo.heroFadeMid);
-    root.style.setProperty('--hub-ground', groundColor(atmo));
+    root.style.setProperty('--hub-ground', groundColor(atmo, season));
     root.style.setProperty('--hub-bg', atmo.pageBg);
     page?.style.setProperty('--hub-bg', atmo.pageBg);
     page?.style.setProperty('--hub-night', nightStr);
@@ -475,7 +496,7 @@ export function initMeadow(): MeadowScene | undefined {
     t: number,
     nightFactor: number,
   ) => {
-    if (!layers) return;
+    if (!layers?.floraAtlas) return;
     const sp = FLORA_SPRITES[tuft.spriteIndex % FLORA_SPRITES.length];
     const wave1 = Math.sin(
       tuft.x * MEADOW_MOTION.windSpaceFreq1 - t * MEADOW_MOTION.windTimeFreq1 + tuft.phase,
@@ -510,10 +531,11 @@ export function initMeadow(): MeadowScene | undefined {
     target.restore();
   };
 
-  const drawCottageWindows = (atmo: SkyAtmosphere, t: number) => {
-    if (atmo.windowGlow <= 0.01) return;
+  const drawCottageWindows = (atmo: SkyAtmosphere, t: number): number => {
+    const baseGlow = season === 'winter' ? Math.max(atmo.windowGlow, 0.22) : atmo.windowGlow;
+    if (baseGlow <= 0.01) return 0;
     const flicker = 0.96 + 0.04 * Math.sin(t * 1.7 + 0.5);
-    const intensity = atmo.windowGlow * flicker;
+    const intensity = baseGlow * flicker;
 
     ctx.save();
     for (const win of COTTAGE_WINDOWS) {
@@ -540,6 +562,7 @@ export function initMeadow(): MeadowScene | undefined {
       ctx.fillRect(win.x, win.y, win.w, win.h);
     }
     ctx.restore();
+    return intensity;
   };
 
   const drawClouds = (target: Ctx, atmo: SkyAtmosphere, source: HTMLImageElement, t: number) => {
@@ -623,11 +646,12 @@ export function initMeadow(): MeadowScene | undefined {
       // L2 静止中景骨架
       target.drawImage(layers!.midground, 0, 0, MEADOW_REF.width, MEADOW_REF.height);
 
-      // L3a 地面联动云影（夜晚随日光自然消隐）
+      // L3a 地面联动云影（冬季改用柔和蓝灰影，夜晚随日光自然消隐）
       const shadowAlpha = 0.065 * (1 - atmo.nightFactor);
       if (shadowAlpha > 0.005) {
         target.save();
         target.globalCompositeOperation = 'multiply';
+        const rgb = season === 'winter' ? '92, 110, 142' : '72, 92, 76';
         for (const cloud of CLOUD_SPRITES) {
           if (cloud.layer !== 'near') continue;
           const sx = sampleCloudX(
@@ -640,8 +664,8 @@ export function initMeadow(): MeadowScene | undefined {
           const rx = cloud.drawW * 0.72;
           const ry = 58;
           const g = target.createRadialGradient(sx, sy, 20, sx, sy, rx);
-          g.addColorStop(0, `rgba(72, 92, 76, ${shadowAlpha})`);
-          g.addColorStop(1, 'rgba(72, 92, 76, 0)');
+          g.addColorStop(0, `rgba(${rgb}, ${shadowAlpha})`);
+          g.addColorStop(1, `rgba(${rgb}, 0)`);
           target.fillStyle = g;
           target.beginPath();
           target.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
@@ -650,9 +674,11 @@ export function initMeadow(): MeadowScene | undefined {
         target.restore();
       }
 
-      // L3b 背景点缀草簇与野花
-      for (const tuft of tufts) {
-        if (!tuft.isForeground) drawTuftTo(target, tuft, t, atmo.nightFactor);
+      // L3b 背景点缀草簇与野花（仅夏季）
+      if (season !== 'winter') {
+        for (const tuft of tufts) {
+          if (!tuft.isForeground) drawTuftTo(target, tuft, t, atmo.nightFactor);
+        }
       }
     };
 
@@ -720,28 +746,42 @@ export function initMeadow(): MeadowScene | undefined {
       }
     }
 
-    // 小屋 5 扇暖黄窗灯与柔和溢光（绘于 multiply 之后，保持温暖透亮）
-    drawCottageWindows(atmo, t);
+    // 小屋 5 扇暖黄窗灯与柔和溢光（绘于 multiply 之后，保持温暖透亮）；冬季叠加雪地暖反光
+    const winGlow = drawCottageWindows(atmo, t);
+    if (layers.winter && winGlow > 0.01) layers.winter.drawGlow(ctx, winGlow);
 
-    // L3c 极克制微粒（白天暖阳花絮，夜晚极淡微光）
-    for (const p of POLLEN) {
-      const px =
-        ((p.x + t * p.vx + Math.sin(t * 1.1 + p.phase) * 14) % (MEADOW_REF.width + 40)) - 20;
-      const py = p.y + Math.sin(t * 0.9 + p.phase) * 12;
-      const a = (0.28 + 0.22 * Math.sin(t * 1.5 + p.phase)) * (1 - atmo.nightFactor * 0.45);
-      ctx.fillStyle = atmo.nightFactor > 0.5 ? `rgba(255, 232, 168, ${a})` : `rgba(255, 248, 224, ${a})`;
-      ctx.beginPath();
-      ctx.arc(px, py, p.r * 0.55, 0, Math.PI * 2);
-      ctx.fill();
+    // L3c 极克制微粒（仅夏季；冬季由飘雪承担动态）
+    if (season !== 'winter') {
+      for (const p of POLLEN) {
+        const px =
+          ((p.x + t * p.vx + Math.sin(t * 1.1 + p.phase) * 14) % (MEADOW_REF.width + 40)) - 20;
+        const py = p.y + Math.sin(t * 0.9 + p.phase) * 12;
+        const a = (0.28 + 0.22 * Math.sin(t * 1.5 + p.phase)) * (1 - atmo.nightFactor * 0.45);
+        ctx.fillStyle = atmo.nightFactor > 0.5 ? `rgba(255, 232, 168, ${a})` : `rgba(255, 248, 224, ${a})`;
+        ctx.beginPath();
+        ctx.arc(px, py, p.r * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // L4 小猫和脚边的草，一起吃环境光；画面静止时没有换位过程，直接在该在的地方
     if (still) layers.cat.settle();
     layers.cat.draw(ctx, t, atmo, onRoof, (g) => {
+      if (season === 'winter') return;
       for (const tuft of tufts) {
         if (tuft.isForeground) drawTuftTo(g, tuft, t, atmo.nightFactor);
       }
     });
+
+    // L5 冬季轻柔飘雪（系统要求减少动态时不画）
+    if (layers.winter && !reduceQuery.matches) {
+      layers.winter.drawSnow(ctx, t, {
+        tier: currentTier,
+        span: view.span,
+        starAlpha: atmo.starAlpha,
+        shelters: snowShelters,
+      });
+    }
 
     ctx.restore();
   };
@@ -874,17 +914,30 @@ export function initMeadow(): MeadowScene | undefined {
     if (tornDown || ready || loading) return;
     loading = true;
     const isCompact = window.matchMedia(`(max-width: ${MEADOW_BREAKPOINTS.tabletMax}px)`).matches;
-    const midgroundUrl = isCompact ? urls.midgroundMobile : urls.midgroundDesktop;
     try {
-      const [midground, clouds, floraAtlas, catRig, { createCat }] = await Promise.all([
-        loadImage(midgroundUrl),
-        loadImage(urls.clouds),
-        loadImage(urls.floraAtlas),
-        loadImage(urls.catRig),
-        import('./meadow-cat'),
-      ]);
-      if (tornDown) return;
-      layers = { midground, clouds, floraAtlas, cat: createCat(catRig) };
+      if (season === 'winter' && winterUrls) {
+        const midgroundUrl = isCompact ? winterUrls.midgroundMobile : winterUrls.midgroundDesktop;
+        const [midground, clouds, winterCatImg, { createWinter }] = await Promise.all([
+          loadImage(midgroundUrl),
+          loadImage(urls.clouds),
+          loadImage(winterUrls.cat),
+          import('./meadow-winter'),
+        ]);
+        if (tornDown) return;
+        const winter = createWinter(winterCatImg);
+        layers = { midground, clouds, floraAtlas: null, cat: winter.cat, winter };
+      } else {
+        const midgroundUrl = isCompact ? urls.midgroundMobile : urls.midgroundDesktop;
+        const [midground, clouds, floraAtlas, catRig, { createCat }] = await Promise.all([
+          loadImage(midgroundUrl),
+          loadImage(urls.clouds),
+          loadImage(urls.floraAtlas),
+          loadImage(urls.catRig),
+          import('./meadow-cat'),
+        ]);
+        if (tornDown) return;
+        layers = { midground, clouds, floraAtlas, cat: createCat(catRig), winter: null };
+      }
       ready = true;
       loading = false;
       syncButton();
