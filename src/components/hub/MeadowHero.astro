@@ -10,6 +10,7 @@ import catRig from '../../assets/hub/cat-rig.webp';
 import { HUB_HERO, skyTheme } from '../../config/themes';
 import { MEADOW_FOCAL, skyClipPath, type MeadowLayerUrls } from '../../config/meadow-scene';
 import M31Picture from '../M31Picture.astro';
+import SceneControls from './SceneControls.astro';
 
 const hasVideo = Boolean(HUB_HERO.video && (HUB_HERO.video.webm || HUB_HERO.video.mp4));
 
@@ -104,6 +105,7 @@ const layerUrls: MeadowLayerUrls = {
       <p>{lede.map((part) => (part.href ? <a href={part.href}>{part.text}</a> : part.text))}</p>
     </div>
   </div>
+  <SceneControls />
 </section>
 
 <style>
@@ -112,9 +114,7 @@ const layerUrls: MeadowLayerUrls = {
     --hero-scrim-rgb: 246, 242, 234;
     --hero-scrim-alpha: 0.5;
     --hero-fade-mid: #f6f2ea;
-    --hero-fade-start: 84%;
-    --hero-fade-mid-stop: 96%;
-    --hero-mask-start: 94%;
+    --hero-band: clamp(24px, 4vw, 40px);
     --sky-veil: none;
     --fx: var(--fx-wide);
     --fy: var(--fy-base);
@@ -126,6 +126,12 @@ const layerUrls: MeadowLayerUrls = {
     flex-direction: column;
     justify-content: space-between;
     overflow: hidden;
+  }
+  :global(.hub-page[data-has-more='false']) .meadow-hero {
+    min-height: 100vh;
+    min-height: 100svh;
+    height: 100vh;
+    height: 100svh;
   }
   .meadow-stage {
     position: absolute;
@@ -179,24 +185,10 @@ const layerUrls: MeadowLayerUrls = {
   #meadow-canvas.is-ready {
     opacity: 1;
   }
-  /* 底部先降到过渡色，再整体淡出，露出正文背景，不留接缝 */
-  .meadow-stage {
-    -webkit-mask-image: linear-gradient(180deg, #000 var(--hero-mask-start), transparent 100%);
-    mask-image: linear-gradient(180deg, #000 var(--hero-mask-start), transparent 100%);
-  }
-  .meadow-stage::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: linear-gradient(
-      180deg,
-      transparent var(--hero-fade-start),
-      color-mix(in srgb, var(--hero-fade-mid) 22%, transparent) calc(var(--hero-fade-start) + (var(--hero-fade-mid-stop) - var(--hero-fade-start)) * 0.35),
-      color-mix(in srgb, var(--hero-fade-mid) 68%, transparent) calc(var(--hero-fade-start) + (var(--hero-fade-mid-stop) - var(--hero-fade-start)) * 0.72),
-      var(--hero-fade-mid) var(--hero-fade-mid-stop),
-      var(--hub-bg, var(--bg)) 100%
-    );
+  /* 仅在下方有卡片区时，让画面最底 --hero-band 透明渐隐，直接露出卡片区实际合成背景，全天零色差接缝；无卡片时全屏满画幅不截断 */
+  :global(.hub-page[data-has-more='true']) .meadow-stage {
+    -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - var(--hero-band)), transparent 100%);
+    mask-image: linear-gradient(180deg, #000 calc(100% - var(--hero-band)), transparent 100%);
   }
   /* 点击区与画面用同一套 cover 几何：外框随首屏裁切，链接再按山脊和屋顶剪出天空 */
   .sky-gate {
@@ -382,7 +374,7 @@ const layerUrls: MeadowLayerUrls = {
     }
   }
   @media (max-width: 640px) {
-    .meadow-hero {
+    :global(.hub-page[data-has-more='true']) .meadow-hero {
       min-height: clamp(420px, 64svh, 560px);
     }
     .hero-copy::before {

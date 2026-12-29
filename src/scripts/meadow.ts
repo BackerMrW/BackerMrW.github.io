@@ -15,6 +15,7 @@ import {
   getFocalPoint,
   NARROW_VIEW,
   getViewportTier,
+  groundColor,
   isDaylightPosterWindow,
   paintSky,
   parseDebugSkyMinutes,
@@ -162,7 +163,7 @@ interface MeadowScene {
   live(): boolean;
   /** 画面第一次出现时回调 */
   onShown(run: () => void): void;
-  /** 小猫跟着抬头，并交出过渡需要的画面数据 */
+  /** 交出抬头过渡需要的画面数据 */
   lookUp(): FlightScene | null;
 }
 
@@ -192,15 +193,11 @@ export function initMeadow(): MeadowScene | undefined {
 
   const pauseLabel = btn?.dataset.labelPause || '暂停动态';
   const resumeLabel = btn?.dataset.labelResume || '恢复动态';
-  const pauseAria = btn?.dataset.ariaPause || '暂停首页动态画面';
-  const resumeAria = btn?.dataset.ariaResume || '恢复首页动态画面';
 
   const syncButton = () => {
     if (!btn) return;
     btn.hidden = false;
     btn.textContent = paused ? resumeLabel : pauseLabel;
-    btn.setAttribute('aria-pressed', String(paused));
-    btn.setAttribute('aria-label', paused ? resumeAria : pauseAria);
   };
 
   // 模式 A：循环视频背景最高优先
@@ -321,6 +318,7 @@ export function initMeadow(): MeadowScene | undefined {
 
   let domKey = '';
   let onRoof = false;
+  const root = document.documentElement;
   const page = hero.closest<HTMLElement>('.hub-page');
   const applyHeroAtmosphereDom = (atmo: SkyAtmosphere, clock: SkyClock) => {
     lastTone = atmo.titleTone;
@@ -329,7 +327,7 @@ export function initMeadow(): MeadowScene | undefined {
     const cat = onRoof ? 'roof' : 'lawn';
     if (hero.dataset.cat !== cat) hero.dataset.cat = cat;
     const nightStr = atmo.nightFactor.toFixed(3);
-    const key = [atmo.titleTone, atmo.phase, atmo.heroFadeMid, atmo.heroFadeStartPct, atmo.heroMaskStartPct, atmo.pageBg, nightStr, atmo.scrimAlpha, atmo.skyStops].join();
+    const key = [atmo.titleTone, atmo.phase, atmo.heroFadeMid, atmo.groundMultiply, atmo.pageBg, nightStr, atmo.scrimAlpha, atmo.skyStops].join();
     if (key === domKey) return;
     domKey = key;
     // 分层素材到齐之前，先给白天底图罩上此刻的天色，夜里打开不会闪一下白天
@@ -341,9 +339,8 @@ export function initMeadow(): MeadowScene | undefined {
     hero.style.setProperty('--hero-scrim-rgb', atmo.scrimRgb);
     hero.style.setProperty('--hero-scrim-alpha', String(atmo.scrimAlpha));
     hero.style.setProperty('--hero-fade-mid', atmo.heroFadeMid);
-    hero.style.setProperty('--hero-fade-start', `${atmo.heroFadeStartPct}%`);
-    hero.style.setProperty('--hero-fade-mid-stop', `${atmo.heroFadeMidPct}%`);
-    hero.style.setProperty('--hero-mask-start', `${atmo.heroMaskStartPct}%`);
+    root.style.setProperty('--hub-ground', groundColor(atmo));
+    root.style.setProperty('--hub-bg', atmo.pageBg);
     page?.style.setProperty('--hub-bg', atmo.pageBg);
     page?.style.setProperty('--hub-night', nightStr);
   };
@@ -822,11 +819,11 @@ export function initMeadow(): MeadowScene | undefined {
     return { x: (e.clientX - rect.left - xf.offsetX) / xf.scale, y: (e.clientY - rect.top - xf.offsetY) / xf.scale, scale: xf.scale };
   };
 
-  // 逗猫：鼠标停一会儿会回头，点一下立刻回头。它只是摆设，不抢天空和链接的点击
+  // 逗猫：鼠标停一会儿或点一下会轻轻抖耳朵。它只是摆设，不抢天空和链接的点击
   const skyLink = document.getElementById('sky-link');
   let petTimer = 0;
   const onCat = (e: MouseEvent, minPx: number) => {
-    const control = e.target instanceof Element ? e.target.closest('a, button') : null;
+    const control = e.target instanceof Element ? e.target.closest('a, button, .scene-controls') : null;
     if (!layers || !shown || (control && control !== skyLink)) return null;
     const at = toScene(e, hero.getBoundingClientRect());
     // 手指点得没那么准：命中范围至少补到 44 像素宽
@@ -938,7 +935,7 @@ export function initMeadow(): MeadowScene | undefined {
   };
 
   window.addEventListener('resize', onResize, { passive: true });
-  // 页脚按钮出现、字体换上都会挪动文字，随时跟着量
+  // 字体换上或视口变化会挪动文字，随时跟着量
   const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onResize);
   resized?.observe(hero);
   if (copy) resized?.observe(copy);
@@ -986,7 +983,6 @@ export function initMeadow(): MeadowScene | undefined {
     },
     lookUp() {
       if (!layers || !shown || tornDown) return null;
-      layers.cat.touch('up');
       pointer.want = 0;
       const clock = currentClock();
       const atmo = sampleSkyAtmosphere(clock.sceneMinutes, lastTone, textRegion, clock.lat < 0);

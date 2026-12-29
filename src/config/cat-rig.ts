@@ -14,6 +14,7 @@ export const CAT_ATLAS = {
   base: { x: 822, y: 560 },
   body: [0, 100, 160, 174, 290, 376] as Part,
   heads: {
+    /** 背对镜头的静帧，不含耳朵；front 指默认朝向，不是正脸 */
     front: [0, 0, 104, 96, 296, 232],
     half: [104, 0, 104, 96, 296, 232],
     back: [208, 0, 104, 96, 296, 232],
@@ -45,147 +46,72 @@ export const CAT_HIT = [[804, 495, 846, 564], [846, 532, 869, 565]] as const;
 /** 坐在屋脊上时尾巴垂在瓦面上，不往旁边伸（同样按草坡上的坐标写） */
 export const CAT_ROOF_HIT = [CAT_HIT[0], [832, 545, 852, 584]] as const;
 
-export type CatTouchKind = 'hover' | 'tap' | 'up';
+export type CatEar = 'L' | 'R';
+export type CatTouchKind = 'hover' | 'tap';
 export interface CatTouch {
+  /** 小猫时钟的秒数，与 sampleCatPose 的 tSec 同一时间轴 */
   readonly at: number;
   readonly kind: CatTouchKind;
 }
 
 export interface CatPose {
-  /** 呼吸 0–1 */
+  /** 呼吸，0–1 */
   readonly breath: number;
-  /** 整条尾巴的弯曲、尾尖额外的弯曲（度） */
-  readonly tailBend: number;
-  readonly tailTip: number;
-  /** 抬头角度，正数为抬起 */
-  readonly headDeg: number;
+  /** 耳朵转角（度），恒 ≥ 0；左右方向由绘制侧决定 */
   readonly earLDeg: number;
   readonly earRDeg: number;
-  readonly head: CatHead;
-  /** 换画时的上一张，mix 从 0 到 1 */
-  readonly prevHead: CatHead;
-  readonly mix: number;
-  /** 正在做大动作 */
-  readonly busy: boolean;
 }
 
-type EventKind = 'tail' | 'up' | 'back' | 'earL' | 'earR';
-interface CatEvent {
+export interface CatEvent {
   readonly at: number;
-  readonly kind: EventKind;
+  readonly ear: CatEar;
 }
 
-/** 动作表的循环长度（秒）与大动作起点的最小间隔 */
 export const CAT_LOOP_SEC = 240;
-export const CAT_MIN_GAP_SEC = 5;
-const DURATION: Readonly<Record<EventKind, number>> = { tail: 3.4, up: 4.2, back: 3.1, earL: 0.42, earR: 0.42 };
-/** 每种动作隔多久来一次 */
-const EVERY = {
-  day: { tail: [10, 16], up: [20, 35], back: [45, 70] },
-  night: { tail: [10, 16], up: [10, 17], back: null },
-} as const;
+/** 一次逗猫动作的总长，播放中不重新触发 */
+export const CAT_TOUCH_SEC = 0.56;
+const IDLE_SEC = 0.42;
 
-function schedule(night: boolean): readonly CatEvent[] {
-  let seed = night ? 71 : 29;
+function schedule(): CatEvent[] {
+  let seed = 29;
   const random = (lo: number, hi: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return lo + (seed / 4294967296) * (hi - lo);
   };
-  const every = night ? EVERY.night : EVERY.day;
-  const next = { tail: 1.2, up: random(6.4, 7.4), back: every.back ? random(16, 22) : Infinity };
   const events: CatEvent[] = [];
-  let last = -CAT_MIN_GAP_SEC;
-  for (;;) {
-    const kind = (['tail', 'up', 'back'] as const).reduce((a, b) => (next[b] < next[a] ? b : a));
-    const at = Math.max(next[kind], last + CAT_MIN_GAP_SEC);
-    if (at > CAT_LOOP_SEC - CAT_MIN_GAP_SEC) break;
-    events.push({ at, kind });
-    last = at;
-    const gap = every[kind];
-    next[kind] = gap ? at + random(gap[0], gap[1]) : Infinity;
-  }
-  for (let at = random(3, 5); at < CAT_LOOP_SEC - 1; at += random(12, 20)) {
-    events.push({ at, kind: random(0, 1) < 0.5 ? 'earL' : 'earR' });
+  for (let at = random(3, 5); at + IDLE_SEC <= CAT_LOOP_SEC; at += random(12, 20)) {
+    events.push({ at, ear: random(0, 1) < 0.5 ? 'L' : 'R' });
   }
   return events;
 }
 
-export const CAT_EVENTS = { day: schedule(false), night: schedule(true) } as const;
+/** 日夜共用一张抖耳表，按 at 升序 */
+export const CAT_EVENTS: readonly CatEvent[] = schedule();
 
-// 回头：放慢侧身过渡 → 柔和看你 → 慢慢眨眼 → 从容转回去
-const LOOK: readonly (readonly [number, CatHead])[] = [
-  [0, 'half'], [0.28, 'back'], [1.15, 'blink'], [1.55, 'back'], [2.62, 'half'], [2.9, 'front'],
-];
-/** 转头柔和过渡不生硬弹跳；眨眼慢慢合上 */
-const SWAP_SEC = { turn: 0.12, blink: 0.16 };
-/** 已完全转过来正视访客时的回溯起点（供重复逗猫无缝续看） */
-export const CAT_LOOK_HOLD_SEC = LOOK[1][0] + SWAP_SEC.turn + 0.02;
+function flick(age: number, duration: number, peak: number): number {
+  return age <= 0 || age >= duration ? 0 : peak * Math.sin(Math.PI * age / duration) ** 2;
+}
 
-const ease = (x: number) => {
-  const v = Math.min(1, Math.max(0, x));
-  return v * v * v * (v * (v * 6 - 15) + 10);
-};
-/** 0 → 1 → 0：用 rise 秒起、fall 秒落 */
-const hold = (u: number, total: number, rise: number, fall: number) => Math.min(ease(u / rise), ease((total - u) / fall));
-/** 耳朵轻柔一抖，无尖锐折返 */
-const flick = (u: number) => (u < 0 || u > DURATION.earL ? 0 : 7 * Math.sin((u / DURATION.earL) * Math.PI) ** 2);
+function doubleFlick(age: number): number {
+  return age < 0.26 ? flick(age, 0.26, 9) : flick(age - 0.26, 0.26, 6);
+}
 
-export function sampleCatPose(tSec: number, night = false, touch: CatTouch | null = null): CatPose {
+export function sampleCatPose(tSec: number, touch?: CatTouch | null): CatPose {
   const t = Math.max(0, tSec);
-  const loop = Math.floor(t / CAT_LOOP_SEC) * CAT_LOOP_SEC;
-  const touchAge = touch ? t - touch.at : Infinity;
-  const looking = touch && touch.kind !== 'up';
-  let tailBend = 0;
-  let headDeg = 0;
-  let earLDeg = 0;
-  let earRDeg = 0;
-  let lookAge = -1;
-  let busy = false;
-
-  for (const { at, kind } of CAT_EVENTS[night ? 'night' : 'day']) {
-    const start = loop + at;
-    const u = t - start;
-    if (u < 0 || u > DURATION[kind]) continue;
-    if (kind === 'earL') earLDeg = flick(u);
-    else if (kind === 'earR') earRDeg = flick(u);
-    else {
-      busy = true;
-      if (kind === 'tail') tailBend = 18 * Math.sin((u / DURATION.tail) * Math.PI * 2) * Math.sin((u / DURATION.tail) * Math.PI) ** 1.4;
-      // 被人逗的时候，自己安排的抬头和回头让位
-      else if (looking && start > touch.at - 4 && start < touch.at + 3.8) continue;
-      else if (kind === 'up') headDeg = 8.2 * hold(u, DURATION.up, 1.15, 1.05);
-      else lookAge = u;
-    }
+  const phase = t % CAT_LOOP_SEC;
+  let earLDeg = 0, earRDeg = 0;
+  for (const { at, ear } of CAT_EVENTS) {
+    if (phase < at) break;
+    if (phase >= at + IDLE_SEC) continue;
+    const angle = flick(phase - at, IDLE_SEC, 7);
+    if (ear === 'L') earLDeg = angle;
+    else earRDeg = angle;
+    break;
   }
-  if (touch && touchAge >= 0) {
-    if (touch.kind === 'up' && touchAge < DURATION.up) {
-      headDeg = Math.max(headDeg, 8.4 * hold(touchAge, DURATION.up, 0.42, 0.85));
-      busy = true;
-    } else if (looking && touchAge < DURATION.back) {
-      lookAge = touchAge;
-      busy = true;
-      if (touch.kind === 'tap') tailBend -= 18 * hold(touchAge, 2.2, 0.5, 1.1);
-    }
+  if (touch && touch.at <= tSec && t < touch.at + CAT_TOUCH_SEC) {
+    const age = t - touch.at;
+    earLDeg = Math.max(earLDeg, doubleFlick(age));
+    earRDeg = Math.max(earRDeg, doubleFlick(age - 0.04));
   }
-
-  let head: CatHead = 'front';
-  let prevHead: CatHead = 'front';
-  let mix = 1;
-  if (lookAge >= 0) {
-    for (const [at, face] of LOOK) {
-      if (lookAge < at) break;
-      prevHead = head;
-      head = face;
-      const blinking = face === 'blink' || prevHead === 'blink';
-      mix = Math.min(1, (lookAge - at) / (blinking ? SWAP_SEC.blink : SWAP_SEC.turn));
-    }
-    headDeg += 1.6 * hold(lookAge, LOOK[LOOK.length - 1][0], 0.65, 0.75);
-  }
-
-  return {
-    breath: (1 - Math.cos((2 * Math.PI * t) / 4.8)) / 2,
-    tailBend,
-    tailTip: 6.5 * Math.sin((2 * Math.PI * t) / 5.2) + 2.5 * Math.sin((2 * Math.PI * t) / 3.3),
-    headDeg, earLDeg, earRDeg, head, prevHead, mix, busy,
-  };
+  return { breath: (1 - Math.cos(2 * Math.PI * t / 4.8)) / 2, earLDeg, earRDeg };
 }

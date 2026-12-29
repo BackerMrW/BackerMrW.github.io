@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CAT_ATLAS, CAT_EVENTS, CAT_HIT, CAT_LOOK_HOLD_SEC, CAT_LOOP_SEC, CAT_MIN_GAP_SEC, sampleCatPose } from '../../src/config/cat-rig.ts';
+import { CAT_ATLAS, CAT_EVENTS, CAT_HIT, CAT_LOOP_SEC, CAT_TOUCH_SEC, sampleCatPose } from '../../src/config/cat-rig.ts';
 import { MEADOW_ASSET_BUDGETS } from '../../src/config/meadow-scene.ts';
-
-const big = (night) => CAT_EVENTS[night ? 'night' : 'day'].filter((e) => ['tail', 'up', 'back'].includes(e.kind)).sort((a, b) => a.at - b.at);
 
 test('图集矩形都在画面内、互不重叠', () => {
   const { width, height, maxBytes } = MEADOW_ASSET_BUDGETS.catRig;
@@ -16,55 +14,90 @@ test('图集矩形都在画面内、互不重叠', () => {
   for (const [x0, y0, x1, y1] of CAT_HIT) assert.ok(x1 > x0 && y1 > y0);
 });
 
-test('动作表：两秒内甩尾，6～10 秒第一次抬头，大动作不扎堆，夜里不主动回头但更常抬头', () => {
-  for (const night of [false, true]) {
-    const pace = night ? 0.75 : 1; // 夜里时钟走得慢
-    const events = big(night);
-    assert.equal(events[0].kind, 'tail');
-    assert.ok(events[0].at / pace <= 2);
-    const up = events.find((e) => e.kind === 'up').at / pace;
-    assert.ok(up >= 6 && up <= 10, `${up}`);
-    for (let i = 1; i < events.length; i++) assert.ok(events[i].at - events[i - 1].at >= CAT_MIN_GAP_SEC);
-    assert.ok(events.at(-1).at + CAT_MIN_GAP_SEC <= CAT_LOOP_SEC, '循环首尾也要留出间隔');
-  }
-  const count = (night, kind) => big(night).filter((e) => e.kind === kind).length;
-  assert.ok(count(false, 'back') >= 3);
-  assert.equal(count(true, 'back'), 0);
-  assert.ok(count(true, 'up') >= count(false, 'up') * 1.5);
+test('静止时只返回呼吸和左右耳角度，未来的触碰不生效', () => {
+  const rest = { breath: 0, earLDeg: 0, earRDeg: 0 };
+  assert.deepEqual(Object.keys(sampleCatPose(0)).sort(), ['breath', 'earLDeg', 'earRDeg']);
+  assert.deepEqual(sampleCatPose(0), rest);
+  assert.deepEqual(sampleCatPose(-1), rest);
+  assert.deepEqual(sampleCatPose(1, { at: 1.1, kind: 'tap' }), sampleCatPose(1, null));
 });
 
-test('姿势只由时间决定，幅度有界，逐帧连续', () => {
-  for (const night of [false, true]) {
-    let prev = sampleCatPose(0, night);
-    for (let i = 1; i <= CAT_LOOP_SEC * 60 * 1.1; i++) {
-      const t = i / 60;
-      const p = sampleCatPose(t, night);
-      if (i % 997 === 0) assert.deepEqual(sampleCatPose(t, night), p);
-      assert.ok(p.breath >= 0 && p.breath <= 1);
-      assert.ok(Math.abs(p.tailBend) <= 38 && Math.abs(p.tailTip) <= 20);
-      assert.ok(p.headDeg >= 0 && p.headDeg <= 9 && p.earLDeg >= 0 && p.earLDeg <= 13 && p.earRDeg >= 0 && p.earRDeg <= 13);
-      assert.ok(p.mix >= 0 && p.mix <= 1);
-      assert.ok(Math.abs(p.tailBend - prev.tailBend) < 4 && Math.abs(p.headDeg - prev.headDeg) < 0.7, `t=${t}`);
-      if (night) assert.equal(p.head, 'front');
-      prev = p;
-    }
+test('抖耳表：首次 3–5 秒，之后每 12–20 秒，左右耳都有且不跨循环', () => {
+  assert.equal(CAT_LOOP_SEC, 240);
+  assert.ok(CAT_EVENTS[0].at >= 3 && CAT_EVENTS[0].at <= 5);
+  assert.deepEqual(new Set(CAT_EVENTS.map(e => e.ear)), new Set(['L', 'R']));
+  for (let i = 1; i < CAT_EVENTS.length; i++) {
+    const gap = CAT_EVENTS[i].at - CAT_EVENTS[i - 1].at;
+    assert.ok(gap >= 12 && gap <= 20, `gap=${gap}`);
   }
-  assert.deepEqual(sampleCatPose(-1), sampleCatPose(0));
+  assert.ok(CAT_EVENTS.at(-1).at + 0.42 <= CAT_LOOP_SEC);
 });
 
-test('被点到时立刻回头、眨眼再转回去；自己安排的动作让位', () => {
-  for (const at of [3, 40.2, 100, big(false).find((e) => e.kind === 'back').at + 0.5]) {
-    const seen = [];
-    for (let u = 0; u < 3.2; u += 1 / 60) {
-      const { head } = sampleCatPose(at + u, false, { at, kind: 'tap' });
-      if (seen.at(-1) !== head) seen.push(head);
-    }
-    assert.deepEqual(seen, ['half', 'back', 'blink', 'back', 'half', 'front'], `at=${at}`);
+const ears = ['earLDeg', 'earRDeg'];
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
+function peaks(frames, key) {
+  const indices = [];
+  for (let i = 1; i < frames.length - 1; i++) {
+    if (frames[i][key] > frames[i - 1][key] && frames[i][key] >= frames[i + 1][key]) indices.push(i);
   }
-  // 已经回头正视时再次逗猫，无缝续看，不会退回侧脸
-  const reTouch = sampleCatPose(20, false, { at: 20 - CAT_LOOK_HOLD_SEC, kind: 'tap' });
-  assert.equal(reTouch.head, 'back');
-  assert.equal(reTouch.mix, 1);
-  // 点天空时跟着抬头
-  assert.ok(sampleCatPose(50.5, false, { at: 50, kind: 'up' }).headDeg > 8);
+  return indices;
+}
+
+test('60fps 跨循环：呼吸与耳角连续有界，闲置每次只有单耳一个峰', () => {
+  const frames = [sampleCatPose(0)];
+  for (let i = 1; i <= CAT_LOOP_SEC * 60 * 1.1; i++) {
+    const t = i / 60;
+    const p = sampleCatPose(t);
+    if (i % 997 === 0) assert.deepEqual(sampleCatPose(t), p);
+    assert.ok(p.breath >= 0 && p.breath <= 1);
+    near(p.breath, (1 - Math.cos(2 * Math.PI * t / 4.8)) / 2);
+    assert.ok(p.earLDeg === 0 || p.earRDeg === 0);
+    for (const key of ears) {
+      assert.ok(p[key] >= 0 && p[key] <= 9);
+      assert.ok(Math.abs(p[key] - frames[i - 1][key]) < 2.5, `${key} t=${t}`);
+    }
+    frames.push(p);
+  }
+  for (const key of ears) {
+    const expected = [];
+    for (const start of [0, CAT_LOOP_SEC]) for (const { at, ear } of CAT_EVENTS) {
+      const t = start + at;
+      if (key !== `ear${ear}Deg` || t + 0.21 > (frames.length - 1) / 60) continue;
+      expected.push(Math.round((t + 0.21) * 60));
+      near(sampleCatPose(t + 0.105)[key], 3.5);
+      near(sampleCatPose(t + 0.21)[key], 7);
+      near(sampleCatPose(t + 0.42)[key], 0);
+    }
+    assert.deepEqual(peaks(frames, key), expected);
+  }
+});
+
+test('逗猫：两耳各弹 9°、6°，右耳晚 40ms，结束时归零', () => {
+  assert.equal(CAT_TOUCH_SEC, 0.56);
+  const at = 1;
+  const frames = Array.from({ length: 57 }, (_, i) => {
+    const t = at + i / 100;
+    const p = sampleCatPose(t, { at, kind: 'tap' });
+    assert.deepEqual(p, sampleCatPose(t, { at, kind: 'hover' }));
+    return p;
+  });
+  for (const key of ears) {
+    const indices = peaks(frames, key);
+    assert.deepEqual(indices, key === 'earLDeg' ? [13, 39] : [17, 43]);
+    near(frames[indices[0]][key], 9);
+    near(frames[indices[1]][key], 6);
+    assert.equal(frames.at(-1)[key], 0);
+  }
+});
+
+test('重叠时每只耳朵独立取闲置和触碰的较大角度', () => {
+  for (const { at } of CAT_EVENTS) {
+    for (let i = 0; i <= 34; i++) {
+      const age = i / 60;
+      const idle = sampleCatPose(at + age);
+      const touch = sampleCatPose(age, { at: 0, kind: 'tap' });
+      const both = sampleCatPose(at + age, { at, kind: 'tap' });
+      for (const key of ears) near(both[key], Math.max(idle[key], touch[key]));
+    }
+  }
 });

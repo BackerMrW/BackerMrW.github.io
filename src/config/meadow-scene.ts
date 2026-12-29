@@ -134,7 +134,7 @@ export const MEADOW_BREAKPOINTS = {
 export const MEADOW_FOCAL: Readonly<{ desktop: FocalPoint; mobile: FocalPoint; wideFy: number }> = {
   desktop: { fx: 0.50, fy: 0.36 },
   mobile: { fx: 0.72, fy: 0.36 },
-  /** 视口宽高比 ≥ 9/5 时多裁一点天空，小猫和草地才不会落进底部渐隐 */
+  /** 视口宽高比 ≥ 9/5 时多裁一点天空，小猫和草地留在画面里 */
   wideFy: 0.7,
 } as const;
 

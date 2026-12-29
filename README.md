@@ -41,8 +41,8 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 ## 替换主页首屏底图、分层素材或循环视频
 
 - **换底图与分层动态素材**：首屏默认使用 Canvas2D 五层物理动态引擎（晴空、双层飘云、静止中景小屋、地面云影与点缀草簇、会动的小猫），素材位于 `src/assets/hub/`（`meadow-hero.webp`、`midground-desktop.webp`、`midground-mobile.webp`、`clouds.webp`、`flora-atlas.webp`、`cat-rig.webp`）。银河贴图 `milky-way.webp` 单独生成，见下文「首屏天空」。更新源图后运行 `node scripts/build-meadow-assets.mjs --src <源图目录>` 即可自动剥离元数据、压缩并核验移动端体积预算；运行 `node scripts/build-meadow-assets.mjs --check-only` 可校验现有产物。
-- **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，页脚「暂停动态」按钮同步控制播放与暂停。
-- **小猫**：姿势、动作节奏和各部件在图集里的位置都在 `src/config/cat-rig.ts`（纯函数，单元测试直接核对），绘制与逗猫互动在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置（`CAT_ATLAS.base`）或换图集后要重新合成底图，否则动态画面接管时会跳一下；夜里小猫在屋顶，底图上的那只由 `empty-lawn.webp`（从 `midground-desktop.webp` 裁出的同一块草地，边缘羽化）盖住，要一起换。
+- **换循环视频**：把无声循环 `.webm` / `.mp4` 放入 `public/`（或打包静态资源）并在 `src/config/themes.ts` 的 `HUB_HERO.video` 填入路径，首页首屏会自动优先切换为 `<video muted loop playsinline>`，不加载分层纹理，画面右下角的「暂停动态」按钮同步控制播放与暂停。
+- **小猫**：平时只有全身缓慢呼吸，每隔十几秒单耳轻抖一次；鼠标停一会儿或点一下，两只耳朵连弹两下。头、身体和尾巴的姿势固定。动作节奏和各部件在图集里的位置都在 `src/config/cat-rig.ts`（纯函数，单元测试直接核对），绘制与逗猫互动在 `src/scripts/meadow-cat.ts`。静态底图 `meadow-hero.webp` 里也画着同一位置的小猫，挪动位置（`CAT_ATLAS.base`）或换图集后要重新合成底图，否则动态画面接管时会跳一下；夜里小猫在屋顶，底图上的那只由 `empty-lawn.webp`（从 `midground-desktop.webp` 裁出的同一块草地，边缘羽化）盖住，要一起换。
 - **交互示意归属**：`SATELLITES` 里填了 `parent` 的示意只从所属主题页进入；不填则会单独列在主页和账户页。
 
 ## 首屏天空

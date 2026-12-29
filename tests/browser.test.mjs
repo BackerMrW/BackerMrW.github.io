@@ -60,6 +60,22 @@ const clickPlay = async (page) => {
   await page.waitForFunction(() => !document.getElementById('btnPlay').disabled, null, { timeout: 90000 });
   await page.evaluate(() => document.getElementById('btnPlay').click());
 };
+/** 截图里按像素取相对亮度 */
+const luminanceMap = async (png) => {
+  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const linear = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  const at = (x, y) => {
+    const i = (y * info.width + x) * 3;
+    return 0.2126 * linear(data[i]) + 0.7152 * linear(data[i + 1]) + 0.0722 * linear(data[i + 2]);
+  };
+  return { at, width: info.width, height: info.height };
+};
+const apart = (a, b) => a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5;
+/** 等动态画面完全显现，文字换色的过渡也结束 */
+const settled = async (page) => {
+  await page.waitForSelector('#meadow-canvas.is-ready');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('meadow-canvas')).opacity === '1' && !document.getAnimations().some((a) => a.playState === 'running'));
+};
 const canvasData = (page) => page.evaluate(() => [...document.querySelectorAll('#sky canvas')].map((c) => c.toDataURL()).join());
 
 describe('框架主页 /', { concurrency: 4 }, () => {
@@ -82,26 +98,132 @@ describe('框架主页 /', { concurrency: 4 }, () => {
   });
 
   for (const [width, height] of [[360, 740], [390, 844], [640, 800], [768, 1024], [1280, 720], [1440, 900], [844, 390]]) {
-    test(`${width}×${height}：无横向滚动、胶囊导航与标题无重叠且零控制台错误`, async () => {
-      const { context, page, errors } = await open('/', { viewport: { width, height } });
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      // 首屏撑满整屏，页脚紧跟其后，中间不留空档
-      const fit = await page.evaluate(() => ({ gap: document.querySelector('.hub-footer').getBoundingClientRect().top - document.getElementById('meadow-hero').getBoundingClientRect().bottom, page: document.documentElement.scrollHeight - innerHeight }));
-      assert.ok(Math.abs(fit.gap) <= 1, `空档 ${fit.gap}`);
-      if (height >= 640) assert.ok(fit.page <= 1, `多出 ${fit.page}px`);
-      const navBox = await page.locator('.hub-nav').boundingBox();
-      const copyBox = await page.locator('.hero-copy').boundingBox();
-      assert.ok(navBox && copyBox, '导航或标题边界框缺失');
-      const disjoint =
-        navBox.x + navBox.width <= copyBox.x + 0.5 ||
-        copyBox.x + copyBox.width <= navBox.x + 0.5 ||
-        navBox.y + navBox.height <= copyBox.y + 0.5 ||
-        copyBox.y + copyBox.height <= navBox.y + 0.5;
-      assert.ok(disjoint, `导航与标题重叠: nav=${JSON.stringify(navBox)}, copy=${JSON.stringify(copyBox)}`);
-      assert.deepEqual(errors, []);
+    test(`${width}×${height}：白天夜里画面都铺满、四边无白框，控件与标题、导航不重叠`, async () => {
+      for (const [time, ground, brightest] of [['12:30', 'rgb(97, 114, 69)', 0.3], ['23:00', 'rgb(28, 39, 33)', 0.06]]) {
+        const { context, page, errors } = await open('/?skyTime=' + time, { viewport: { width, height } });
+        await settled(page);
+        const fit = await page.evaluate(() => {
+          const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+          const stage = document.querySelector('.meadow-stage');
+          const root = document.documentElement;
+          return {
+            top: hero.top, left: hero.left, right: innerWidth - hero.right, bottom: innerHeight - hero.bottom,
+            overX: root.scrollWidth - innerWidth, overY: root.scrollHeight - innerHeight,
+            ground: getComputedStyle(root).backgroundColor,
+            mask: getComputedStyle(stage).maskImage, after: getComputedStyle(stage, '::after').content,
+          };
+        });
+        const where = `${time} ${JSON.stringify(fit)}`;
+        assert.equal(fit.top, 0, where);
+        for (const v of [fit.left, fit.right, fit.bottom]) assert.ok(Math.abs(v) <= 1, where);
+        assert.ok(fit.overX <= 1 && fit.overY <= 1, where);
+        assert.equal(fit.ground, ground, '页面底色要接着草地');
+        assert.deepEqual([fit.mask, fit.after], ['none', 'none'], '底部不再渐隐');
+
+        // 纸色亮度约 0.89。草地里有白花，所以看整行平均
+        const shot = await luminanceMap(await page.screenshot());
+        for (let y = shot.height - 12; y < shot.height; y++) {
+          let sum = 0;
+          for (let x = 0; x < shot.width; x++) sum += shot.at(x, y);
+          assert.ok(sum / shot.width <= brightest, `${time} 第 ${y} 行亮度 ${(sum / shot.width).toFixed(3)}`);
+        }
+
+        const [nav, copy, controls, button] = await Promise.all(['.hub-nav', '.hero-copy', '.scene-controls', '#breeze-toggle'].map((q) => page.locator(q).boundingBox()));
+        const boxes = JSON.stringify({ nav, copy, controls, button });
+        assert.ok(nav && copy && controls && button, boxes);
+        assert.ok(apart(nav, copy) && apart(controls, copy) && apart(controls, nav), `有重叠 ${boxes}`);
+        assert.ok(controls.x >= 0 && controls.y >= 0, boxes);
+        assert.ok(width - controls.x - controls.width >= 16 && height - controls.y - controls.height >= 16, `离边太近 ${boxes}`);
+        assert.ok(button.width >= 44 && button.height >= 44, `按钮太小 ${boxes}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+  }
+
+  test('首页没有 GitHub 链接，天文页页脚仍有', async () => {
+    const { context, page } = await open('/');
+    assert.equal(await page.locator('a[href*="github.com"]').count(), 0);
+    await page.goto(base + '/astro/');
+    assert.ok(await page.locator('footer a[href*="github.com"]').first().isVisible());
+    await context.close();
+  });
+
+  test('点「本站不设追踪」没有反应，不会穿到后面的画面', async () => {
+    const { context, page, errors } = await open('/?skyTime=12:30');
+    await readyToFly(page);
+    await page.evaluate(() => new MutationObserver(() => { window.flew = true; }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }));
+    const note = await page.locator('.scene-controls .note').boundingBox();
+    const [x, y] = [note.x + note.width / 2, note.y + note.height / 2];
+    assert.equal(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('.scene-controls'), [x, y]), true);
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(400);
+    assert.equal(page.url(), base + '/?skyTime=12:30');
+    assert.equal(await page.evaluate(() => window.flew), undefined);
+    assert.equal(await page.locator('#breeze-toggle').innerText(), '暂停动态');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  for (const [width, height, time] of [[1440, 900, '12:30'], [1440, 900, '18:56'], [390, 844, '23:00']]) {
+    test(`${width}×${height} ${time}：下方有卡片时，底色接卡片区无接缝，控件在过渡带上方`, async () => {
+      // 目前没有真实的卡片，切换状态并插入占位卡片区，同时校验实际像素接缝
+      const { context, page } = await open('/?skyTime=' + time, { viewport: { width, height } });
+      await settled(page);
+      const got = await page.evaluate(() => {
+        const hub = document.querySelector('.hub-page');
+        hub.dataset.hasMore = 'true';
+        const more = document.createElement('div');
+        more.style.height = '240px';
+        document.getElementById('main').appendChild(more);
+        const swatch = document.body.appendChild(document.createElement('i'));
+        swatch.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hub-bg');
+        const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+        const result = {
+          page: getComputedStyle(document.documentElement).backgroundColor, cards: getComputedStyle(swatch).color,
+          mask: getComputedStyle(document.querySelector('.meadow-stage')).maskImage,
+          heroBottom: Math.round(hero.bottom),
+          lift: hero.bottom - document.querySelector('.scene-controls').getBoundingClientRect().bottom,
+        };
+        swatch.remove();
+        return result;
+      });
+      const band = Math.min(40, Math.max(24, width * 0.04));
+      assert.equal(got.page, got.cards);
+      assert.notEqual(got.mask, 'none');
+      assert.ok(Math.abs(got.lift - band - 16) <= 1, JSON.stringify(got));
+      // 校验首屏最后一行与卡片区起始行的实际合成像素，确保白天、暮色 18:56 与深夜均无接缝
+      const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const rowAvg = (y) => [0, 1, 2].map((c) => {
+        let sum = 0;
+        for (let x = 0; x < info.width; x++) sum += data[(y * info.width + x) * 3 + c];
+        return sum / info.width;
+      });
+      const above = rowAvg(got.heroBottom - 1), below = rowAvg(got.heroBottom + 2);
+      const delta = Math.max(...above.map((v, i) => Math.abs(v - below[i])));
+      assert.ok(delta <= 4, `接缝色差 ${delta.toFixed(2)} (${above} vs ${below})`);
       await context.close();
     });
   }
+
+  test('右下角控件在白天、黄昏、夜里都看得清', async () => {
+    for (const time of ['12:30', '18:30', '23:00']) {
+      const { context, page } = await open('/?skyTime=' + time);
+      await settled(page);
+      const ink = await page.locator('.scene-controls').evaluateAll(([el]) => [...el.children].map((c) => getComputedStyle(c).color));
+      assert.deepEqual(ink, ['rgb(246, 242, 234)', 'rgb(246, 242, 234)']);
+      const box = await page.locator('.scene-controls').boundingBox();
+      await page.addStyleTag({ content: '.scene-controls * { color: transparent !important; transition: none !important }' });
+      // 可见的底上下各缩进 5px，再避开 1px 描边和两端圆角
+      const shot = await luminanceMap(await page.screenshot({ clip: { x: box.x + 12, y: box.y + 7, width: box.width - 24, height: box.height - 14 } }));
+      let brightest = 0;
+      for (let y = 0; y < shot.height; y++) for (let x = 0; x < shot.width; x++) brightest = Math.max(brightest, shot.at(x, y));
+      const text = (await luminanceMap(await sharp({ create: { width: 1, height: 1, channels: 3, background: '#f6f2ea' } }).png().toBuffer())).at(0, 0);
+      const ratio = (text + 0.05) / (brightest + 0.05);
+      assert.ok(ratio >= 4.5, `${time} 对比度 ${ratio.toFixed(2)}`);
+      await context.close();
+    }
+  });
 
   test('390×844 手机夜里首次加载不超过 500 KB、无第三方请求且不请求 midground-desktop', async () => {
     const { context, page, requests, responses, errors } = await open('/?skyTime=23:00', {
@@ -139,14 +261,14 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     assert.equal(await canvas.getAttribute('aria-hidden'), 'true');
     assert.equal(await poster.getAttribute('aria-hidden'), 'true');
     assert.equal((await toggle.innerText()).trim(), '暂停动态');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
-    assert.equal(await toggle.getAttribute('aria-label'), '暂停首页动态画面');
+    assert.equal(await page.getByRole('button', { name: '暂停动态', exact: true }).count(), 1);
+    assert.deepEqual(await toggle.evaluate((b) => [b.getAttribute('aria-pressed'), b.getAttribute('aria-label')]), [null, null]);
 
     // 点击暂停：定格当前帧，且 resize 后不崩溃
     await toggle.click();
     assert.equal((await toggle.innerText()).trim(), '恢复动态');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-    assert.equal(await toggle.getAttribute('aria-label'), '恢复首页动态画面');
+    assert.equal(await page.getByRole('button', { name: '恢复动态', exact: true }).count(), 1);
+    assert.deepEqual(await toggle.evaluate((b) => [b.getAttribute('aria-pressed'), b.getAttribute('aria-label')]), [null, null]);
 
     const frozen1 = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
     await page.waitForTimeout(300);
@@ -165,15 +287,11 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.reload({ waitUntil: 'networkidle' });
     await toggle.waitFor({ state: 'visible' });
     assert.equal((await toggle.innerText()).trim(), '恢复动态');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-    assert.equal(await toggle.getAttribute('aria-label'), '恢复首页动态画面');
 
     // 再次点击恢复：淡入接管并恢复动态
     await toggle.click();
     await page.waitForSelector('#meadow-canvas.is-ready');
     assert.equal((await toggle.innerText()).trim(), '暂停动态');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
-    assert.equal(await toggle.getAttribute('aria-label'), '暂停首页动态画面');
 
     assert.deepEqual(errors, []);
     await context.close();
@@ -193,8 +311,6 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'day');
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'day');
     assert.equal((await toggle.innerText()).trim(), '恢复动态');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-    assert.equal(await toggle.getAttribute('aria-label'), '恢复首页动态画面');
     assert.equal(
       await page.locator('#meadow-canvas').evaluate((el) => el.classList.contains('is-ready')),
       false,
@@ -221,7 +337,6 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-tone'), 'night');
     assert.equal(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), 'night');
     assert.equal((await toggle.innerText()).trim(), '恢复动态');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
     for (const token of ['midground-desktop', 'clouds', 'flora-atlas', 'cat-rig']) {
       assert.ok(
         requests.some((u) => u.includes(token)),
@@ -237,7 +352,6 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     // 点击动态开关可恢复动态
     await toggle.click();
     assert.equal((await toggle.innerText()).trim(), '暂停动态');
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
 
     assert.deepEqual(errors, []);
     await context.close();
@@ -764,7 +878,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     assert.equal(await page.locator('#meadow-canvas.is-ready').count(), 0);
     release();
     await page.waitForSelector('#meadow-canvas.is-ready');
-    assert.equal(await page.locator('#breeze-toggle').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#breeze-toggle').innerText(), '恢复动态');
     await context.close();
   });
 
@@ -788,40 +902,44 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('点小猫会动但不跳转；暂停后点它没有反应', async () => {
+  test('点小猫，两只耳朵都会抖，但不跳转；暂停后点它没有反应', async (t) => {
     const { context, page, errors } = await open('/?skyTime=12:30');
-    await page.waitForSelector('#meadow-canvas.is-ready');
-    const cat = await page.evaluate(() => {
+    await settled(page);
+    const { cat, ears } = await page.evaluate(async () => {
       const hero = document.getElementById('meadow-hero').getBoundingClientRect();
+      const canvas = document.getElementById('meadow-canvas');
       const k = Math.max(hero.width / 1344, hero.height / 756);
-      const fy = innerWidth / innerHeight >= 9 / 5 ? 0.7 : 0.36;
-      return { x: hero.left + (hero.width - 1344 * k) / 2 + 822 * k, y: hero.top + (hero.height - 756 * k) * fy + 530 * k, k };
+      const left = (hero.width - 1344 * k) / 2, top = (hero.height - 756 * k) * (innerWidth / innerHeight >= 9 / 5 ? 0.7 : 0.36);
+      const s = canvas.width / hero.width;
+      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const read = ([x, y, w, h]) => {
+        const [cw, ch] = [Math.round(w * k * s), Math.round(h * k * s)];
+        g.clearRect(0, 0, cw, ch);
+        g.drawImage(canvas, (left + x * k) * s, (top + y * k) * s, cw, ch, 0, 0, cw, ch);
+        return g.getImageData(0, 0, cw, ch).data;
+      };
+      // 左耳、右耳（场景坐标）；逐帧和上一帧比，取每个通道的平均差
+      const regions = [[806, 496, 11, 12], [819, 496, 10, 12]];
+      const watch = async (ms) => {
+        const diffs = regions.map(() => []);
+        let last = regions.map(read);
+        for (const end = performance.now() + ms; performance.now() < end;) {
+          await new Promise(requestAnimationFrame);
+          const now = regions.map(read);
+          now.forEach((d, i) => diffs[i].push(d.reduce((sum, v, j) => sum + Math.abs(v - last[i][j]), 0) / (d.length * 0.75)));
+          last = now;
+        }
+        return diffs;
+      };
+      const cat = { x: hero.left + left + 822 * k, y: hero.top + top + 530 * k };
+      const calm = (await watch(1500)).map((d) => d.sort((a, b) => a - b)[d.length >> 1]); // 中位数，不受碰巧的闲置抖耳影响
+      document.elementFromPoint(cat.x, cat.y).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: cat.x, clientY: cat.y }));
+      const peak = (await watch(700)).map((d) => Math.max(...d));
+      return { cat, ears: calm.map((v, i) => ({ calm: v, peak: peak[i] })) };
     });
-    // 眼睛一带：背对时是橘色后脑勺，回头后出现深色瞳孔
-    const darkest = () => page.evaluate(({ k }) => {
-      const c = document.getElementById('meadow-canvas');
-      const s = c.width / c.getBoundingClientRect().width;
-      const hero = document.getElementById('meadow-hero').getBoundingClientRect();
-      const fy = innerWidth / innerHeight >= 9 / 5 ? 0.7 : 0.36;
-      const x = (hero.width - 1344 * k) / 2 + 811 * k, y = (hero.height - 756 * k) * fy + 505 * k;
-      const copy = document.createElement('canvas');
-      copy.width = Math.round(16 * k * s);
-      copy.height = Math.round(12 * k * s);
-      const g = copy.getContext('2d');
-      g.drawImage(c, x * s, y * s, copy.width, copy.height, 0, 0, copy.width, copy.height);
-      const d = g.getImageData(0, 0, copy.width, copy.height).data;
-      let min = 999;
-      for (let i = 0; i < d.length; i += 4) min = Math.min(min, d[i] + d[i + 1] + d[i + 2]);
-      return min;
-    }, cat);
-    const calm = await darkest();
-    await page.mouse.click(cat.x, cat.y);
-    let faced = 999;
-    for (let i = 0; i < 40 && faced > calm - 60; i++) {
-      await page.waitForTimeout(50);
-      faced = Math.min(faced, await darkest());
-    }
-    assert.ok(faced <= calm - 60, `点击后没有回头: ${calm} → ${faced}`);
+    // 实测：平时中位数 0.05–0.19（随屏幕刷新率变化）；点击后两耳峰值均为平时的 5–19 倍
+    t.diagnostic(JSON.stringify(ears));
+    ears.forEach(({ calm, peak }, i) => assert.ok(peak >= calm * 4 && peak >= 0.2, `${i ? '右' : '左'}耳没有明显抖动: ${calm} → ${peak}`));
     assert.equal(new URL(page.url()).pathname, '/');
     await page.locator('#breeze-toggle').click();
     const still = await page.evaluate(() => document.getElementById('meadow-canvas').toDataURL());
@@ -870,7 +988,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.goto(base + '/');
     await page.waitForSelector('#meadow-canvas.is-ready');
     await page.locator('#breeze-toggle').click();
-    assert.equal(await page.locator('#breeze-toggle').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#breeze-toggle').innerText(), '恢复动态');
     assert.match(await page.locator('#meadow-hero').getAttribute('data-sky-phase'), /^(twilight|night)$/);
     await context.close();
   });
@@ -881,7 +999,16 @@ describe('框架主页 /', { concurrency: 4 }, () => {
       assert.ok(await page.getByText(text).first().isVisible(), text);
     }
     assert.ok(await page.locator('#meadow-poster').evaluate((img) => img.naturalWidth > 0));
+    assert.equal(await page.locator('.scene-controls').innerText(), '本站不设追踪');
     assert.equal(await page.locator('#breeze-toggle').isVisible(), false);
+    // 分隔点画在按钮的 ::before 上，按钮不生成盒子，点也就没有了
+    const { button, note, controls, bottom } = await page.evaluate(() => {
+      const box = (q) => document.querySelector(q).getBoundingClientRect();
+      return { button: box('#breeze-toggle').width, note: box('.scene-controls .note').width, controls: box('.scene-controls').width, bottom: innerHeight - box('#meadow-hero').bottom };
+    });
+    assert.equal(button, 0);
+    assert.ok(Math.abs(controls - note) < 0.5, `控件 ${controls}，文字 ${note}`);
+    assert.ok(Math.abs(bottom) <= 1);
     await page.mouse.click(700, 200);
     await page.waitForURL('**/astro/');
     await context.close();
@@ -1698,7 +1825,11 @@ describe('其他页面', () => {
         hasCanvas: !!document.getElementById('meadow-canvas'),
         btnHidden: document.getElementById('breeze-toggle')?.hidden ?? false,
         posterVisible: (document.getElementById('meadow-poster')?.naturalWidth ?? 0) > 0,
+        heroGap: Math.abs(innerHeight - document.getElementById('meadow-hero').getBoundingClientRect().bottom),
       }));
+      assert.equal(await page.locator('#breeze-toggle').isVisible(), false);
+      assert.equal(await page.locator('.scene-controls').innerText(), '本站不设追踪');
+      assert.ok(state.heroGap <= 1, `画面离底边 ${state.heroGap}`);
       assert.equal(state.hasCanvas, false);
       assert.equal(state.btnHidden, true);
       assert.equal(state.posterVisible, true);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  SKY_KEYFRAMES, HUB_NAV_PALETTE, HUB_FOOTER_PALETTE, COTTAGE_WINDOWS,
+  SKY_KEYFRAMES, HUB_NAV_PALETTE, SCENE_CONTROL_PALETTE, HUB_GROUND_DAY, groundColor, COTTAGE_WINDOWS,
   sampleSkyAtmosphere, resolveTitleTone, isDaylightPosterWindow, parseDebugSkyMinutes,
   contrastRatio, compositeOver, hexToRgb, relativeLuminance, skyColorAt, paintSky, sunPosition,
   TITLE_REGION, SKY_OUTLINE, skyClipPath, resolvePlace, resolveSkyClock, isRoofTime, solarTimes, toSceneMinutes, debugSkyClock, SCENE_DAY,
@@ -27,10 +27,10 @@ test('breakpoints and cover match CSS on both crop axes', () => {
       assert.ok(Math.abs(c.offsetY + c.drawHeight * focal.fy - height * focal.fy) < 1e-9);
     }
   }
-  // 宽屏多裁天空：常见宽屏上小猫脚底都在底部渐隐之上
+  // 画面占满整屏，宽屏多裁天空，小猫脚底下仍留有草地
   assert.deepEqual(getFocalPoint(false, true), { fx: 0.5, fy: 0.7 });
-  for (const [w, vh, h] of [[1440, 900, 826], [1920, 1080, 1006], [1920, 950, 876], [2560, 1080, 1006], [844, 390, 380], [1366, 650, 576]]) {
-    const c = computeCoverTransform(w, h, getFocalPoint(w <= 640 || w / vh <= 1.1, w / vh >= 9 / 5));
+  for (const [w, h] of [[1440, 900], [1920, 1080], [1920, 950], [2560, 1080], [844, 390], [1366, 650]]) {
+    const c = computeCoverTransform(w, h, getFocalPoint(w <= 640 || w / h <= 1.1, w / h >= 9 / 5));
     assert.ok((c.offsetY + 565 * c.scale) / h < 0.84, `${w}×${h}`);
   }
   assert.deepEqual(computeCoverTransform(100, 50, getFocalPoint(true), { width: 10, height: 10 }),
@@ -154,11 +154,29 @@ test('sunset light comes from the sun side and the sun sets behind the hills', (
   assert.ok(out.every((v, i) => i % 4 !== 3 || v === 255));
 });
 
-test('title, nav, footer and footer button stay readable at every minute', (t) => {
+test('scene controls stay readable even over white', (t) => {
+  const { bg, bgAlpha, ink, accent } = SCENE_CONTROL_PALETTE;
+  const surface = compositeOver(bg, bgAlpha, hexToRgb('#ffffff'));
+  for (const [name, color] of Object.entries({ ink, accent })) {
+    const ratio = contrastRatio(color, surface);
+    t.diagnostic(`${name}: ${ratio}`);
+    assert.ok(ratio >= 4.5);
+  }
+});
+
+test('ground follows the scene light without fade stops', () => {
+  assert.equal(HUB_GROUND_DAY, '#617245');
+  for (const [m, expected] of [[1110, '#4a472a'], [1260, '#1c2822'], [1380, '#1c2721']]) {
+    assert.equal(groundColor(sampleSkyAtmosphere(m)), expected);
+  }
+  const a = sampleSkyAtmosphere(735);
+  for (const key of ['heroMaskStartPct', 'heroFadeStartPct', 'heroFadeMidPct']) assert.ok(!(key in a));
+});
+
+test('title and nav stay readable at every minute', (t) => {
   assert.equal(contrastRatio(hexToRgb('#000000'), hexToRgb('#ffffff')), 21);
   assert.equal(relativeLuminance(hexToRgb('#ffffff')), 1);
   let title = 21, nav = 21, prev, flips = 0;
-  let footer = 21, button = 21;
   for (let m = 0; m < 1440; m++) {
     const tracked = sampleSkyAtmosphere(m, prev);
     assert.equal(tracked.titleTone, resolveTitleTone(tracked.titleBgLuminance, prev));
@@ -177,15 +195,10 @@ test('title, nav, footer and footer button stay readable at every minute', (t) =
         nav = Math.min(nav, contrastRatio(palette.ink, compositeOver(palette.bg, palette.bgAlpha, bg)));
       }
       assert.ok(title >= 4.5 && nav >= 4.5, `minute ${m}: title ${title}, nav ${nav}`);
-      const p = HUB_FOOTER_PALETTE[a.titleTone];
-      const footerBg = compositeOver(p.bg, p.bgAlpha, hexToRgb(a.pageBg));
-      footer = Math.min(footer, contrastRatio(p.ink, footerBg));
-      button = Math.min(button, contrastRatio(p.btnInk, compositeOver(p.btnBg, p.btnBgAlpha, footerBg)));
-      assert.ok(footer >= 4.5 && button >= 4.5, `minute ${m}: footer ${footer}, button ${button}`);
     }
   }
   assert.equal(flips, 2, '一天只在清晨和黄昏各换一次字色');
-  t.diagnostic(`Minimum contrast: title ${title}, nav ${nav}, footer ${footer}, button ${button}`);
+  t.diagnostic(`Minimum contrast: title ${title}, nav ${nav}`);
 });
 
 test('tone retains its state at both hysteresis boundaries', () => {
@@ -205,6 +218,7 @@ test('poster window is inclusive and all night layers are disabled throughout', 
     assert.equal(isDaylightPosterWindow(m - 1440), inside);
     if (!inside) continue;
     const a = sampleSkyAtmosphere(m, 'night');
+    assert.equal(groundColor(a), '#617245');
     assert.equal(a.titleTone, 'day');
     for (const key of ['groundMultiply', 'cloudTop', 'cloudBase']) assert.equal(a[key], '#ffffff');
     assert.equal(a.heroFadeMid, '#f6f2ea');
