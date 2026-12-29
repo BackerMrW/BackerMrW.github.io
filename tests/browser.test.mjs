@@ -165,32 +165,43 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  for (const [width, height, time] of [[1440, 900, '12:30'], [390, 844, '23:00']]) {
-    test(`${width}×${height} ${time}：下方有卡片时，底色接卡片区，控件在过渡带上方`, async () => {
-      // 目前没有真实的卡片，只切换样式状态
+  for (const [width, height, time] of [[1440, 900, '12:30'], [1440, 900, '18:56'], [390, 844, '23:00']]) {
+    test(`${width}×${height} ${time}：下方有卡片时，底色接卡片区无接缝，控件在过渡带上方`, async () => {
+      // 目前没有真实的卡片，切换状态并插入占位卡片区，同时校验实际像素接缝
       const { context, page } = await open('/?skyTime=' + time, { viewport: { width, height } });
       await settled(page);
       const got = await page.evaluate(() => {
         const hub = document.querySelector('.hub-page');
         hub.dataset.hasMore = 'true';
+        const more = document.createElement('div');
+        more.style.height = '240px';
+        document.getElementById('main').appendChild(more);
         const swatch = document.body.appendChild(document.createElement('i'));
         swatch.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hub-bg');
-        const band = getComputedStyle(document.querySelector('.meadow-stage'), '::after');
+        const hero = document.getElementById('meadow-hero').getBoundingClientRect();
         const result = {
           page: getComputedStyle(document.documentElement).backgroundColor, cards: getComputedStyle(swatch).color,
-          content: band.content, band: parseFloat(band.height), bandBottom: parseFloat(band.bottom),
           mask: getComputedStyle(document.querySelector('.meadow-stage')).maskImage,
-          lift: document.getElementById('meadow-hero').getBoundingClientRect().bottom - document.querySelector('.scene-controls').getBoundingClientRect().bottom,
+          heroBottom: Math.round(hero.bottom),
+          lift: hero.bottom - document.querySelector('.scene-controls').getBoundingClientRect().bottom,
         };
         swatch.remove();
         return result;
       });
       const band = Math.min(40, Math.max(24, width * 0.04));
       assert.equal(got.page, got.cards);
-      assert.equal(got.content, '""');
-      assert.equal(got.mask, 'none');
-      assert.ok(Math.abs(got.band - band) <= 0.5 && got.bandBottom === 0, JSON.stringify(got));
+      assert.notEqual(got.mask, 'none');
       assert.ok(Math.abs(got.lift - band - 16) <= 1, JSON.stringify(got));
+      // 校验首屏最后一行与卡片区起始行的实际合成像素，确保白天、暮色 18:56 与深夜均无接缝
+      const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const rowAvg = (y) => [0, 1, 2].map((c) => {
+        let sum = 0;
+        for (let x = 0; x < info.width; x++) sum += data[(y * info.width + x) * 3 + c];
+        return sum / info.width;
+      });
+      const above = rowAvg(got.heroBottom - 1), below = rowAvg(got.heroBottom + 2);
+      const delta = Math.max(...above.map((v, i) => Math.abs(v - below[i])));
+      assert.ok(delta <= 4, `接缝色差 ${delta.toFixed(2)} (${above} vs ${below})`);
       await context.close();
     });
   }
