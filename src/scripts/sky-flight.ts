@@ -313,26 +313,27 @@ export function createFlight(_link: HTMLAnchorElement, hero: HTMLElement, page: 
       const cx = at ? at.x : w * 0.5;
       const cy = at ? at.y : vh * 0.38;
       const maxR = Math.ceil(Math.hypot(Math.max(cx, w - cx), Math.max(cy, vh - cy)));
-      const artReady = goal.art
-        ? Promise.race([goal.art.catch(() => null), wait(150).then(() => null)])
-        : Promise.resolve(null);
-      void artReady.then((art) => {
+      const applySunArt = (art: string | null) => {
+        if (!art || stop !== reset || body.firstChild) return;
+        // 和太阳页首屏同宽同高，渐变才对得上；再往下是落地页的底色
+        const disc = el('flight-photo is-ready', body);
+        disc.style.height = 'min(var(--photo-height), 92svh)';
+        disc.style.background = art;
+        disc.style.right = `${scrollbarWidth()}px`;
+        body.style.background = `rgb(${NIGHT})`;
+      };
+      const artDone = goal.art ? goal.art.then(applySunArt, () => {}) : Promise.resolve();
+      void Promise.race([artDone, wait(150)]).then(() => {
         if (phase !== 'fly' || stop !== reset) return;
-        if (art) {
-          // 和太阳页首屏同宽同高，渐变才对得上；再往下是落地页的底色
-          const disc = el('flight-photo is-ready', body);
-          disc.style.height = 'min(var(--photo-height), 92svh)';
-          disc.style.background = art;
-          disc.style.right = `${scrollbarWidth()}px`;
-          body.style.background = `rgb(${NIGHT})`;
-        }
         animations = [
           body.animate(
             [{ clipPath: `circle(0px at ${ox} ${oy})` }, { clipPath: `circle(${maxR}px at ${ox} ${oy})` }],
             { duration: 620, easing: EASE, fill: 'both' },
           ),
         ];
-        animations[0].finished.then(() => {
+        animations[0].finished.then(async () => {
+          if (phase !== 'fly') return;
+          if (!body.firstChild) await Promise.race([artDone, wait(250)]);
           if (phase === 'fly') leave();
         }, () => {});
       });

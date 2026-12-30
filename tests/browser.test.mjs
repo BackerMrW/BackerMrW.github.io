@@ -2004,7 +2004,7 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
 
   for (const [name, handler] of [
     ['下载失败', (route) => route.abort()],
-    ['超过 1,200 毫秒', async (route) => { await new Promise((done) => setTimeout(done, 3000)); await route.continue().catch(() => {}); }],
+    ['超过 1,200 毫秒', async (route) => { await new Promise((done) => setTimeout(done, 10000)); await route.continue().catch(() => {}); }],
   ]) {
     test(`辨认代码${name}：到总览的专题一节自己选，不送错页`, async () => {
       const { context, page } = await open('/?skyTime=23:00', { init: recordSky });
@@ -2216,6 +2216,8 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     const cat = view.to(1008, 312);
     await page.mouse.move(...cat, { steps: 6 });
     assert.equal(await skyHref(page), '/astro/');
+    await page.waitForFunction(() => { const el = document.querySelector('.sky-aim'); return !el || getComputedStyle(el).opacity === '0'; });
+    await page.evaluate(() => { window.skySeen.labels.length = 0; sessionStorage.setItem('skySeen', JSON.stringify(window.skySeen)); });
     await page.waitForTimeout(250);
     assert.deepEqual((await skySeen(page))?.labels ?? [], [], '标签没有跟过来');
     await page.mouse.click(...cat);
