@@ -1,6 +1,7 @@
 // 导航：首页末尾「账户」；AppNav 三种状态的项目与 aria-current；退出按钮无 JS 可用（contract §8、§10.5）
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
+import { ASTRO_TOPICS, topicPath } from '../../src/config/astro-topics.ts';
 import { createUser, launchBrowser, newContext, startWorker, testIp } from './_support.mjs';
 
 let worker, browser, base, member, admin;
@@ -94,6 +95,34 @@ describe('静态页导航', () => {
     assert.equal(info.links.some((l) => l.text === '主页' || l.text === '首页' || l.href === '/'), false);
     assert.deepEqual(info.links.at(-1), { text: '账户', href: '/account' });
     await context.close();
+  });
+
+  test('子专题页：面包屑三级，「天文」可点，当前页有标记，右侧只有「账户」', async () => {
+    for (const { slug, crumb } of ASTRO_TOPICS) {
+      const { context, page, res } = await open(topicPath(slug), member.cookies);
+      assert.equal(res.status(), 200, slug);
+      const info = await page.evaluate(() => {
+        const header = document.querySelector('header');
+        const read = (el) => ({ text: el.textContent.trim(), href: el.getAttribute('href'), current: el.getAttribute('aria-current') });
+        return {
+          trail: [...header.querySelector('.brand-group').children].filter((el) => el.getAttribute('aria-hidden') !== 'true').map(read),
+          navs: [...header.querySelectorAll('nav')].map((n) => n.getAttribute('aria-label')),
+          links: [...header.querySelectorAll('nav a')].map(read),
+        };
+      });
+      assert.deepEqual(info, {
+        trail: [
+          { text: 'BackerMrW', href: '/', current: null },
+          { text: '天文', href: '/astro/', current: null },
+          { text: crumb, href: null, current: 'page' },
+        ],
+        navs: ['站点导航'],
+        links: [{ text: '账户', href: '/account', current: null }],
+      }, slug);
+      await page.click('header a:text-is("天文")');
+      assert.equal(new URL(page.url()).pathname, '/astro/', slug);
+      await context.close();
+    }
   });
 });
 

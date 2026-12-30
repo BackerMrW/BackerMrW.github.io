@@ -28,4 +28,6 @@ test('仅允许规范化后仍安全的站内路径', () => {
   for (const value of ['/', '/agn/', '/a?b=c#d', '/admin', '/author', '/' + 'a'.repeat(511)])
     assert.equal(safeNext(value), value);
   assert.equal(safeNext('/a/../b'), '/b');
+  for (const path of ['/astro/moon/', '/astro/m31/', '/astro/m42/', '/astro/deep-sky/', '/astro/sun/'])
+    assert.equal(safeNext(path), path);
 });

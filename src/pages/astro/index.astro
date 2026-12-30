@@ -5,6 +5,7 @@ import Starfield from '../../components/Starfield.astro';
 import StarTuner from '../../components/StarTuner.astro';
 import Footer from '../../components/Footer.astro';
 import Hero from '../../modules/Hero.astro';
+import Topics from '../../modules/Topics.astro';
 import Research from '../../modules/Research.astro';
 import Photos from '../../modules/Photos.astro';
 import Projects from '../../modules/Projects.astro';
@@ -28,6 +29,7 @@ const active = modules.filter((m) => m.enabled);
   <Nav />
   <Hero />
   <main id="main" class="wrap" tabindex="-1">
+    <Topics id="topics" title="天空专题" />
     {
       active.map((m) => {
         const Module = registry[m.id];

@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import {
   SKY_OUTLINE_WINTER, computeCoverTransform, getFocalPoint, groundColor, hexToRgb, parseWinterPoster, relativeLuminance, sampleSkyAtmosphere,
 } from '../src/config/meadow-scene.ts';
+import { ASTRO_TOPICS, openingText, topicPath } from '../src/config/astro-topics.ts';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 // @astrojs/cloudflare@15 的客户端静态产物根目录
@@ -27,8 +28,10 @@ function toWinter(html) {
     .replace(img, img.replace(/\ssrc="[^"]*"/, ` src="${poster.src}"`).replace(/\ssrcset="[^"]*"/, ` srcset="${poster.srcset}"`));
 }
 
-before(async () => {
-  server = createServer((req, res) => {
+/** 本机静态服务器；onRequest 供需要数请求次数的测试使用 */
+async function serve(onRequest) {
+  const instance = createServer((req, res) => {
+    onRequest?.(req);
     const { pathname, searchParams } = new URL(req.url, 'http://x');
     if (pathname === '/' && searchParams.get('season') === 'winter') {
       const body = Buffer.from(toWinter(readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8')));
@@ -45,8 +48,13 @@ before(async () => {
     res.writeHead(found ? 200 : 404, headers);
     createReadStream(file).pipe(res);
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  await new Promise((r) => instance.listen(0, '127.0.0.1', r));
+  return { origin: `http://127.0.0.1:${instance.address().port}`, close: () => instance.close() };
+}
+
+before(async () => {
+  server = await serve();
+  base = server.origin;
   browser = await chromium.launch({
     channel: process.env.BROWSER_CHANNEL ?? 'chrome',
     args: ['--enable-unsafe-swiftshader'], // CI 没有显卡，/agn/ 用软件 WebGL
@@ -57,7 +65,7 @@ after(async () => {
   server?.close();
 });
 
-async function open(path = '/', { init, ...options } = {}) {
+async function open(path = '/', { init, origin = base, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options });
   if (init) await context.addInitScript(init);
   const page = await context.newPage();
@@ -68,7 +76,7 @@ async function open(path = '/', { init, ...options } = {}) {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('request', (r) => requests.push(r.url()));
   page.on('response', (r) => responses.push(r));
-  await page.goto(base + path, { waitUntil: 'networkidle' });
+  await page.goto(origin + path, { waitUntil: 'networkidle' });
   return { context, page, errors, requests, responses };
 }
 // 只查界面时不真的画，CI 的软件渲染太慢；真实出画面由单独一项测试负责
@@ -609,7 +617,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'sky-link');
-    assert.equal(await page.locator('#sky-link').getAttribute('aria-label'), '进入天文');
+    assert.equal(await page.locator('#sky-link').getAttribute('aria-label'), '进入天文专题总览');
     await page.keyboard.press('Enter');
     await page.waitForURL('**/astro/');
     assert.deepEqual(errors, []);
@@ -1761,6 +1769,562 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     const links = await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.getAttribute('href')));
     assert.equal(links.length, 3);
     for (const href of links) assert.match((await page.goto(base + href)).headers()['content-type'], /^image\//);
+    await context.close();
+  });
+});
+
+// ── 首页天空里的天体 ───────────────────────────────────────
+
+/** 固定时刻里的目标；at 为参考坐标（1344×756） */
+const SKY_TARGETS = [
+  { name: 'M42', query: '?skyTime=23:00', at: [800, 127], path: '/astro/m42/', label: 'M42 猎户座大星云 →', deep: true },
+  { name: '太阳', query: '?skyTime=17:00', at: [589, 240], path: '/astro/sun/', label: '太阳 →' },
+  { name: '月亮', query: '?place=39.9,116.4&at=2026-07-21T13:00:00Z', at: [990, 251], path: '/astro/moon/', label: '月亮 →', deep: true },
+  { name: '银河', query: '?place=39.9,116.4&at=2026-08-12T14:00:00Z', at: [760, 300], path: '/astro/deep-sky/', label: '银河 · 深空与银河 →', deep: true },
+  { name: '半人马座 ω', query: '?place=31.2,121.5&at=2026-05-13T15:00:00Z', at: [749, 375], path: '/astro/deep-sky/', label: 'NGC 5139 半人马座 ω · 深空与银河 →', deep: true },
+  { name: 'M31（南半球）', query: '?place=-34,150&at=2026-10-04T13:00:00Z', at: [741, 348], path: '/astro/m31/', label: 'M31 仙女座星系 →', deep: true },
+  { name: '空白', query: '?skyTime=22:00', at: [900, 300], path: '/astro/', label: null, deep: true },
+];
+const skyTarget = (name) => SKY_TARGETS.find((t) => t.name === name);
+const pathOf = (page) => new URL(page.url()).pathname;
+const skyHref = (page) => page.locator('#sky-link').getAttribute('href');
+const loaded = (page, name) => page.evaluate((n) => performance.getEntriesByType('resource').some((e) => e.name.includes(n)), name);
+/** 首屏接管、过渡代码到位；夜里还要等暗星下载完并画进画面 */
+const skyReady = async (page, deep) => {
+  await page.waitForSelector('#meadow-canvas.is-ready');
+  await page.waitForFunction((names) => names.every((n) => performance.getEntriesByType('resource').some((e) => e.name.includes(n))), ['sky-flight', ...(deep ? ['star-faint'] : [])]);
+  // 细图分几帧画完才换上，画面连续几帧不再变慢后再算准备好
+  await page.evaluate(() => new Promise((done) => { let n = 0; const tick = () => (++n < 40 ? requestAnimationFrame(tick) : done()); tick(); }));
+};
+/** 把鼠标移到目标上，直到链接换成它的地址 */
+const aimAt = async (page, [x, y], path) => {
+  for (let i = 0; i < 40; i++) {
+    await page.mouse.move(x + (i % 2), y);
+    if (await loaded(page, 'sky-targets') && await skyHref(page) === path) return;
+    await page.waitForTimeout(100);
+  }
+  assert.fail(`悬停后链接仍是 ${await skyHref(page)}，应为 ${path}`);
+};
+/** 记下等待提示、过渡层和标签上出现过的文字，换页后仍能读到 */
+const recordSky = () => {
+  const seen = { tips: [], labels: [], layers: [] };
+  window.skySeen = seen;
+  const note = (list, value) => { if (value && !list.includes(value)) list.push(value); };
+  const look = () => {
+    document.querySelectorAll('.flight-status').forEach((el) => note(seen.tips, el.textContent));
+    const aim = document.querySelector('.sky-aim');
+    if (aim?.style.opacity === '1') note(seen.labels, aim.querySelector('span').textContent);
+    for (const name of ['sky-flight', 'flight-layer', 'flight-sun']) if (document.querySelector('.' + name)) note(seen.layers, name);
+    if (location.pathname === '/') sessionStorage.setItem('skySeen', JSON.stringify(seen));
+  };
+  if (location.pathname === '/') new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class'] });
+};
+const skySeen = (page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('skySeen')));
+/** 不预取，否则瞬间换页 */
+const noPrefetch = () => { HTMLScriptElement.supports = () => false; };
+/** 落地页先回 204：不换页，画面停在过渡的最后一帧，好截图；之后再点一下就重新前往 */
+const stayPut = async (page, path) => {
+  const match = (url) => url.pathname === path;
+  await page.route(match, (route) => route.fulfill({ status: 204 }));
+  return () => page.unroute(match);
+};
+/** 过渡最后一帧与落地页首屏背景的最大色差；文字、照片、月面和星光闪烁都不参与比较 */
+const landingGap = async (page, last) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.addStyleTag({ content: 'header, main, footer, .hero .wrap, .hero picture, .moon-disc, #sky-toggle { visibility: hidden !important }' });
+  const { width, height } = page.viewportSize();
+  const tall = Math.min(height, Math.floor(await page.locator('.hero .photo').evaluate((el) => el.getBoundingClientRect().bottom)));
+  const small = (png) => sharp(png).extract({ left: 0, top: 0, width, height: tall }).removeAlpha().resize(64, 36).raw().toBuffer();
+  const [a, b] = await Promise.all([small(last), small(await page.screenshot())]);
+  return a.reduce((max, v, i) => Math.max(max, Math.abs(v - b[i])), 0);
+};
+/** 真实触摸：经 DevTools 协议发出，浏览器自己决定算不算点击 */
+const touchOn = async (page) => {
+  const cdp = await page.context().newCDPSession(page);
+  return (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+};
+
+describe('首页天空里的天体', { concurrency: 4 }, () => {
+  const view = placeIn(1280, 720);
+
+  for (const { name, query, at, path, label, deep } of SKY_TARGETS) {
+    test(`${name}：悬停当场换地址，右键不跳转，Ctrl+点击开新标签页，点击到 ${path}`, async () => {
+      const { context, page, errors, requests } = await open('/' + query, { init: recordSky });
+      await skyReady(page, deep);
+      const point = view.to(...at);
+      const ground = view.to(700, 640);
+      await aimAt(page, point, path);
+      if (label) {
+        await page.waitForFunction((text) => { const el = document.querySelector('.sky-aim'); return el?.style.opacity === '1' && el.textContent === text; }, label);
+        const tip = await page.locator('.sky-aim').evaluate((el) => {
+          const box = (n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+          return { hidden: el.getAttribute('aria-hidden'), events: getComputedStyle(el).pointerEvents, label: box(el.querySelector('span')), avoid: ['.hero-copy', '.hub-nav', '.scene-controls'].map((q) => box(document.querySelector(q))) };
+        });
+        assert.deepEqual([tip.hidden, tip.events], ['true', 'none']);
+        assert.ok(tip.label.width > 0 && tip.label.x >= 11.5 && tip.label.x + tip.label.width <= 1268.5, JSON.stringify(tip.label));
+        for (const box of tip.avoid) assert.ok(apart(tip.label, box), JSON.stringify(tip));
+      } else {
+        await page.waitForTimeout(250);
+        assert.deepEqual((await skySeen(page))?.labels ?? [], [], '空白天空没有提示');
+      }
+
+      // 移开后复原
+      await page.mouse.move(...ground);
+      assert.equal(await skyHref(page), '/astro/');
+      await page.waitForFunction(() => { const el = document.querySelector('.sky-aim'); return !el || getComputedStyle(el).opacity === '0'; });
+
+      // 同一次事件里地址就已换好，这时标签还没出来
+      const sync = await page.evaluate(([x, y]) => {
+        const link = document.getElementById('sky-link');
+        link.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y }));
+        return [link.getAttribute('href'), document.querySelector('.sky-aim')?.style.opacity === '1'];
+      }, point);
+      assert.deepEqual(sync, [path, false]);
+
+      await page.mouse.click(...point, { button: 'right' });
+      await page.waitForTimeout(250);
+      assert.equal(pathOf(page), '/');
+      assert.equal(await page.locator('.sky-flight').count(), 0);
+      assert.equal(await skyHref(page), path, '右键复制到的是专题地址');
+      await page.keyboard.press('Escape');
+
+      await page.mouse.move(...ground);
+      await aimAt(page, point, path);
+      await page.keyboard.down('Control');
+      const [tab] = await Promise.all([context.waitForEvent('page'), page.mouse.click(...point)]);
+      await page.keyboard.up('Control');
+      await tab.waitForURL('**' + path);
+      await tab.close();
+      assert.equal(pathOf(page), '/');
+      assert.equal(requests.some((u) => u.includes('/_astro/m42.')), false, '首页不取 M42 大图');
+
+      await aimAt(page, point, path);
+      await page.mouse.click(...point);
+      await page.waitForURL('**' + path);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('鼠标按下后拖动再松开，不算点击', async () => {
+    const { context, page, errors } = await open('/?skyTime=23:00', { init: recordSky });
+    await skyReady(page, true);
+    const [x, y] = view.to(800, 127);
+    await aimAt(page, [x, y], '/astro/m42/');
+    // 链接自带的拖拽会吞掉 click；直接补一个 click，确认位移保护本身有效
+    await page.evaluate(([x, y]) => {
+      const link = document.getElementById('sky-link');
+      const fire = (type, dx) => link.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, detail: type === 'click' ? 1 : 0, clientX: x + dx, clientY: y }));
+      fire('pointerdown', 0);
+      fire('pointermove', 20);
+      fire('pointerup', 0);
+      window.dragPrevented = !fire('click', 0);
+    }, [x, y]);
+    assert.equal(await page.evaluate(() => window.dragPrevented), true);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 30, y + 10, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    assert.equal(pathOf(page), '/');
+    assert.equal(await page.locator('.sky-flight').count(), 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  for (const [width, height, name] of [[1280, 720, '月亮'], [390, 844, 'M42']]) {
+    test(`${width}×${height} 触屏：点一下直达${name}，先离开再点击也不丢目标`, async () => {
+      const { query, at, path, label } = skyTarget(name);
+      const { context, page, errors } = await open('/' + query, {
+        viewport: { width, height }, hasTouch: true, isMobile: true,
+        init: `(${recordSky})(); (${noPrefetch})();`,
+      });
+      await skyReady(page, true);
+      await page.evaluate(() => {
+        window.order = [];
+        for (const type of ['pointerup', 'pointerleave', 'click']) document.getElementById('sky-link').addEventListener(type, () => window.order.push(type), true);
+      });
+      const release = await stayPut(page, path);
+      await page.touchscreen.tap(...placeIn(width, height).to(...at));
+      await page.waitForFunction(() => document.querySelector('.sky-flight'));
+      assert.deepEqual(await page.evaluate(() => window.order), ['pointerup', 'pointerleave', 'click']);
+      assert.equal(await skyHref(page), path);
+      assert.deepEqual((await skySeen(page)).labels, [label], '点下去就显示点中了什么');
+      await page.waitForFunction(() => document.querySelector('.sky-flight .flight-status')?.textContent);
+      await release();
+      await page.touchscreen.tap(width / 2, height / 2);
+      await page.waitForURL('**' + path);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('触屏：滑动、双指、被系统取消都不跳转，之后点一下照常', async () => {
+    const { context, page, errors } = await open('/?skyTime=23:00', { hasTouch: true });
+    await skyReady(page, true);
+    const [x, y] = view.to(800, 127);
+    const touch = await touchOn(page);
+    const stays = async (what) => {
+      await page.waitForTimeout(450);
+      assert.equal(pathOf(page), '/', what);
+      assert.equal(await page.locator('.sky-flight').count(), 0, what);
+    };
+    await touch('touchStart', [x, y]);
+    for (const d of [10, 30, 60]) await touch('touchMove', [x, y + d]);
+    await touch('touchEnd');
+    await stays('滑动');
+    await touch('touchStart', [x, y]);
+    await touch('touchStart', [x, y], [x + 80, y + 40]);
+    await touch('touchEnd');
+    await stays('双指');
+    await touch('touchStart', [x, y]);
+    await touch('touchCancel');
+    await stays('取消');
+    await page.touchscreen.tap(x, y);
+    await page.waitForURL('**/astro/m42/');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('辨认代码晚到 600 毫秒：先说正在辨认，再去正确的专题', async () => {
+    const { context, page, errors } = await open('/?skyTime=23:00', { init: recordSky });
+    await skyReady(page, true);
+    await page.route(/sky-targets/, async (route) => { await new Promise((done) => setTimeout(done, 600)); await route.continue(); });
+    await page.mouse.click(...view.to(800, 127));
+    const tip = page.locator('.flight-status', { hasText: '正在辨认这里的天体…' });
+    await tip.waitFor();
+    assert.equal(await tip.getAttribute('role'), 'status');
+    await page.mouse.click(...view.to(700, 200)); // 等待中再点，不改目标也不重复提交
+    await page.waitForURL('**/astro/m42/');
+    assert.deepEqual((await skySeen(page)).tips[0], '正在辨认这里的天体…');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  for (const [name, handler] of [
+    ['下载失败', (route) => route.abort()],
+    ['超过 1,200 毫秒', async (route) => { await new Promise((done) => setTimeout(done, 3000)); await route.continue().catch(() => {}); }],
+  ]) {
+    test(`辨认代码${name}：到总览的专题一节自己选，不送错页`, async () => {
+      const { context, page } = await open('/?skyTime=23:00', { init: recordSky });
+      const crashes = [];
+      page.on('pageerror', (e) => crashes.push(String(e)));
+      await skyReady(page, true);
+      await page.route(/sky-targets/, handler);
+      await page.mouse.click(...view.to(800, 127));
+      await page.waitForURL('**/astro/#topics');
+      assert.equal((await skySeen(page)).layers.length, 0, '没认出来时不飞行');
+      await page.waitForFunction(() => { const r = document.getElementById('topics-title').getBoundingClientRect(); return r.top >= 64 && r.bottom <= innerHeight; }); // 平滑滚动，等它到位
+      assert.deepEqual(crashes, []);
+      await context.close();
+    });
+  }
+
+  test('等待辨认时按 Esc：留在首页，提示收起，之后还能再点', async () => {
+    const { context, page, errors } = await open('/?skyTime=23:00');
+    await skyReady(page, true);
+    await page.route(/sky-targets/, async (route) => { await new Promise((done) => setTimeout(done, 700)); await route.continue(); });
+    const point = view.to(800, 127);
+    await page.mouse.click(...point);
+    await page.locator('.flight-status').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.flight-status').count(), 0);
+    await page.waitForTimeout(1500);
+    assert.equal(pathOf(page), '/');
+    assert.equal(await page.locator('.sky-flight').count(), 0);
+    await page.mouse.click(...point);
+    await page.waitForURL('**/astro/m42/');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('没碰天空就不取辨认代码；正午天上没有目标，碰了也不取', async () => {
+    const extra = (requests) => requests.filter((u) => /sky-targets|topic-visuals/.test(u));
+    const idle = await open('/?skyTime=23:00');
+    await skyReady(idle.page, true);
+    await idle.page.waitForTimeout(5000);
+    assert.deepEqual(extra(idle.requests), []);
+    await idle.context.close();
+
+    const noon = await open('/?skyTime=12:30');
+    await skyReady(noon.page, false);
+    for (const x of [500, 700, 900]) await noon.page.mouse.move(x, 200);
+    await noon.page.waitForTimeout(400);
+    await noon.page.mouse.click(700, 200);
+    await noon.page.waitForURL('**/astro/');
+    assert.deepEqual(extra(noon.requests), []);
+    await noon.context.close();
+  });
+
+  for (const name of ['月亮', 'M42', '银河']) {
+    test(`抬头去${name}：最后一帧的星空和背景与落地页一致，不多取 M31`, async (t) => {
+      const { query, at, path } = skyTarget(name);
+      const { context, page, errors, requests } = await open('/' + query, { init: `(${recordSky})(); (${noPrefetch})();` });
+      await skyReady(page, true);
+      const release = await stayPut(page, path);
+      await page.mouse.click(...view.to(...at));
+      const { slug, title } = ASTRO_TOPICS.find((topic) => topicPath(topic.slug) === path);
+      await page.waitForFunction((text) => [...document.querySelectorAll('.sky-flight .flight-status')].some((el) => el.textContent === text), openingText(title));
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.flight-photo')).opacity), '1');
+      await page.evaluate(() => { document.querySelector('.sky-flight .flight-status').style.visibility = 'hidden'; });
+      const last = await page.screenshot();
+      assert.deepEqual(requests.filter((u) => /\/_astro\/m(31|42)\./.test(u)), [], '照片由落地页自己取');
+      await release();
+      await page.mouse.click(640, 360);
+      await page.waitForURL('**' + path);
+      const worst = await landingGap(page, last);
+      t.diagnostic(`${slug} 最大色差 ${worst}`);
+      assert.ok(worst <= 6, `${slug}: ${worst}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  for (const [width, height] of [[1280, 720], [1440, 1000]]) test(`${width}×${height} 去太阳页：从点击处铺开暖色，全程不出现整屏夜空`, async (t) => {
+    const { query, at, path } = skyTarget('太阳');
+    const { context, page, errors, requests } = await open('/' + query, { viewport: { width, height }, init: `(${recordSky})(); (${noPrefetch})();` });
+    await skyReady(page, false);
+    const release = await stayPut(page, path);
+    const [x, y] = placeIn(width, height).to(...at);
+    await page.evaluate(() => {
+      new MutationObserver((_, watch) => {
+        const move = document.querySelector('.flight-sun')?.getAnimations()[0];
+        if (!move) return;
+        watch.disconnect();
+        move.pause();
+        window.sunMove = move;
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    await page.mouse.click(x, y);
+    await page.waitForFunction(() => window.sunMove);
+    const night = async () => {
+      const { data } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 3) if (Math.abs(data[i] - 20) + Math.abs(data[i + 1] - 22) + Math.abs(data[i + 2] - 31) <= 12) dark++;
+      return dark / (data.length / 3);
+    };
+    for (const time of [0, 155, 310, 465, 619]) {
+      await page.evaluate((v) => { window.sunMove.currentTime = v; }, time);
+      const share = await night();
+      t.diagnostic(`${time} 毫秒：夜空色占 ${(share * 100).toFixed(1)}%`);
+      assert.ok(share < 0.35, `${time} 毫秒 ${share}`);
+    }
+    const spread = await page.evaluate(() => window.sunMove.effect.getKeyframes()[0].clipPath);
+    const [ox, oy] = spread.match(/at ([\d.]+)px ([\d.]+)px/).slice(1).map(Number);
+    assert.ok(Math.hypot(ox - x, oy - y) < 1.5, spread);
+    await page.evaluate(() => window.sunMove.play());
+    await page.waitForFunction((text) => document.querySelector('.sky-flight .flight-status')?.textContent === text, openingText('太阳'));
+    await page.evaluate(() => { document.querySelector('.sky-flight .flight-status').style.visibility = 'hidden'; });
+    const last = await page.screenshot();
+    assert.ok(await night() < 0.35);
+    assert.equal((await skySeen(page)).layers.includes('flight-layer'), false, '不抬头');
+    assert.deepEqual(requests.filter((u) => /\/_astro\/m31\./.test(u)), []);
+    await release();
+    await page.mouse.click(640, 360);
+    await page.waitForURL('**' + path);
+    const worst = await landingGap(page, last);
+    t.diagnostic(`太阳终帧最大色差 ${worst}`);
+    assert.ok(worst <= 6, String(worst));
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  test('每个目标的页面最多取一次；只有总览和 M31 才取 M31 照片', async () => {
+    // 预取不一定出现在页面的请求记录里，单独开一个服务器数
+    const hits = [];
+    const own = await serve((req) => hits.push(new URL(req.url, 'http://x').pathname));
+    try {
+      for (const { name, query, at, path, deep } of SKY_TARGETS) {
+        hits.length = 0;
+        const { context, page } = await open('/' + query, { origin: own.origin });
+        await skyReady(page, deep);
+        const point = view.to(...at);
+        await aimAt(page, point, path);
+        await page.waitForTimeout(400); // 预取已经发出
+        const before = hits.filter((p) => /^\/_astro\/m31\./.test(p)).length;
+        assert.equal(before > 0, ['空白', 'M31（南半球）'].includes(name), `${name} 悬停时取 M31 照片 ${before} 次`);
+        assert.equal(hits.filter((p) => /^\/_astro\/m42\./.test(p)).length, 0, name);
+        await page.mouse.click(...point);
+        await page.waitForURL('**' + path);
+        await page.waitForLoadState('networkidle');
+        assert.deepEqual(hits.filter((p) => p.startsWith('/astro')), [path], name);
+        await context.close();
+      }
+    } finally {
+      own.close();
+    }
+  });
+
+  test('键盘在任何天象下都进总览，鼠标正停在月亮上也一样', async () => {
+    for (const name of ['月亮', '太阳', 'M42']) {
+      const { query, at, path, deep } = skyTarget(name);
+      const { context, page, errors } = await open('/' + query);
+      await skyReady(page, deep);
+      await aimAt(page, view.to(...at), path);
+      for (let i = 0; i < 8 && await page.evaluate(() => document.activeElement.id !== 'sky-link'); i++) await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'sky-link');
+      assert.equal(await skyHref(page), '/astro/', name);
+      assert.equal(await page.getByRole('link', { name: '进入天文专题总览', exact: true }).count(), 1);
+      await page.keyboard.press('Enter');
+      await page.waitForURL('**/astro/');
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  for (const [name, options, prepare] of [
+    ['暂停', {}, (page) => page.locator('#breeze-toggle').click()],
+    ['减少动态', { reducedMotion: 'reduce' }, async () => {}],
+  ]) {
+    test(`${name}时：点月亮直接跳转，不飞行；点下去以后目标不再变`, async () => {
+      const { query, at, path } = skyTarget('月亮');
+      const { context, page, errors } = await open('/' + query, { ...options, init: recordSky });
+      await page.waitForSelector('#meadow-canvas.is-ready');
+      await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.includes('star-faint')));
+      await page.waitForTimeout(300);
+      await prepare(page);
+      const point = view.to(...at);
+      await aimAt(page, point, path);
+      await page.waitForFunction(() => document.querySelector('.sky-aim')?.style.opacity === '1');
+      if (options.reducedMotion) assert.equal(await page.locator('.sky-aim').evaluate((el) => getComputedStyle(el).transitionDuration), '0s', '提示没有渐变');
+      const frozen = await page.evaluate(([x, y]) => {
+        const link = document.getElementById('sky-link');
+        addEventListener('click', (e) => e.preventDefault(), { once: true });
+        const fire = (type, dx = 0) => link.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, detail: type === 'click' ? 1 : 0, clientX: x + dx, clientY: y }));
+        fire('pointerdown');
+        fire('pointerup');
+        fire('click');
+        fire('pointermove', -200);
+        return [link.getAttribute('href'), document.querySelector('.sky-aim').style.opacity];
+      }, point);
+      assert.deepEqual(frozen, [path, '0']);
+      await page.mouse.move(...view.to(700, 640));
+      await aimAt(page, point, path);
+      await page.mouse.click(...point);
+      await page.waitForURL('**' + path);
+      assert.deepEqual((await skySeen(page)).layers, []);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+  }
+
+  test('夜里停在屋顶小猫身上：地址仍是总览，没有提示，点它不跳转', async () => {
+    const { context, page, errors } = await open('/?skyTime=23:00', { init: recordSky });
+    await skyReady(page, true);
+    await aimAt(page, view.to(800, 127), '/astro/m42/'); // 先锁定一个目标再移过去
+    const cat = view.to(1008, 312);
+    await page.mouse.move(...cat, { steps: 6 });
+    assert.equal(await skyHref(page), '/astro/');
+    await page.waitForTimeout(250);
+    assert.deepEqual((await skySeen(page))?.labels ?? [], [], '标签没有跟过来');
+    await page.mouse.click(...cat);
+    await page.waitForTimeout(400);
+    assert.equal(pathOf(page), '/');
+    assert.equal(await skyHref(page), '/astro/');
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+});
+
+describe('天文子专题页', { concurrency: 4 }, () => {
+  for (const { slug, title } of ASTRO_TOPICS) {
+    const path = topicPath(slug);
+    test(`${path}：三种宽度无横向滚动，手机首次加载不超过 500 KB，无第三方请求，零报错`, async (t) => {
+      const { context, page, errors, requests, responses } = await open(path, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
+      assert.equal(await page.locator('h1').innerText(), title);
+      for (const url of requests) assert.ok(url.startsWith('data:') || new URL(url).origin === base, url);
+      const total = responses.reduce((sum, r) => sum + Number(r.headers()['content-length'] ?? 0), 0);
+      t.diagnostic(`${path} 手机首次加载 ${(total / 1024).toFixed(1)} KB`);
+      assert.ok(total > 0 && total <= 500 * 1024, `${Math.round(total / 1024)} KB`);
+      assert.deepEqual(errors, []);
+      await context.close();
+      for (const [width, height] of [[360, 740], [768, 1024], [1440, 900]]) {
+        const wide = await open(path, { viewport: { width, height } });
+        assert.ok(await wide.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width} 横向滚动`);
+        assert.deepEqual(wide.errors, []);
+        await wide.context.close();
+      }
+    });
+  }
+
+  test('320 宽、最小字号 32：每个专题的导航都不溢出，不压住大标题', async () => {
+    const large = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome', args: ['--blink-settings=minimumFontSize=32'] });
+    try {
+      const page = await (await large.newContext({ viewport: { width: 320, height: 700 }, reducedMotion: 'reduce' })).newPage();
+      for (const { slug } of ASTRO_TOPICS) {
+        await page.goto(base + topicPath(slug), { waitUntil: 'networkidle' });
+        const got = await page.evaluate(() => {
+          const right = [...document.querySelectorAll('header a, header .crumb')].map((el) => el.getBoundingClientRect().right);
+          const title = document.createRange();
+          title.selectNodeContents(document.querySelector('h1'));
+          return { right: Math.max(...right), title: Math.max(...[...title.getClientRects()].map((r) => r.right)), gap: document.querySelector('h1').getBoundingClientRect().top - document.querySelector('header .band').getBoundingClientRect().bottom };
+        });
+        assert.ok(got.right <= 320 && got.title <= 320 && got.gap >= 0, `${slug} ${JSON.stringify(got)}`);
+      }
+    } finally {
+      await large.close();
+    }
+  });
+
+  test('月亮页按此刻画月相；脚本没到时，3 秒后才露出上弦月和它的说明', async () => {
+    const live = await open('/astro/moon/');
+    await live.page.waitForSelector('#moon-canvas.is-ready');
+    assert.match(await live.page.locator('#moon-phase-note').innerText(), /^此刻月相：(新月|蛾眉月|上弦月|盈凸月|满月|亏凸月|下弦月|残月)，照亮 \d+%\n按当前时间绘制的示意图，北在上，不是照片$/);
+    assert.equal(await live.page.locator('svg.moon-static').isVisible(), false);
+    assert.equal(await live.page.locator('p.moon-static').isVisible(), false);
+    assert.ok(await live.page.locator('#moon-canvas').evaluate((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0)), '画了月面');
+    assert.deepEqual(live.errors, []);
+    await live.context.close();
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    await page.route(/moon-page/, (route) => route.abort());
+    await page.goto(base + '/astro/moon/');
+    const shown = () => page.evaluate(() => [...document.querySelectorAll('.moon-static')].map((el) => getComputedStyle(el).visibility));
+    assert.deepEqual(await shown(), ['hidden', 'hidden']);
+    await page.waitForFunction(() => [...document.querySelectorAll('.moon-static')].every((el) => getComputedStyle(el).visibility === 'visible'), null, { timeout: 6000 });
+    await context.close();
+  });
+
+  test('深空页三张照片按顺序排，首屏已有的照片不再重复', async () => {
+    for (const [slug, photos] of [['deep-sky', ['M42', 'M33', 'M31']], ['m31', ['M31']], ['m42', ['M42']], ['moon', []], ['sun', []]]) {
+      const { context, page } = await open(topicPath(slug));
+      assert.deepEqual(await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.dataset.photo.split(' ')[0])), photos, slug);
+      if (photos.length) {
+        await page.locator('a[data-photo]').first().click();
+        assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), true, slug);
+        await page.keyboard.press('Escape');
+      }
+      await context.close();
+    }
+  });
+
+  test('禁用 JS：五张卡片、太阳提示、静态月相和说明、页底导航都看得见、点得动', async () => {
+    const { context, page } = await open('/astro/', { javaScriptEnabled: false });
+    const cards = page.locator('#topics a[data-topic-card]');
+    assert.deepEqual(await cards.evaluateAll((els) => els.map((a) => a.getAttribute('href'))), ASTRO_TOPICS.map((topic) => topicPath(topic.slug)));
+    for (let i = 0; i < 5; i++) assert.ok(await cards.nth(i).isVisible());
+    await cards.first().click();
+    await page.waitForURL('**/astro/moon/');
+    assert.ok(await page.locator('svg.moon-static').isVisible());
+    assert.ok(await page.getByText('静态示意图，画的是上弦月，不代表今天的月相；不是照片').isVisible());
+    for (const [i, { slug }] of ASTRO_TOPICS.entries()) {
+      assert.equal(pathOf(page), topicPath(slug));
+      const pager = page.locator('nav[aria-label="专题切换"]');
+      const around = [ASTRO_TOPICS[i - 1], ASTRO_TOPICS[i + 1]].map((topic) => topic && topicPath(topic.slug));
+      assert.deepEqual(await pager.locator('a').evaluateAll((els) => els.map((a) => a.getAttribute('href'))), [around[0], '/astro/', around[1]].filter(Boolean));
+      if (slug === 'sun') {
+        const warning = page.getByRole('note', { name: '不要直接看太阳' });
+        assert.ok(await warning.isVisible());
+        for (const text of ['ISO 12312-2', '巴德膜 OD 5.0', '墨镜、熏黑的玻璃']) assert.ok(await warning.getByText(text).isVisible(), text);
+      }
+      if (around[1]) await pager.locator('a.next').click();
+      if (around[1]) await page.waitForURL('**' + around[1]);
+    }
+    await page.goto(base + '/?skyTime=23:00');
+    await page.mouse.click(...placeIn(1280, 720).to(800, 127));
+    await page.waitForURL('**/astro/');
     await context.close();
   });
 });

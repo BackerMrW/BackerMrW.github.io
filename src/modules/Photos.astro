@@ -1,31 +1,36 @@
 ---
 import { getCollection } from 'astro:content';
 import { Picture } from 'astro:assets';
+import type { TopicSlug } from '../config/astro-topics';
 import { photoLink } from '../scripts/photo';
 import ExpandIcon from '../components/ExpandIcon.astro';
+import PhotoLightbox from '../components/PhotoLightbox.astro';
 
 interface Props {
   id: string;
   title: string;
+  topic?: TopicSlug;
 }
-const { id, title } = Astro.props;
+const { id, title, topic } = Astro.props;
 
-const entries = (await getCollection('photos', ({ data }) => !data.hero)).sort((a, b) => a.data.order - b.data.order);
+const entries = (
+  await getCollection('photos', ({ data }) => (topic ? data.topics.includes(topic) : !data.hero))
+).sort((a, b) => a.data.order - b.data.order);
 const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...(await photoLink(data)) })));
 ---
 
 <section class="section" id={id} aria-labelledby={`${id}-title`}>
   <h2 id={`${id}-title`}>{title}</h2>
-  <div class="grid">
+  <div class:list={['grid', { 'topic-grid': Boolean(topic) }]}>
     {
       photos.map((p) => (
-        <figure class:list={['card', { featured: p.featured }]}>
+        <figure class:list={['card', { featured: !topic && p.featured }]}>
           <a {...p.attrs}>
             <Picture
               src={p.image}
               formats={['avif', 'webp']}
               widths={p.featured ? [480, 800, 1340] : [400, 700, 1300]}
-              sizes="(max-width: 680px) 100vw, 630px"
+              sizes={topic ? '(max-width: 680px) 100vw, (max-width: 960px) 50vw, 340px' : '(max-width: 680px) 100vw, 630px'}
               quality={p.featured ? 60 : 50}
               alt={p.alt}
             />
@@ -41,15 +46,7 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
     }
   </div>
 
-  <dialog id="lightbox" aria-labelledby="lightbox-title">
-    <div>
-      <img alt="" />
-      <p>
-        <span id="lightbox-title"></span>
-        <button type="button">关闭</button>
-      </p>
-    </div>
-  </dialog>
+  <PhotoLightbox />
 </section>
 
 <style>
@@ -57,6 +54,9 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
     gap: 20px;
+  }
+  .topic-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   figure {
     margin: 0;
@@ -76,7 +76,8 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
   a:focus-visible {
     outline-offset: -4px;
   }
-  .featured a {
+  .featured a,
+  .topic-grid a {
     aspect-ratio: 3 / 2;
   }
   a :global(img) {
@@ -112,50 +113,14 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
     font-size: 14px;
     color: var(--muted);
   }
-  dialog {
-    max-width: none;
-    max-height: none;
-    margin: auto;
-    padding: 0;
-    color: var(--text);
-    background: none;
-    border: 0;
-  }
-  dialog::backdrop {
-    background: rgb(10 11 16 / 0.94);
-  }
-  dialog > div {
-    /* 宽度同时受屏幕宽、屏幕高和原图尺寸限制，高度按比例得出 */
-    width: min(94vw, calc((100dvh - 6rem) * var(--ratio)), 2000px);
-    min-width: min(94vw, 300px);
-  }
-  dialog img {
-    display: block;
-    width: min(100%, calc((100dvh - 6rem) * var(--ratio)));
-    margin-inline: auto;
-    aspect-ratio: var(--ratio);
-    border-radius: 6px;
-  }
-  dialog p {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin: 0;
-    padding-top: 12px;
-  }
-  dialog button {
-    min-width: 72px;
-    min-height: 44px;
-    font: inherit;
-    color: var(--text);
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    cursor: pointer;
+  @media (max-width: 960px) {
+    .topic-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   @media (max-width: 680px) {
-    .grid {
+    .grid,
+    .topic-grid {
       grid-template-columns: 1fr;
     }
     a,
@@ -164,34 +129,3 @@ const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...
     }
   }
 </style>
-
-<style is:global>
-  html:has(#lightbox[open]) {
-    overflow: hidden;
-  }
-</style>
-
-<script>
-  const dialog = document.getElementById('lightbox') as HTMLDialogElement | null;
-  if (dialog) {
-    const img = dialog.querySelector('img')!;
-    const caption = dialog.querySelector('span')!;
-    document.querySelectorAll<HTMLAnchorElement>('a[data-photo]').forEach((link) => {
-      link.addEventListener('click', (e) => {
-        // Ctrl / Shift 等组合键照常在新标签页打开原图
-        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        e.preventDefault();
-        img.removeAttribute('src');
-        dialog.style.setProperty('--ratio', link.dataset.ratio!);
-        img.alt = link.dataset.alt!;
-        img.src = link.href;
-        caption.textContent = link.dataset.photo!;
-        dialog.showModal();
-      });
-    });
-    dialog.querySelector('button')!.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
-    });
-  }
-</script>

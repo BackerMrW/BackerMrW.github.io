@@ -1,0 +1,89 @@
+---
+// 大图浮层：供 /astro/、M31、M42、深空页共用。每页最多挂载一个 #lightbox
+---
+
+<dialog id="lightbox" aria-labelledby="lightbox-title">
+  <div>
+    <img alt="" />
+    <p>
+      <span id="lightbox-title"></span>
+      <button type="button">关闭</button>
+    </p>
+  </div>
+</dialog>
+
+<style>
+  dialog {
+    max-width: none;
+    max-height: none;
+    margin: auto;
+    padding: 0;
+    color: var(--text);
+    background: none;
+    border: 0;
+  }
+  dialog::backdrop {
+    background: rgb(10 11 16 / 0.94);
+  }
+  dialog > div {
+    /* 宽度同时受屏幕宽、屏幕高和原图尺寸限制，高度按比例得出 */
+    width: min(94vw, calc((100dvh - 6rem) * var(--ratio)), 2000px);
+    min-width: min(94vw, 300px);
+  }
+  dialog img {
+    display: block;
+    width: min(100%, calc((100dvh - 6rem) * var(--ratio)));
+    margin-inline: auto;
+    aspect-ratio: var(--ratio);
+    border-radius: 6px;
+  }
+  dialog p {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin: 0;
+    padding-top: 12px;
+  }
+  dialog button {
+    min-width: 72px;
+    min-height: 44px;
+    font: inherit;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+</style>
+
+<style is:global>
+  html:has(#lightbox[open]) {
+    overflow: hidden;
+  }
+</style>
+
+<script>
+  const dialog = document.getElementById('lightbox') as HTMLDialogElement | null;
+  if (dialog) {
+    const img = dialog.querySelector('img')!;
+    const caption = dialog.querySelector('span')!;
+    document.querySelectorAll<HTMLAnchorElement>('a[data-photo]').forEach((link) => {
+      link.addEventListener('click', (e) => {
+        // Ctrl / Shift 等组合键照常在新标签页打开原图
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        img.removeAttribute('src');
+        dialog.style.setProperty('--ratio', link.dataset.ratio!);
+        img.alt = link.dataset.alt!;
+        img.src = link.href;
+        caption.textContent = link.dataset.photo!;
+        dialog.showModal();
+      });
+    });
+    dialog.querySelector('button')!.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+  }
+</script>

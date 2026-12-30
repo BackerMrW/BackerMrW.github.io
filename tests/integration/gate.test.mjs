@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
+import { TOPIC_SLUGS } from '../../src/config/astro-topics.ts';
 import { setup, register, verify, member, moved, email, password } from '../helpers/flow.mjs';
 
 /** 原样发送路径；fetch 会先把 /./ 之类规范化 */
@@ -28,6 +29,14 @@ const PAGES = [
       '/astro/?x=1', '/astro', '/astro/index.html', '/astro/index', '/astro.html', '/astro//',
       '//astro/', '/./astro/', '/%61stro/', '/astro%2F', '/ASTRO/',
       '/auth/../astro/', '/_astro/../astro/', '/auth/%2e%2e/astro/',
+    ],
+  },
+  {
+    path: '/astro/moon/',
+    mark: 'data-topic="moon"',
+    others: [
+      '/astro/moon/?x=1', '/astro/moon', '/astro/moon.html', '/astro/moon/index.html', '/astro/moon/index',
+      '/astro//moon/', '/astro/%6doon/', '/astro/moon%2F', '/ASTRO/moon/', '/astro/./moon/', '/auth/../astro/moon/',
     ],
   },
   {
@@ -126,6 +135,25 @@ test('主页、天文和 /agn/ 要登录才能看', async (t) => {
     await checkVariants([path, ...others], oldCookie);
     await moved(a.get(path), gate(path));
     await moved(b.get(path), gate(path));
+  }
+});
+
+test('子专题页：登录后回到原来要看的那一页；没有的专题先要登录，登录后才是 404', async (t) => {
+  const { base, a } = await setup(t);
+  await register(a);
+  await verify(a, base);
+  await moved(a.get('/astro/nope/'), '/auth/login?next=%2Fastro%2Fnope%2F');
+  const blocked = await moved(a.get('/astro/moon/'), '/auth/login?next=%2Fastro%2Fmoon%2F');
+  const next = new URL(blocked.headers.get('location'), base).searchParams.get('next');
+  await moved(a.post('/auth/login', { email, password, next }), '/astro/moon/');
+  assert.equal((await a.get('/astro/nope/')).status, 404);
+  for (const slug of TOPIC_SLUGS) {
+    const page = await a.get(`/astro/${slug}/`);
+    assert.equal(page.status, 200, slug);
+    assert.equal(page.headers.get('cache-control'), 'private, no-store', slug);
+    const html = await page.text();
+    assert.ok(html.includes(`data-topic="${slug}"`), slug);
+    assert.ok(!html.includes('sky-place'), `${slug} 不应带坐标`);
   }
 });
 

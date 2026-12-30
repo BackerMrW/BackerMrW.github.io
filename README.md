@@ -3,7 +3,8 @@
 多主题个人空间，使用 [Astro](https://astro.build) + Cloudflare Workers + D1 构建。
 
 - `/`：框架主页（暖纸风格，汇总各主题入口）
-- `/astro/`：天文主题（研究、深空摄影、开源工具）
+- `/astro/`：天文主题（天空专题、研究、深空摄影、开源工具）
+- `/astro/moon/`、`/astro/m31/`、`/astro/m42/`、`/astro/deep-sky/`、`/astro/sun/`：天文子专题，从首页天空里对应的天体或总览卡片进入
 - `/agn/`：活动星系核交互示意（独立 WebGL 文档，属于天文，从 `/astro/` 的「研究」进入）
 - `/auth/*`、`/account`、`/admin`：登录与账户管理（保持深色星空风格）
 
@@ -27,7 +28,8 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 | 星空的数量、亮度、冷暖、光变 | `src/config/starfield.ts` |
 | 颜色、字体、圆角、宽度（分 `night` / `hearth`） | `src/styles/tokens/` |
 | 主页首屏底图 | `src/assets/hub/meadow-hero.webp`，冬季为 `winter-hero.webp`（无元数据 WebP） |
-| 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/`；`hero: true` 的那张只在天文页首屏出现 |
+| 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/`；`hero: true` 的那张在天文总览里只出现在首屏；`topics` 决定归入哪些子专题 |
+| 天文子专题的名称、顺序、对应天体 | `src/config/astro-topics.ts`；简介、参数和正文在 `src/content/astro-topics/<slug>.md` |
 | 开源项目 | `src/content/projects/` |
 
 照片和插画放进来前先清除 EXIF/XMP/IPTC 元数据并压缩，原片不要提交。
@@ -37,6 +39,16 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 1. 在 `src/pages/<id>/index.astro` 新建主题页面，使用 `<Base title="..." theme="...">`。
 2. 如需独立色板，在 `src/styles/tokens/<skin>.css` 新增主题变量并在 `src/styles/tokens.css` 引入。
 3. 在 `src/config/themes.ts` 的 `THEMES` 追加一条记录（`entry: 'card'` 会在顶栏和主页橱窗列出；`'sky'` 留给点首屏天空进入的天文），并在 `src/config/routes.ts` 同步路径，主页入口、顶栏导航、账户页入口与登录门槛会自动生效（Worker 采用默认拦截机制，新主题默认需登录）。
+
+## 天文子专题
+
+专题登记在 `src/config/astro-topics.ts` 的 `ASTRO_TOPICS`，总览卡片、页面、面包屑、上一／下一专题、路由和首页天空的去向都从这里生成。
+
+- **字段**：`title` 用于卡片、大标题、首页悬停标签和等待文案，`crumb` 是面包屑短名，`order` 决定先后，`status: 'draft'` 时不生成页面，也不参与天空命中。
+- **对应天体**：`sky` 列出这个专题认领的目标，可填 `sun`、`moon`、`milky-way` 或 `meadow-stars.ts` 里 `SMUDGES` 每行末尾的编号（如 `m45`）。`catalog-rest` 收下没有被其他已发布专题认领的深空天体，所以新增 `m45` 专题后，昴星团会自动从「深空与银河」移过去。
+- **新增专题**：在 `TOPIC_SLUGS` 和 `ASTRO_TOPICS` 各加一项，写好 `src/content/astro-topics/<slug>.md`（缺了构建会报错），在 `src/components/TopicHero.astro` 加首屏画面，在 `src/config/topic-visuals.ts` 加背景。首屏和首页过渡的最后一帧共用这一段背景，不要在别处另写一份。
+- **照片归属**：照片的 `topics` 填专题编号，可填多个，不填时归入 `deep-sky`。目前只有深空页列出照片；M31、M42 页的照片在首屏。
+- **太阳页的安全提示**写在 `src/pages/astro/[slug].astro`，`dist.test.mjs` 逐字核对，改文案要同时改测试。
 
 ## 替换主页首屏底图、分层素材或循环视频
 
@@ -68,7 +80,9 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 
 点击天空的范围由 `src/config/meadow-scene.ts` 的 `SKY_OUTLINE` 决定；换了中景图要同步更新，单元测试会核对它和图片的轮廓。
 
-点天空后的抬头过渡在 `src/scripts/sky-flight.ts`：首屏画完、浏览器空闲时才下载；鼠标停在天空、聚焦或按下时才预取天文页和 M31。终点画面与 `/astro/` 首屏共用 `M31Picture.astro`、`starfield-draw.ts` 和 `--photo-height`，改天文页首屏时一起改这些，浏览器测试会核对两边误差不超过 1 像素。暂停、减少动态、新标签页打开时都是普通跳转。
+点空白天空进 `/astro/`；点到此刻画面里画着的太阳、月亮、深空天体或银河，进对应的子专题。判定在 `src/config/sky-hit.ts`（纯函数，单元测试直接核对），阈值都在 `SKY_HIT`：天体要亮到肉眼看得出才算，进入和退出用两个数，边缘不会来回跳；银河的进入值保证它最多占整片天空的 35%，调低前先跑单元测试。悬停标签、地址同步和预取在 `src/scripts/sky-targets.ts`，指针碰到天空、并且此刻可能有目标时才下载；1.2 秒内没下载到就去 `/astro/#topics` 让人自己选。键盘和读屏激活一律进总览。首页朝正南取景，北半球看不到 M31，所以它主要从总览进入。
+
+点天空后的抬头过渡在 `src/scripts/sky-flight.ts`：首屏画完、浏览器空闲时才下载；鼠标停在天空、键盘聚焦或按下时才预取要去的那一页，去总览或 M31 时才取 M31 照片。去太阳页不抬头，从点击处铺开暖色。终点画面与 `/astro/` 首屏共用 `M31Picture.astro`、`starfield-draw.ts` 和 `--photo-height`，改天文页首屏时一起改这些，浏览器测试会核对两边误差不超过 1 像素。暂停、减少动态、新标签页打开时都是普通跳转。
 
 ## 登录门槛
 

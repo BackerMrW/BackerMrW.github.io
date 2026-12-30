@@ -1,4 +1,5 @@
 import { THEMES, SATELLITES, type ThemeId, type SatelliteId } from './themes.ts';
+import { publishedTopics, topicPath, type TopicSlug } from './astro-topics.ts';
 
 export type Method = 'GET' | 'POST';
 export type Access = 'public' | 'guest' | 'member' | 'admin';
@@ -8,6 +9,7 @@ export type RouteId =
   | 'home'
   | ThemeId
   | SatelliteId
+  | `astro:${TopicSlug}`
   | 'notFound'
   | 'login'
   | 'register'
@@ -60,6 +62,12 @@ export const ROUTES: Readonly<Record<RouteId, RouteDef>> = {
       { id, path, methods: ['GET'], prerender: true, access: 'member', referrerPolicy: null } satisfies RouteDef,
     ]),
   ) as unknown as Record<ThemeId | SatelliteId, RouteDef>,
+  ...Object.fromEntries(
+    publishedTopics().map(({ slug }): [RouteId, RouteDef] => {
+      const id = `astro:${slug}` as const;
+      return [id, { id, path: topicPath(slug), methods: ['GET'], prerender: true, access: 'member', referrerPolicy: null }];
+    }),
+  ) as Record<`astro:${TopicSlug}`, RouteDef>,
   notFound: {
     id: 'notFound',
     path: '/404',

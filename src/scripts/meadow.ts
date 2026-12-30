@@ -37,8 +37,10 @@ import {
 } from '../config/meadow-scene';
 import type { MeadowCat } from './meadow-cat';
 import type { SnowShelter, WinterScene } from './meadow-winter';
-import type { FlightScene, SkyFlight } from './sky-flight';
-import type { Moon, Night } from './night-sky';
+import type { FlightScene, SkyFlight, SkyGoal } from './sky-flight';
+import type { SkyAim } from './sky-targets';
+import type { SkySnapshot } from '../config/sky-hit';
+import type { Moon, Night, NightView } from './night-sky';
 
 function readSaved(): 'paused' | 'playing' | null {
   try {
@@ -169,6 +171,10 @@ interface MeadowScene {
   onShown(run: () => void): void;
   /** 交出抬头过渡需要的画面数据 */
   lookUp(): FlightScene | null;
+  /** 指针下的天空取样；未接管、在小猫身上、或此刻不可能有目标时为 null */
+  probe(e: MouseEvent): SkySnapshot | null;
+  /** 仅用于冷启动等待时的点击处柔光 */
+  glow(e: MouseEvent | null): void;
 }
 
 export function initMeadow(): MeadowScene | undefined {
@@ -286,6 +292,7 @@ export function initMeadow(): MeadowScene | undefined {
   let grain: CanvasPattern | null = null;
   let night: Night | null = null;
   let nightRequested = false;
+  let drawn: { view: NightView; moon: Moon | null } | null = null;
   // 鼠标在天空上时，附近的天光或星光微微亮起
   const pointer = { x: 0, y: 0, want: 0, now: 0 };
 
@@ -375,6 +382,7 @@ export function initMeadow(): MeadowScene | undefined {
     layers = null;
     cloudCache = skyBuf = null;
     night = null;
+    drawn = null;
     skyImage = null;
     wash = null;
     clearInterval(clockTimer);
@@ -603,6 +611,7 @@ export function initMeadow(): MeadowScene | undefined {
     requestNight(atmo);
     const view = nightView(atmo, clock);
     const moon = night?.moon(view) ?? null;
+    drawn = { view, moon };
 
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const rect = hero.getBoundingClientRect();
@@ -1034,6 +1043,30 @@ export function initMeadow(): MeadowScene | undefined {
       if (shown) run();
       else whenShown = run;
     },
+    probe(e) {
+      if (!shown || tornDown || !drawn) return null;
+      if (onCat(e, (e as PointerEvent).pointerType === 'mouse' ? 44 : 60)) return null;
+      const { view, moon } = drawn;
+      if (!moon && view.atmo.sun.y < -25) return null;
+      const at = toScene(e, hero.getBoundingClientRect());
+      return {
+        ...at,
+        atmo: view.atmo,
+        moon,
+        night: moon && night ? night.snapshot(view, moon) : null,
+        rushing: arrivalLeft > 0,
+      };
+    },
+    glow(e) {
+      if (!e) {
+        pointer.want = 0;
+        return;
+      }
+      const at = toScene(e, hero.getBoundingClientRect());
+      pointer.x = at.x;
+      pointer.y = at.y;
+      pointer.want = 1;
+    },
     lookUp() {
       if (!layers || !shown || tornDown) return null;
       pointer.want = 0;
@@ -1070,52 +1103,110 @@ export function initMeadow(): MeadowScene | undefined {
   };
 }
 
-/** 点天空抬头进天文页。新标签页、暂停、减少动态、素材没到齐时都是普通跳转 */
+/** 点天空进天文总览或对应天体专题。新标签页、暂停、减少动态、素材没到齐时都是普通跳转 */
 export function initSkyLink(scene: MeadowScene | undefined) {
   const link = document.getElementById('sky-link') as HTMLAnchorElement | null;
   const hero = document.getElementById('meadow-hero');
   const page = hero?.closest<HTMLElement>('.hub-page');
   if (!link || !hero || !page || !scene) return;
-  let loading: Promise<SkyFlight | null> | undefined;
-  const load = () => (loading ??= import('./sky-flight').then((m) => m.createFlight(link, hero, page), () => null));
+  const base: SkyGoal = { href: link.getAttribute('href') || '/astro/' };
+
+  let flightLoad: Promise<SkyFlight | null> | undefined;
+  const loadFlight = () => (flightLoad ??= import('./sky-flight').then((m) => m.createFlight(link, hero, page), () => null));
   scene.onShown(() => {
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(load, { timeout: 4000 });
-    else setTimeout(load, 1500);
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(loadFlight, { timeout: 4000 });
+    else setTimeout(loadFlight, 1500);
   });
 
-  // 有进入的意思时先把下一页和照片取来
-  const warm = () => {
-    if (scene.live()) void load().then((flight) => flight?.warm());
+  const warm = (goal: SkyGoal) => {
+    if (scene.live()) void loadFlight().then((f) => f?.warm(goal));
   };
-  let intent = 0;
-  link.addEventListener('pointerenter', (e) => {
-    if (e.pointerType === 'mouse') intent = window.setTimeout(warm, 150);
-  });
-  link.addEventListener('pointerleave', () => clearTimeout(intent));
-  link.addEventListener('pointerdown', warm);
-  link.addEventListener('focus', warm);
+  let aim: SkyAim | null = null;
+  let aimLoad: Promise<SkyAim | null> | null = null;
+  const loadAim = (e: PointerEvent) =>
+    (aimLoad ??= import('./sky-targets').then(
+      (m) => (aim = m.createSkyAim(link, hero, scene.probe, warm, e)),
+      () => ((aimLoad = null), null),
+    ));
 
-  let pressed = 0; // 点下去的时刻；0 表示没有在等过渡代码
-  addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') pressed = 0;
+  let intent: ReturnType<typeof setTimeout> | 0 = 0;
+  let down: { id: number; x: number; y: number; bad: boolean } | null = null;
+  const moved = (e: MouseEvent, d: NonNullable<typeof down>) => Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12;
+  const onIntent = (e: PointerEvent) => {
+    if (e.type === 'pointermove' && e.pointerType !== 'mouse') return;
+    if (scene.probe(e)) {
+      clearTimeout(intent);
+      intent = 0;
+      void loadAim(e);
+      return;
+    }
+    if (aim || aimLoad) return;
+    if (e.type === 'pointerdown') warm(base);
+    else if (!intent) intent = setTimeout(() => { intent = 0; if (!aim && !aimLoad) warm(base); }, 150);
+  };
+  link.addEventListener('pointermove', onIntent, { passive: true });
+  link.addEventListener('pointerleave', () => { clearTimeout(intent); intent = 0; });
+  link.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) { if (down) down.bad = true; return; }
+    down = { id: e.pointerId, x: e.clientX, y: e.clientY, bad: false };
+    onIntent(e);
   });
-  link.addEventListener('click', (e) => {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !scene.live()) return;
-    e.preventDefault();
-    if (pressed) return;
-    const mine = (pressed = performance.now());
-    // 键盘触发时没有坐标，不画光晕
-    const at = e.detail === 0 ? null : { x: e.clientX, y: e.clientY };
-    void Promise.race([load(), new Promise<null>((done) => setTimeout(done, 150, null))]).then((flight) => {
+  link.addEventListener('pointercancel', () => { down = null; });
+  hero.addEventListener('pointerdown', (e) => { if (!e.isPrimary && down) down.bad = true; });
+  hero.addEventListener('pointermove', (e) => { if (down && e.pointerId === down.id && moved(e, down)) down.bad = true; }, { passive: true });
+  link.addEventListener('focus', () => { if (link.matches(':focus-visible')) warm(base); });
+
+  let pressed = 0;
+  let waitNode: HTMLParagraphElement | null = null;
+  const clearWait = () => { waitNode?.remove(); waitNode = null; scene.glow(null); };
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') { pressed = 0; clearWait(); } });
+  const go = (goal: SkyGoal, at: { x: number; y: number } | null, mine: number) => {
+    if (!scene.live()) { pressed = 0; location.assign(goal.href); return; }
+    void Promise.race([loadFlight(), new Promise<null>((done) => setTimeout(done, 150, null))]).then((flight) => {
       if (pressed !== mine) return;
       pressed = 0;
       const view = flight && scene.live() ? scene.lookUp() : null;
       try {
-        if (!flight || !view) throw new Error('not ready');
-        flight.fly(view, at, mine);
+        if (!flight || !view) throw 0;
+        flight.fly(view, at, mine, goal);
       } catch {
-        window.location.assign(link.href);
+        location.assign(goal.href);
       }
+    });
+  };
+
+  link.addEventListener('click', (e) => {
+    const d = down;
+    down = null;
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (pressed || (d && (d.bad || moved(e, d)))) { e.preventDefault(); return; }
+    const snap = e.detail === 0 || !d ? null : scene.probe(e);
+    const at = e.detail === 0 ? null : { x: e.clientX, y: e.clientY };
+    const live = scene.live();
+    if (!snap || aim) {
+      const goal = snap && aim ? aim.commit(e, snap, live) : ((link.href = base.href), base);
+      if (!live) return;
+      e.preventDefault();
+      go(goal, at, (pressed = performance.now()));
+      return;
+    }
+    e.preventDefault();
+    const mine = (pressed = performance.now());
+    const tip = setTimeout(() => {
+      if (pressed !== mine) return;
+      waitNode = document.createElement('p');
+      waitNode.className = 'flight-status';
+      waitNode.setAttribute('role', 'status');
+      waitNode.textContent = '正在辨认这里的天体…';
+      hero.appendChild(waitNode);
+      if (scene.live()) scene.glow(e);
+    }, 150);
+    void Promise.race([aimLoad ?? loadAim(e as PointerEvent), new Promise<null>((done) => setTimeout(done, 1200, null))]).then((readyAim) => {
+      clearTimeout(tip);
+      clearWait();
+      if (pressed !== mine) return;
+      if (!readyAim) { pressed = 0; location.assign('/astro/#topics'); return; }
+      go(readyAim.commit(e, snap, scene.live()), at, mine);
     });
   });
 }
