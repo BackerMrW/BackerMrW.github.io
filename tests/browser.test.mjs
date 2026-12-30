@@ -637,7 +637,7 @@ describe('框架主页 /', { concurrency: 4 }, () => {
           };
           // 换页挂起时外面读不了页面，由页面自己记下提示出现那一刻的照片位置
           setInterval(() => {
-            const tip = document.querySelector('.flight-status')?.textContent;
+            const tip = document.querySelector('.sky-flight .flight-status')?.textContent;
             if (tip) sessionStorage.setItem('last', JSON.stringify({ tip, ...window.readPhoto('.flight-photo img') }));
           }, 50);
         },
@@ -2098,8 +2098,8 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     });
     await page.mouse.click(x, y);
     await page.waitForFunction(() => window.sunMove);
-    const night = async () => {
-      const { data } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const night = async (png) => {
+      const { data } = await sharp(png ?? await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
       let dark = 0;
       for (let i = 0; i < data.length; i += 3) if (Math.abs(data[i] - 20) + Math.abs(data[i + 1] - 22) + Math.abs(data[i + 2] - 31) <= 12) dark++;
       return dark / (data.length / 3);
@@ -2117,12 +2117,12 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     await page.waitForFunction((text) => document.querySelector('.sky-flight .flight-status')?.textContent === text, openingText('太阳'));
     await page.evaluate(() => { document.querySelector('.sky-flight .flight-status').style.visibility = 'hidden'; });
     const last = await page.screenshot();
-    assert.ok(await night() < 0.35);
     assert.equal((await skySeen(page)).layers.includes('flight-layer'), false, '不抬头');
     assert.deepEqual(requests.filter((u) => /\/_astro\/m31\./.test(u)), []);
     await release();
     await page.mouse.click(640, 360);
     await page.waitForURL('**' + path);
+    assert.ok(await night(last) < 0.35);
     const worst = await landingGap(page, last);
     t.diagnostic(`太阳终帧最大色差 ${worst}`);
     assert.ok(worst <= 6, String(worst));
