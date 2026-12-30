@@ -1,0 +1,325 @@
+---
+import { getCollection, render } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import Nav from '../../components/Nav.astro';
+import Starfield from '../../components/Starfield.astro';
+import StarTuner from '../../components/StarTuner.astro';
+import Footer from '../../components/Footer.astro';
+import TopicHero from '../../components/TopicHero.astro';
+import PhotoLightbox from '../../components/PhotoLightbox.astro';
+import Photos from '../../modules/Photos.astro';
+import { publishedTopics, topicNeighbours, topicPath, type AstroTopicDef } from '../../config/astro-topics';
+import { PATHS } from '../../config/routes';
+
+export async function getStaticPaths() {
+  const entries = new Map((await getCollection('astro-topics')).map((entry) => [entry.id, entry]));
+  return publishedTopics().map((topic) => {
+    const entry = entries.get(topic.slug);
+    if (!entry) throw new Error(`缺少专题内容：src/content/astro-topics/${topic.slug}.md`);
+    return {
+      params: { slug: topic.slug },
+      props: { topic, entry },
+    };
+  });
+}
+
+interface Props {
+  topic: AstroTopicDef;
+  entry: Awaited<ReturnType<typeof getCollection<'astro-topics'>>>[number];
+}
+
+const { topic, entry } = Astro.props;
+const { Content } = await render(entry);
+const { prev, next } = topicNeighbours(topic.slug);
+const hasHeroPhoto = topic.slug === 'm31' || topic.slug === 'm42';
+---
+
+<Base title={topic.title} description={entry.data.summary} theme="night">
+  {/* 从首页抬头过来：照片和星空已经接上，只让导航和文字淡入。标记只用一次 */}
+  <script is:inline slot="head">try { if (sessionStorage.getItem('backermrw:from-sky')) { sessionStorage.removeItem('backermrw:from-sky'); document.documentElement.dataset.fromSky = ''; } } catch {}</script>
+  <a class="skip" href="#main">跳到正文</a>
+  <Starfield />
+  <div id="top"></div>
+  <Nav themeTitle={topic.crumb} parent={{ title: '天文', href: PATHS.astro }} />
+  <TopicHero topic={topic} />
+  <main id="main" class="wrap" tabindex="-1" data-topic={topic.slug}>
+    {
+      topic.slug === 'sun' && (
+        <aside class="sun-warning" role="note" aria-labelledby="sun-warning-title">
+          <h2 id="sun-warning-title">不要直接看太阳</h2>
+          <p>不要用肉眼、相机取景器、双筒镜或望远镜直接看太阳。几秒钟就可能造成永久的视力损伤，而且当时不会觉得疼。</p>
+          <ul>
+            <li>肉眼看：戴符合 ISO 12312-2 的日食眼镜。它不能和望远镜、双筒镜一起用。</li>
+            <li>望远镜看：在物镜最前端装好目视用的太阳滤光膜（如巴德膜 OD 5.0），每次用前检查有没有破损和松动；寻星镜也要装膜或盖住。</li>
+            <li>墨镜、熏黑的玻璃、胶片底片和装在目镜端的小滤镜都不安全。</li>
+          </ul>
+        </aside>
+      )
+    }
+
+    <section class="intro-block" aria-label="简介与参数">
+      <p class="lede">{entry.data.lede}</p>
+      {
+        entry.data.facts.length > 0 && (
+          <dl class="card facts">
+            {entry.data.facts.map((item) => (
+              <div>
+                <dt>{item.label}</dt>
+                <dd>{item.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )
+      }
+    </section>
+
+    <article class="prose">
+      <Content />
+    </article>
+
+    {topic.slug === 'deep-sky' && <Photos id="photos" title="我的拍摄" topic="deep-sky" />}
+
+    {
+      topic.slug === 'deep-sky' && (
+        <section class="section extension" aria-labelledby="extension-title">
+          <div class="card ext-card">
+            <h2 id="extension-title">研究延伸</h2>
+            <p>
+              <a href={PATHS.agn}>转动一个活动星系核 <span aria-hidden="true">→</span></a>
+              <span>三维示意动画，和上面的照片无关。</span>
+            </p>
+          </div>
+        </section>
+      )
+    }
+
+    <nav class="topic-pager" aria-label="专题切换">
+      {
+        prev ? (
+          <a class="card pager-link prev" href={topicPath(prev.slug)}>
+            <span class="pager-dir">上一专题</span>
+            <strong>← {prev.title}</strong>
+          </a>
+        ) : (
+          <span class="pager-empty" aria-hidden="true"></span>
+        )
+      }
+      <a class="pager-home" href={PATHS.astro}>返回天文</a>
+      {
+        next ? (
+          <a class="card pager-link next" href={topicPath(next.slug)}>
+            <span class="pager-dir">下一专题</span>
+            <strong>{next.title} →</strong>
+          </a>
+        ) : (
+          <span class="pager-empty" aria-hidden="true"></span>
+        )
+      }
+    </nav>
+  </main>
+  <Footer />
+  {hasHeroPhoto && <PhotoLightbox />}
+  {import.meta.env.DEV && <StarTuner />}
+</Base>
+
+<style>
+  .skip {
+    position: fixed;
+    top: 12px;
+    left: 20px;
+    z-index: 10;
+    padding: 8px 16px;
+    background: var(--card);
+    transform: translateY(-200%);
+  }
+  .skip:focus {
+    transform: none;
+  }
+  main:focus {
+    outline: none;
+  }
+  .sun-warning {
+    margin-top: clamp(24px, 4vw, 40px);
+    padding: clamp(20px, 3vw, 28px);
+    background: #2b2118;
+    border: 2px solid var(--accent);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-size: 16px;
+    line-height: 1.75;
+  }
+  .sun-warning h2 {
+    margin: 0 0 10px;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--accent);
+  }
+  .sun-warning p {
+    margin: 0 0 12px;
+  }
+  .sun-warning ul {
+    margin: 0;
+    padding-left: 1.3em;
+    display: grid;
+    gap: 8px;
+  }
+  .intro-block {
+    padding-top: clamp(28px, 4.5vw, 52px);
+  }
+  .lede {
+    max-width: 44em;
+    margin: 0;
+    font-size: clamp(18px, 2.2vw, 22px);
+    line-height: 1.7;
+    color: var(--text);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: 16px 24px;
+    margin: 26px 0 0;
+    padding: 20px 24px;
+  }
+  .facts dt {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .facts dd {
+    margin: 4px 0 0;
+    font-size: 16px;
+    color: var(--text);
+  }
+  .prose {
+    max-width: 44em;
+    padding-top: clamp(32px, 5vw, 56px);
+    color: var(--text);
+  }
+  .prose :global(h2) {
+    margin: 40px 0 14px;
+    font-size: clamp(20px, 2.5vw, 26px);
+  }
+  .prose :global(h2:first-child) {
+    margin-top: 0;
+  }
+  .prose :global(p) {
+    margin: 0 0 18px;
+    color: var(--muted);
+  }
+  .prose :global(ul),
+  .prose :global(ol) {
+    margin: 0 0 18px;
+    padding-left: 1.35em;
+    color: var(--muted);
+  }
+  .prose :global(li) {
+    margin-bottom: 8px;
+  }
+  .prose :global(strong) {
+    color: var(--text);
+  }
+  .ext-card {
+    padding: 20px 24px;
+  }
+  .ext-card h2 {
+    margin: 0 0 8px;
+    font-size: 18px;
+    color: var(--muted);
+  }
+  .ext-card p {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px 14px;
+    color: var(--muted);
+  }
+  .ext-card a {
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .ext-card a:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .topic-pager {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+    margin-top: clamp(56px, 8vw, 88px);
+    padding-top: 28px;
+    border-top: 1px solid var(--line);
+  }
+  .pager-link {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 44px;
+    padding: 14px 18px;
+    text-decoration: none;
+    transition: border-color 0.15s;
+  }
+  .pager-link:hover {
+    border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+  }
+  .pager-link.next {
+    text-align: right;
+  }
+  .pager-dir {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .pager-link strong {
+    font: 500 16px/1.4 var(--display);
+    color: var(--text);
+  }
+  .pager-home {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 8px 18px;
+    font-size: 15px;
+    color: var(--muted);
+    text-decoration: none;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    white-space: nowrap;
+    transition: border-color 0.15s, color 0.15s;
+  }
+  .pager-home:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .pager-empty {
+    display: block;
+  }
+  @media (max-width: 680px) {
+    .topic-pager {
+      grid-template-columns: 1fr;
+    }
+    .pager-link.next {
+      text-align: left;
+    }
+    .pager-empty {
+      display: none;
+    }
+    .pager-home {
+      justify-self: start;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :global([data-from-sky] header),
+    :global([data-from-sky] .hero .wrap),
+    :global([data-from-sky] #main) {
+      animation: from-sky 0.36s ease-out 0.08s backwards;
+    }
+  }
+  @keyframes from-sky {
+    from {
+      opacity: 0;
+    }
+  }
+</style>

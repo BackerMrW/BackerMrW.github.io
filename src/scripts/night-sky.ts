@@ -1,7 +1,9 @@
 // 首页夜空的绘制：星、行星、月亮、银河。天色够暗才下载，不占首包
 import { SKY_HEIGHT, MEADOW_REF, type SkyAtmosphere, type SkyClock, type TextRegion } from '../config/meadow-scene';
-import { STAR_TINTS, decodeFaint, decodeStars, paintMilkyWay, project, skyFrame, smudge, solarSystem, sprinkle, type Frame, type MilkyMap, type SkyRaster, type SkyStar, type Vec } from '../config/meadow-stars';
+import { STAR_TINTS, decodeFaint, decodeStars, paintMilkyWay, project, skyFrame, smudge, smudgeSpots, solarSystem, sprinkle, type Frame, type MilkyMap, type SkyRaster, type SkyStar, type Vec } from '../config/meadow-stars';
+import type { NightSnapshot } from '../config/sky-hit';
 import { STAR_DATA } from '../config/star-catalog';
+import { paintMoon } from './moon-face';
 
 type Ctx = CanvasRenderingContext2D;
 export interface Moon { x: number; y: number; /** 月面、月晕的浓淡 */ alpha: number; halo: number; lit: number; /** 亮面朝向、月面上方朝向（弧度） */ limb: number; north: number }
@@ -23,42 +25,7 @@ const smooth = (v: number) => { const t = clamp(v); return t * t * (3 - 2 * t); 
 /** 离文字有多近：1 在字上，0 在 pad 之外 */
 const overText = (t: TextRegion | undefined, x: number, y: number, pad: number) => t
   ? 1 - smooth(Math.hypot(Math.max(t.x0 - x, 0, x - t.x1), Math.max(t.y0 - y, 0, y - t.y1)) / pad) : 0;
-
-/** 月面：暖白底、几块淡月海，按亮面朝向切出月相 */
-function paintMoon(g: Ctx, size: number, { lit, limb, north }: Moon) {
-  const r = size * 0.44;
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, size, size);
-  g.translate(size / 2, size / 2);
-  g.rotate(limb);
-  // 明暗界线叠几层，边缘是渐变的
-  g.fillStyle = '#f6f0df';
-  for (const [grow, a] of [[0.07, 0.16], [0.045, 0.22], [0.02, 0.32], [-0.005, 0.45], [-0.03, 1]]) {
-    const k = clamp(lit + grow * Math.min(1, 6 * (1 - lit), 6 * lit));
-    g.globalAlpha = a;
-    g.beginPath();
-    g.arc(0, 0, r, -Math.PI / 2, Math.PI / 2);
-    g.ellipse(0, 0, r * Math.abs(1 - 2 * k), r, 0, Math.PI / 2, Math.PI * 1.5, k < 0.5);
-    g.fill();
-  }
-  g.globalAlpha = 1;
-  g.globalCompositeOperation = 'source-atop';
-  g.rotate(north - limb);
-  for (const [x, y, s, a] of [[-0.32, -0.3, 0.38, 0.5], [0.2, -0.36, 0.28, 0.46], [0.38, -0.08, 0.28, 0.44], [0.62, -0.24, 0.16, 0.4], [-0.45, 0.14, 0.38, 0.42], [-0.12, 0.4, 0.26, 0.26], [0.5, 0.22, 0.2, 0.26]]) {
-    const m = g.createRadialGradient(x * r, y * r, 0, x * r, y * r, s * r);
-    m.addColorStop(0, `rgba(150, 150, 158, ${a})`);
-    m.addColorStop(1, 'rgba(150, 150, 158, 0)');
-    g.fillStyle = m;
-    g.fillRect(-r, -r, r * 2, r * 2);
-  }
-  // 暗面留一点地照，看得出是个完整的圆
-  g.globalCompositeOperation = 'destination-over';
-  g.fillStyle = 'rgba(70, 86, 124, 0.7)';
-  g.beginPath();
-  g.arc(0, 0, r * 0.985, 0, Math.PI * 2);
-  g.fill();
-  g.globalCompositeOperation = 'source-over';
-}
+const shadeFor = (text: TextRegion | undefined) => (x: number, y: number) => 1 - 0.72 * overText(text, x, y, 170);
 
 /** 银河图上下共多少度，和 scripts/build-milky-way.py 一致 */
 const MAP_SPAN = 60;
@@ -104,7 +71,7 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
     const { width: w, height: h } = g.canvas, img = g.createImageData(w, h);
     return { g, img, raster: { w, h, top: 0, skyH: SKY_HEIGHT, out: img.data }, frame, row: 0,
       cols: [Math.max(0, Math.floor(span[0] / MEADOW_REF.width * w) - 2), Math.min(w, Math.ceil(span[1] / MEADOW_REF.width * w) + 2)],
-      shade: (x, y) => 1 - 0.72 * overText(text, x, y, 170) };
+      shade: shadeFor(text) };
   };
   const advance = (work: MilkyJob, until: number) => {
     if (!map) return;
@@ -269,6 +236,21 @@ export function createNight(image: (CanvasImageSource & { width: number; height:
         target.drawImage(fg.canvas, 0, top);
       }
       target.restore();
+    },
+
+    /** 已画出的这一帧的只读数据，供命中判断 */
+    snapshot({ atmo, clock, text }: NightView, moon: Moon): NightSnapshot {
+      sync(clock);
+      const shade = shadeFor(text);
+      return {
+        map,
+        frame,
+        milky: map && shown ? milkyStrength(atmo, moon) : 0,
+        faint: faintReady && shown !== quick ? faintStrength(atmo, moon) : 0,
+        shade,
+        spots: smudgeSpots(frame, shade),
+        paint: paintMilkyWay,
+      };
     },
 
     /** 逐颗画星和行星；reach > 0 时只画首屏上沿以外、往上 reach 之内的，越高越淡 */

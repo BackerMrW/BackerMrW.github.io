@@ -91,7 +91,7 @@ export const THEMES: readonly ThemeDef[] = [
     path: '/astro/',
     title: '天文',
     description: '活动星系核与 TeV 耀变体的光变和偏振；自己拍的深空摄影；开源工具。',
-    cta: '进入天文',
+    cta: '进入天文专题总览',
     accountNote: '研究、深空摄影与开源工具',
     skin: 'night',
     coverKey: 'astro',

@@ -184,26 +184,46 @@ export function sprinkle(stars: readonly SkyStar[], tints: readonly (readonly nu
 }
 
 // 肉眼能看见的星云、星系和星团：赤经、赤纬、半长轴（度）、扁度、方位角、亮度、颜色
-const SMUDGES = [
-  [10.68, 41.27, 1.25, 0.34, 38, 105, [255, 238, 214]], // 仙女座星系
-  [83.82, -5.39, 0.5, 0.8, 60, 130, [236, 206, 222]], // 猎户座大星云
-  [80.9, -69.4, 3, 0.75, 160, 95, [222, 228, 255]], // 大麦哲伦云
-  [13.2, -72.8, 1.7, 0.6, 45, 80, [222, 228, 255]], // 小麦哲伦云
-  [56.75, 24.12, 0.8, 0.8, 0, 42, [196, 214, 255]], // 昴星团的反射星云
-  [130.1, 19.67, 0.6, 0.9, 0, 44, [240, 238, 236]], // 鬼星团
-  [34.75, 57.14, 0.55, 0.6, 90, 56, [230, 234, 255]], // 英仙座双星团
-  [201.7, -47.48, 0.28, 0.9, 0, 110, [255, 240, 220]], // 半人马座 ω
+export const SMUDGES = [
+  [10.68, 41.27, 1.25, 0.34, 38, 105, [255, 238, 214], 'm31'],
+  [83.82, -5.39, 0.5, 0.8, 60, 130, [236, 206, 222], 'm42'],
+  [80.9, -69.4, 3, 0.75, 160, 95, [222, 228, 255], 'lmc'],
+  [13.2, -72.8, 1.7, 0.6, 45, 80, [222, 228, 255], 'smc'],
+  [56.75, 24.12, 0.8, 0.8, 0, 42, [196, 214, 255], 'm45'],
+  [130.1, 19.67, 0.6, 0.9, 0, 44, [240, 238, 236], 'm44'],
+  [34.75, 57.14, 0.55, 0.6, 90, 56, [230, 234, 255], 'ngc869'],
+  [201.7, -47.48, 0.28, 0.9, 0, 110, [255, 240, 220], 'omega-cen'],
 ] as const;
+
+export type SmudgeId = (typeof SMUDGES)[number][7];
+export interface SmudgeSpot {
+  readonly id: SmudgeId;
+  readonly x: number; readonly y: number;
+  readonly dx: number; readonly dy: number; readonly long: number;
+  readonly flat: number;
+  readonly gain: number;
+  readonly tint: readonly [number, number, number];
+}
+
+/** 参考画面里的椭圆和中心增亮，尚未乘图层不透明度。 */
+export function smudgeSpots(f: Frame, shade: (x: number, y: number) => number, margin = 40): SmudgeSpot[] {
+  const spots: SmudgeSpot[] = [];
+  const at = { x: 0, y: 0, sinAlt: 0 }, tip = { x: 0, y: 0, sinAlt: 0 };
+  for (const [ra, dec, size, flat, angle, power, tint, id] of SMUDGES) {
+    if (!project(toVec(ra, dec), f, at, margin)) continue;
+    project(toVec(ra + size * sin(angle) / cos(dec), dec + size * cos(angle)), f, tip, 1e4);
+    const dx = tip.x - at.x, dy = tip.y - at.y, long = Math.hypot(dx, dy);
+    const gain = power * Math.min(1, 0.2 + at.sinAlt * 2) * shade(at.x, at.y);
+    spots.push({ id, x: at.x, y: at.y, dx, dy, long, flat, gain, tint });
+  }
+  return spots;
+}
 
 /** 把这些天体加进银河那张图：中心亮、向外渐隐的小椭圆 */
 export function smudge(f: Frame, { w, h, top, skyH, out }: SkyRaster, shade: (x: number, y: number) => number) {
-  const at = { x: 0, y: 0, sinAlt: 0 }, tip = { x: 0, y: 0, sinAlt: 0 };
   const kx = w / 1344, ky = h / skyH;
-  for (const [ra, dec, size, flat, angle, power, tint] of SMUDGES) {
-    if (!project(toVec(ra, dec), f, at, 40 + Math.max(0, -top))) continue;
-    project(toVec(ra + size * sin(angle) / cos(dec), dec + size * cos(angle)), f, tip, 1e4);
-    const dx = tip.x - at.x, dy = tip.y - at.y, long = Math.hypot(dx, dy), reach = long * 2.6;
-    const gain = power * Math.min(1, 0.2 + at.sinAlt * 2) * shade(at.x, at.y);
+  for (const at of smudgeSpots(f, shade, 40 + Math.max(0, -top))) {
+    const { dx, dy, long, flat, gain, tint } = at, reach = long * 2.6;
     for (let j = Math.max(0, Math.floor((at.y - top - reach) * ky)); j < Math.min(h, (at.y - top + reach) * ky); j++) {
       for (let i = Math.max(0, Math.floor((at.x - reach) * kx)); i < Math.min(w, (at.x + reach) * kx); i++) {
         const x = (i + 0.5) / kx - at.x, y = top + (j + 0.5) / ky - at.y;

@@ -383,6 +383,11 @@ const layerUrls: MeadowLayerUrls = {
     background: #14161f;
     will-change: transform;
   }
+  :global(.flight-sun) {
+    position: absolute;
+    inset: 0;
+    will-change: clip-path;
+  }
   :global(.flight-canvas) {
     position: absolute;
     left: 0;
@@ -410,10 +415,13 @@ const layerUrls: MeadowLayerUrls = {
   :global(.flight-status) {
     position: absolute;
     inset: auto 0 14%;
+    z-index: 5;
     margin: 0;
     font-size: 15px;
+    color: #f1e9dc;
     text-align: center;
     text-shadow: 0 0 10px #14161f;
+    pointer-events: none;
   }
   :global(.flight-gauge) {
     position: absolute;

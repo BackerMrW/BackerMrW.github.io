@@ -1,0 +1,257 @@
+---
+import { getCollection } from 'astro:content';
+import { Picture } from 'astro:assets';
+import type { AstroTopicDef } from '../config/astro-topics';
+import { TOPIC_ART } from '../config/topic-visuals';
+import { photoLink } from '../scripts/photo';
+import ExpandIcon from './ExpandIcon.astro';
+import M31Picture from './M31Picture.astro';
+
+interface Props {
+  topic: AstroTopicDef;
+}
+const { topic } = Astro.props;
+
+const photos = topic.slug === 'm31' || topic.slug === 'm42' ? await getCollection('photos') : [];
+const heroPhoto =
+  topic.slug === 'm31'
+    ? photos.find((p) => p.id === 'm31' || p.data.hero)?.data
+    : topic.slug === 'm42'
+      ? photos.find((p) => p.id === 'm42')?.data
+      : undefined;
+const link = heroPhoto ? await photoLink(heroPhoto) : null;
+---
+
+<div class:list={['hero', `hero-${topic.slug}`]} data-topic-hero={topic.slug}>
+  <div class="photo">
+    {
+      topic.slug === 'm31' && (
+        <M31Picture alt="仙女座星系 M31：明亮的暖白色核心，盘面与尘埃带斜跨画面，周围布满恒星" eager />
+      )
+    }
+    {
+      topic.slug === 'm42' && heroPhoto && (
+        <div class="m42-wrap" style={`background:${TOPIC_ART.m42}`}>
+          <Picture
+            src={heroPhoto.image}
+            formats={['avif', 'webp']}
+            widths={[600, 1000, 1600, 2400]}
+            sizes="100vw"
+            quality={64}
+            alt={heroPhoto.alt}
+            fetchpriority="high"
+            decoding="sync"
+          />
+        </div>
+      )
+    }
+    {
+      topic.slug === 'moon' && (
+        <>
+          <div class="art" style={`background:${TOPIC_ART.moon}`} aria-hidden="true"></div>
+          <canvas id="moon-canvas" class="moon-disc" width="320" height="320" aria-hidden="true"></canvas>
+          <svg
+            class="moon-disc moon-static"
+            viewBox="0 0 200 200"
+            aria-hidden="true"
+          >
+            <circle cx="100" cy="100" r="87" fill="rgba(70, 86, 124, 0.7)" />
+            <path d="M 100 12 A 88 88 0 0 1 100 188 Z" fill="#f6f0df" />
+            <ellipse cx="122" cy="70" rx="22" ry="18" fill="rgba(150, 150, 158, 0.34)" />
+            <ellipse cx="136" cy="96" rx="20" ry="16" fill="rgba(150, 150, 158, 0.3)" />
+            <ellipse cx="144" cy="120" rx="14" ry="12" fill="rgba(150, 150, 158, 0.22)" />
+          </svg>
+        </>
+      )
+    }
+    {
+      topic.slug === 'sun' && (
+        <div class="art sun-art" style={`background:${TOPIC_ART.sun}`} aria-hidden="true"></div>
+      )
+    }
+    {
+      topic.slug === 'deep-sky' && (
+        <div class="art" style={`background:${TOPIC_ART['deep-sky']}`} aria-hidden="true"></div>
+      )
+    }
+  </div>
+
+  <div class="wrap">
+    <div>
+      <h1>{topic.title}</h1>
+    </div>
+    {
+      heroPhoto && link && (
+        <p class="credit">
+          {heroPhoto.code} {heroPhoto.name}，自己拍的<br />
+          {link.exposure} · <a {...link.attrs}>查看大图<ExpandIcon /></a>
+        </p>
+      )
+    }
+    {
+      topic.slug === 'moon' && (
+        <div class="credit">
+          <p id="moon-phase-note" class="moon-live" hidden></p>
+          <p class="moon-static">静态示意图，画的是上弦月，不代表今天的月相；不是照片</p>
+        </div>
+      )
+    }
+    {
+      topic.slug === 'sun' && (
+        <p class="credit">示意图形，不是照片</p>
+      )
+    }
+    {
+      topic.slug === 'deep-sky' && (
+        <p class="credit">光带为示意，不是照片。下面的照片是自己拍的</p>
+      )
+    }
+  </div>
+</div>
+
+<style>
+  .hero {
+    --topic-hero-height: min(var(--photo-height), 92svh);
+    position: relative;
+    overflow: clip;
+  }
+  .photo {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--topic-hero-height);
+    z-index: -1;
+  }
+  .art,
+  .m42-wrap {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .m42-wrap {
+    mask-image: linear-gradient(#000 72%, transparent);
+  }
+  .m42-wrap :global(picture),
+  .m42-wrap :global(img) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+  }
+  .moon-disc {
+    position: absolute;
+    left: 50%;
+    top: 42%;
+    width: calc(clamp(84px, 13vw, 150px) * 2 / 0.88);
+    height: calc(clamp(84px, 13vw, 150px) * 2 / 0.88);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  #moon-canvas {
+    opacity: 0;
+    transition: opacity 0.24s ease-out;
+  }
+  #moon-canvas.is-ready {
+    opacity: 1;
+  }
+  @media (scripting: enabled) {
+    .hero-moon:not([data-moon-live]) .moon-static {
+      animation: moon-fallback 0s linear 3s both;
+    }
+    .hero-moon[data-moon-live] .moon-static {
+      display: none;
+    }
+  }
+  @keyframes moon-fallback {
+    from {
+      opacity: 0;
+      visibility: hidden;
+    }
+    to {
+      opacity: 1;
+      visibility: visible;
+    }
+  }
+  .wrap {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    min-height: var(--topic-hero-height);
+    padding-block: 130px 36px;
+    text-shadow:
+      0 0 3px var(--bg),
+      0 0 10px var(--bg),
+      0 0 24px var(--bg);
+  }
+  .wrap > div:first-child {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+  h1 {
+    margin: 0;
+    font: 500 clamp(38px, 6.4vw, 76px) / 1.08 var(--display);
+    letter-spacing: -0.02em;
+    view-timeline: --hero-title block;
+    view-timeline-inset: 130px 0;
+  }
+  h1,
+  .credit {
+    position: relative;
+  }
+  h1::before,
+  .credit::before {
+    content: '';
+    position: absolute;
+    inset: -18px -28px;
+    z-index: -1;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--bg) 82%, transparent) 55%, transparent);
+  }
+  .credit {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+    text-align: right;
+  }
+  .credit p {
+    margin: 0;
+  }
+  .credit a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-block: -10px;
+    padding-block: 10px;
+    color: var(--text);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    cursor: zoom-in;
+  }
+  .credit a:hover {
+    color: var(--accent);
+  }
+  .credit :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+  @media (max-width: 680px) {
+    .wrap {
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: flex-end;
+      gap: 16px;
+      padding-bottom: 20px;
+    }
+    .credit {
+      text-align: left;
+    }
+  }
+</style>
+
+<script>
+  if (document.getElementById('moon-canvas')) void import('../scripts/moon-page');
+</script>

@@ -23,11 +23,13 @@ test('主页首屏与主题、交互示意分组', () => {
   // 天文从首屏天空进入，不在顶栏和橱窗重复列出
   assert.equal(skyTheme().id, 'astro');
   assert.equal(skyTheme().path, '/astro/');
+  assert.equal(skyTheme().cta, '进入天文专题总览');
   assert.deepEqual(cardThemes(), []);
   assert.equal(SATELLITES[0].cta, '打开示意');
   // 活动星系核示意属于天文，只从天文页进入
   assert.equal(SATELLITES[0].parent, 'astro');
   assert.deepEqual(standaloneSatellites(), []);
+  // 五个子专题不作为独立主题进入账户页。
   assert.deepEqual(accountEntries(), [
     { id: 'home', href: '/', title: '主页', description: '草地首页，天空随时间变化', coverKey: 'hub' },
     { id: 'astro', href: '/astro/', title: '天文', description: '研究、深空摄影与开源工具', coverKey: 'astro' },
@@ -90,6 +92,14 @@ test('仅透传无歧义的公开资产和动态路由', () => {
     '/future/', '/404', '/_astro', '/_ASTRO/a', '/favicon.svg/', '/OG.jpg', '/robots.txt.bak',
     '/auth/../astro/', '/_astro/../astro/', '/auth/%2e%2e/astro/',
   ]) assert.equal(isGatedPath(path), true, path);
+  for (const slug of ['moon', 'm31', 'm42', 'deep-sky', 'sun']) {
+    const root = `/astro/${slug}`;
+    for (const suffix of ['', '/', '/index.html', '/index', '.html', '//', '%2F'])
+      assert.equal(isGatedPath(root + suffix), true, root + suffix);
+    const encoded = '%' + slug.charCodeAt(0).toString(16) + slug.slice(1);
+    for (const path of [`/astro//${slug}/`, `/astro/${encoded}/`, `/ASTRO/${slug}/`])
+      assert.equal(isGatedPath(path), true, path);
+  }
   for (const name of ['astro', 'agn']) {
     const root = '/' + name;
     for (const suffix of ['', '/', '/index.html', '/index', '.html', '//', '%2F'])

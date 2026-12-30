@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { HUB_GROUND_WINTER } from '../src/config/meadow-scene.ts';
+import { TOPIC_SLUGS } from '../src/config/astro-topics.ts';
 
 // @astrojs/cloudflare@15 的产物：客户端静态资源与预渲染页面在 assets/，Worker 服务端包在 bundle/
 const DIST_CLIENT = '.cloudflare/output/v1/workers/default/assets';
@@ -108,6 +109,13 @@ const withStaticImports = (file, seen = new Set()) => {
 };
 const gzipOf = (files) => gzipSync(files.map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8')).join('\n')).length;
 
+/** 一页的内联脚本加首包，压缩后多大 */
+const pageScripts = (html) => {
+  const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
+  const names = new Set([...html.matchAll(/<script[^>]*src="\/_astro\/([^"]+)"/g)].flatMap((m) => [...withStaticImports(m[1])]));
+  return gzipSync([inline, ...[...names].map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8'))].join('\n')).length;
+};
+
 test('小猫、冬景和抬头过渡单独成块、按需加载，各不超过 5 KB', (t) => {
   const scripts = readdirSync(join(DIST_CLIENT, '_astro')).filter((f) => f.endsWith('.js'));
   const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
@@ -147,7 +155,80 @@ test('两季小猫各带各的动作：共享块不进首页、不含动作数�
   }
 });
 
-test('夜空只在天黑时按需下载：绘制和亮星不超过 18 KB，暗星 70 KB，银河贴图 45 KB', () => {
+test('天空命中单独成块、不进首包，不带夜空和星表代码；落地背景再单独一块', (t) => {
+  const scripts = readdirSync(join(DIST_CLIENT, '_astro')).filter((f) => f.endsWith('.js'));
+  const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
+  const first = withStaticImports(home.match(/src="\/_astro\/([^"]+\.js)"/)[1]);
+  const code = (files) => [...files].map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8')).join('\n');
+  const [targets, visuals, night] = ['sky-targets', 'topic-visuals', 'night-sky'].map((name) => {
+    const found = scripts.filter((f) => f.startsWith(name + '.'));
+    assert.equal(found.length, 1, `${name} 应恰好一块：${found}`);
+    assert.ok(!first.has(found[0]), `${name} 不应进首包`);
+    return found[0];
+  });
+  const own = [...withStaticImports(targets)].filter((f) => !first.has(f));
+  const size = gzipOf(own);
+  t.diagnostic(`sky-targets: ${size} 字节`);
+  // 上限取设计定稿 §6 的 4,096；接口契约 §6.1 的 3,072 在不减功能时压不到
+  assert.ok(size <= 4 * 1024, `sky-targets: ${size} 字节`);
+  assert.ok(!own.includes(visuals), '落地背景要等点击或锁定后才取');
+  const art = gzipOf([visuals]);
+  t.diagnostic(`topic-visuals: ${art} 字节`);
+  assert.ok(art <= 1536, `topic-visuals: ${art} 字节`);
+
+  // 银河坐标轴（meadow-stars）和月晕颜色（night-sky）各取一处字面量当记号，先确认记号本身有效
+  assert.deepEqual([...withStaticImports(targets)].filter((f) => /^(night-sky|moon-face|meadow-stars|star-)/.test(f)), []);
+  for (const mark of ['192.85948', 'rgba(206, 216, 240']) {
+    assert.ok(code(withStaticImports(night)).includes(mark), `记号 ${mark} 已失效，要换一个`);
+    assert.ok(!code(own).includes(mark), `sky-targets 带进了夜空代码：${mark}`);
+  }
+  for (const word of ['omega-cen', '深空与银河']) {
+    assert.ok(code(own).includes(word), word);
+    assert.ok(!code(first).includes(word), `首包里有 ${word}`);
+  }
+});
+
+const topicHtml = (slug) => readFileSync(join(DIST_CLIENT, 'astro', slug, 'index.html'), 'utf8');
+
+test('五个子专题页：脚本不超过 15 KB，一个账户链接，照片浮层只在有照片的页面', (t) => {
+  assert.deepEqual(readdirSync(join(DIST_CLIENT, 'astro'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(), [...TOPIC_SLUGS].sort());
+  for (const slug of TOPIC_SLUGS) {
+    const html = topicHtml(slug);
+    const count = (re) => [...html.matchAll(re)].length;
+    const size = pageScripts(html);
+    t.diagnostic(`/astro/${slug}/ 脚本: ${size} 字节`);
+    assert.ok(size > 0 && size <= 15 * 1024, `${slug}: ${size} 字节`);
+    assert.equal(count(/<a\b[^>]*\bhref="\/account"/g), 1, `${slug} 账户链接`);
+    assert.equal(count(/<main\b[^>]*\sdata-topic="([^"]+)"/g), 1, slug);
+    assert.ok(html.includes(`data-topic="${slug}"`), slug);
+    assert.ok(!html.includes('id="research"'), slug);
+    const boxes = ['moon', 'sun'].includes(slug) ? 0 : 1;
+    assert.equal(count(/\sid="lightbox"/g), boxes, `${slug} 浮层`);
+    assert.equal(count(/<a\b[^>]*\sdata-photo="/g) > 0, boxes === 1, `${slug} 照片链接`);
+  }
+  const overview = readFileSync(join(DIST_CLIENT, 'astro', 'index.html'), 'utf8');
+  assert.deepEqual([...overview.matchAll(/\sdata-topic-card="([^"]+)"/g)].map((m) => m[1]), [...TOPIC_SLUGS]);
+  assert.equal([...overview.matchAll(/\sid="lightbox"/g)].length, 1);
+  assert.doesNotMatch(overview, /\sdata-topic=/);
+});
+
+test('太阳页的安全提示一字不差地写在 HTML 里；深空页通往 /agn/', () => {
+  const aside = topicHtml('sun').match(/<aside\b[^>]*\srole="note"[^>]*>([\s\S]*?)<\/aside>/);
+  assert.ok(aside, '缺少安全提示');
+  assert.match(aside[0], /aria-labelledby="sun-warning-title"/);
+  const lines = [...aside[1].matchAll(/<(h2|p|li)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+  assert.deepEqual(lines, [
+    '不要直接看太阳',
+    '不要用肉眼、相机取景器、双筒镜或望远镜直接看太阳。几秒钟就可能造成永久的视力损伤，而且当时不会觉得疼。',
+    '肉眼看：戴符合 ISO 12312-2 的日食眼镜。它不能和望远镜、双筒镜一起用。',
+    '望远镜看：在物镜最前端装好目视用的太阳滤光膜（如巴德膜 OD 5.0），每次用前检查有没有破损和松动；寻星镜也要装膜或盖住。',
+    '墨镜、熏黑的玻璃、胶片底片和装在目镜端的小滤镜都不安全。',
+  ]);
+  assert.match(topicHtml('deep-sky'), /<a\b[^>]*href="\/agn\/"/);
+  assert.ok(topicHtml('m31').includes('首页的天空朝正南，在北半球看不到 M31，所以从总览进入。'));
+});
+
+test('夜空只在天黑时按需下载：绘制和亮星不超过 18 KB，暗星 70 KB，银河贴图 45 KB', (t) => {
   const files = readdirSync(join(DIST_CLIENT, '_astro'));
   const home = readFileSync(join(DIST_CLIENT, 'index.html'), 'utf8');
   const first = withStaticImports(home.match(/src="\/_astro\/([^"]+\.js)"/)[1]);
@@ -155,6 +236,7 @@ test('夜空只在天黑时按需下载：绘制和亮星不超过 18 KB，暗�
     const file = files.find((f) => f.startsWith(name));
     assert.ok(file && !first.has(file), name);
     const size = gzipOf([...withStaticImports(file)].filter((f) => !first.has(f)));
+    t.diagnostic(`${name}: ${size} 字节`);
     assert.ok(size <= limit * 1024, `${name}: ${size} 字节`);
   }
   const map = readFileSync(join(DIST_CLIENT, '_astro', files.find((f) => f.startsWith('milky-way')))).length;
@@ -192,11 +274,7 @@ test('活动星系核示意只在天文页有入口', () => {
 
 test('首页与 /astro/ 脚本压缩后各自不超过 15 KB', (t) => {
   for (const [label, rel] of [['/', 'index.html'], ['/astro/', join('astro', 'index.html')]]) {
-    const html = readFileSync(join(DIST_CLIENT, rel), 'utf8');
-    const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
-    const names = new Set([...html.matchAll(/<script[^>]*src="\/_astro\/([^"]+)"/g)].flatMap((m) => [...withStaticImports(m[1])]));
-    const files = [...names].map((f) => readFileSync(join(DIST_CLIENT, '_astro', f), 'utf8'));
-    const size = gzipSync([inline, ...files].join('\n')).length;
+    const size = pageScripts(readFileSync(join(DIST_CLIENT, rel), 'utf8'));
     t.diagnostic(`${label}: ${size} 字节`);
     assert.ok(size > 0 && size <= 15 * 1024, `${label}: ${size} 字节`);
   }

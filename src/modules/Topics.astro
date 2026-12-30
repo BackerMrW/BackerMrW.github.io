@@ -1,0 +1,93 @@
+---
+import { getCollection } from 'astro:content';
+import { publishedTopics, topicPath } from '../config/astro-topics';
+
+interface Props {
+  id: string;
+  title: string;
+}
+const { id, title } = Astro.props;
+
+const entries = new Map((await getCollection('astro-topics')).map((entry) => [entry.id, entry.data]));
+const items = publishedTopics().map((topic) => {
+  const data = entries.get(topic.slug);
+  if (!data) throw new Error(`缺少专题内容：src/content/astro-topics/${topic.slug}.md`);
+  return { topic, summary: data.summary };
+});
+---
+
+<section class="section" id={id} aria-labelledby={`${id}-title`}>
+  <h2 id={`${id}-title`}>{title}</h2>
+  <p class="intro">首页天空里此刻看得见的天体，可以直接点进去；看不见时从这里进。银河、星团和其他星系都在「深空与银河」。</p>
+  <div class="grid">
+    {
+      items.map(({ topic, summary }) => (
+        <a class="card topic-card" href={topicPath(topic.slug)} data-topic-card={topic.slug}>
+          <h3>{topic.title}</h3>
+          <p>{summary}</p>
+          <span class="go" aria-hidden="true">进入专题 →</span>
+        </a>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .intro {
+    max-width: 46em;
+    margin: -10px 0 24px;
+    color: var(--muted);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .topic-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 156px;
+    padding: 22px 24px;
+    text-decoration: none;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .topic-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+    transform: translateY(-2px);
+  }
+  .topic-card:focus-visible {
+    outline-offset: 2px;
+  }
+  h3 {
+    margin: 0;
+    font: 500 20px/1.35 var(--display);
+    color: var(--text);
+  }
+  .topic-card p {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .go {
+    margin-top: auto;
+    padding-top: 6px;
+    font-size: 14px;
+    color: var(--accent);
+  }
+  @media (max-width: 960px) {
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 640px) {
+    .grid {
+      grid-template-columns: 1fr;
+    }
+    .topic-card {
+      min-height: 0;
+      padding: 18px 20px;
+    }
+  }
+</style>

@@ -5,24 +5,42 @@ import { PATHS } from '../config/routes';
 interface Props {
   /** 当前主题名（显示在品牌右侧，非链接） */
   themeTitle?: string;
+  /** 子专题页的上级面包屑；不传时输出与总览页逐字相同 */
+  parent?: { readonly title: string; readonly href: string };
 }
-const { themeTitle = '天文' } = Astro.props;
+const { themeTitle = '天文', parent } = Astro.props;
 const items = modules.filter((m) => m.enabled);
 ---
 
 <header>
   <div class="band"><div class="wrap bar">
-    <div class="brand-group">
+    <div class:list={['brand-group', { 'has-parent': Boolean(parent) }]}>
       <a class="brand" href={PATHS.home} aria-label={`${site.name}，返回主页`}>{site.name}</a>
+      {
+        parent && (
+          <>
+            <span class="sep" aria-hidden="true">/</span>
+            <a class="parent" href={parent.href}>{parent.title}</a>
+          </>
+        )
+      }
       <span class="sep" aria-hidden="true">/</span>
       <span class="crumb" aria-current="page">{themeTitle}</span>
     </div>
-    <nav aria-label="页内导航">
-      <div class="anchors">
-        {items.map((m) => <a href={`#${m.id}`}>{m.nav}</a>)}
-      </div>
-      <a class="login" href={PATHS.account}>账户</a>
-    </nav>
+    {
+      parent ? (
+        <nav class="sub-nav" aria-label="站点导航">
+          <a class="login sub-login" href={PATHS.account}>账户</a>
+        </nav>
+      ) : (
+        <nav aria-label="页内导航">
+          <div class="anchors">
+            {items.map((m) => <a href={`#${m.id}`}>{m.nav}</a>)}
+          </div>
+          <a class="login" href={PATHS.account}>账户</a>
+        </nav>
+      )
+    }
   </div></div>
 </header>
 
@@ -79,6 +97,13 @@ const items = modules.filter((m) => m.enabled);
     line-height: 1;
     white-space: nowrap;
   }
+  .brand-group.has-parent {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
   .brand {
     display: inline-flex;
     align-items: center;
@@ -87,6 +112,19 @@ const items = modules.filter((m) => m.enabled);
     text-decoration: none;
   }
   .brand:hover {
+    color: var(--accent);
+  }
+  .parent {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 2px;
+    font-size: 15px;
+    color: var(--muted);
+    text-decoration: none;
+    transition: color 0.15s;
+  }
+  .parent:hover {
     color: var(--accent);
   }
   .sep {
@@ -139,6 +177,12 @@ const items = modules.filter((m) => m.enabled);
     background: var(--line);
     transform: translateY(-50%);
   }
+  .sub-login {
+    padding-left: 6px;
+  }
+  .sub-login::before {
+    display: none;
+  }
   @media (max-width: 640px) {
     .bar {
       padding-block: 4px;
@@ -150,6 +194,10 @@ const items = modules.filter((m) => m.enabled);
       width: 100%;
       justify-content: space-between;
       margin-right: 0;
+    }
+    nav.sub-nav {
+      width: auto;
+      margin-left: auto;
     }
     nav a {
       padding-inline: 0;
