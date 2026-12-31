@@ -175,6 +175,24 @@ async function makeBlurDataUri(buffer) {
   return `data:image/webp;base64,${tiny.toString('base64')}`;
 }
 
+/** 生成派生封面/竖版裁切（登录页侧图、入口卡片、OG 分享图等），强制去元数据 */
+async function encodeCoverDerivative(inputPath, { width, height, format = 'webp', quality = 86 }) {
+  const pipe = sharp(inputPath, { limitInputPixels: false })
+    .autoOrient()
+    .toColorspace('srgb')
+    .removeAlpha()
+    .resize({ width, height, fit: 'cover', position: 'centre', kernel: sharp.kernel.lanczos3 });
+  const buffer =
+    format === 'jpeg'
+      ? await pipe.jpeg({ quality, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer()
+      : await pipe.webp({ quality, effort: 6 }).toBuffer();
+  const meta = await sharp(buffer).metadata();
+  if (meta.exif || meta.xmp || meta.iptc) {
+    throw new Error(`Derived ${format} unexpectedly contains metadata`);
+  }
+  return { buffer, width: meta.width, height: meta.height, bytes: buffer.length };
+}
+
 export async function importAstroPhoto(opts) {
   const root = resolve(opts.root ?? '.');
   const maxEdge = opts.maxEdge ?? 3200;
@@ -250,39 +268,72 @@ export async function importAstroPhoto(opts) {
   ]);
   const updatedFiles = [`src/assets/photos/${slug}.jpg`, `src/content/photos/${slug}.md`];
 
-  // 同步 M42 模糊底图
+  // 同步 M42 模糊底图与账户页入口卡片封面
   const visualsPath = join(root, 'src', 'config', 'topic-visuals.ts');
-  if (slug === 'm42' && existsSync(visualsPath)) {
-    const blur = await makeBlurDataUri(encoded.buffer);
-    const prev = readFileSync(visualsPath, 'utf8');
-    const next = prev.replace(/(const M42_BLUR =\r?\n\s*)'data:image\/webp;base64,[^']+';/, `$1'${blur}';`);
-    if (next === prev) throw new Error('Failed to locate M42_BLUR in src/config/topic-visuals.ts');
-    plannedWrites.set(resolve(visualsPath), Buffer.from(next, 'utf8'));
-    updatedFiles.push('src/config/topic-visuals.ts');
+  if (slug === 'm42') {
+    if (existsSync(visualsPath)) {
+      const blur = await makeBlurDataUri(encoded.buffer);
+      const prev = readFileSync(visualsPath, 'utf8');
+      const re = /(const M42_BLUR =\r?\n\s*)'data:image\/webp;base64,[^']+';/;
+      if (!re.test(prev)) throw new Error('Failed to locate M42_BLUR in src/config/topic-visuals.ts');
+      const next = prev.replace(re, `$1'${blur}';`);
+      plannedWrites.set(resolve(visualsPath), Buffer.from(next, 'utf8'));
+      updatedFiles.push('src/config/topic-visuals.ts');
+    }
+    const m42EntryPath = join(root, 'src', 'assets', 'app', 'm42-entry.webp');
+    if (existsSync(m42EntryPath)) {
+      const entry = await encodeCoverDerivative(imagePath, { width: 760, height: 570, format: 'webp', quality: 86 });
+      plannedWrites.set(resolve(m42EntryPath), entry.buffer);
+      updatedFiles.push('src/assets/app/m42-entry.webp');
+    }
   }
 
-  // 同步 M31 宽图与可选竖图模糊底图
+  // 同步 M31 宽/竖图、模糊底图、登录/注册侧图与 OG 分享图
   const m31PicPath = join(root, 'src', 'components', 'M31Picture.astro');
   let portraitEncoded = null;
-  if (slug === 'm31' && existsSync(m31PicPath)) {
-    let picText = readFileSync(m31PicPath, 'utf8');
-    const blurWide = await makeBlurDataUri(encoded.buffer);
-    const afterWide = picText.replace(/(const blurWide = )'data:image\/webp;base64,[^']+';/, `$1'${blurWide}';`);
-    if (afterWide === picText) throw new Error('Failed to locate blurWide in src/components/M31Picture.astro');
-    picText = afterWide;
-    if (opts.portrait) {
-      const { imagePath: portraitPath } = resolveSourceInput(opts.portrait);
-      portraitEncoded = await encodeFinishedPlate(portraitPath, { maxEdge: Math.min(maxEdge || 2400, 2400), quality });
-      const portraitOut = join(photosDir, 'm31-portrait.jpg');
+  if (slug === 'm31') {
+    const portraitOut = join(photosDir, 'm31-portrait.jpg');
+    const portraitSource = opts.portrait ? resolveSourceInput(opts.portrait).imagePath : null;
+    if (portraitSource) {
+      portraitEncoded = await encodeFinishedPlate(portraitSource, { maxEdge: Math.min(maxEdge || 2400, 2400), quality });
       plannedWrites.set(resolve(portraitOut), portraitEncoded.buffer);
       updatedFiles.push('src/assets/photos/m31-portrait.jpg');
-      const blurTall = await makeBlurDataUri(portraitEncoded.buffer);
-      const afterTall = picText.replace(/(const blurTall = )'data:image\/webp;base64,[^']+';/, `$1'${blurTall}';`);
-      if (afterTall === picText) throw new Error('Failed to locate blurTall in src/components/M31Picture.astro');
-      picText = afterTall;
+    } else if (existsSync(portraitOut)) {
+      // 未显式指定竖版图时，从全分辨率源图居中裁切 1122×1604 竖版，保证手机首屏与宽图同步更新
+      portraitEncoded = await encodeCoverDerivative(imagePath, { width: 1122, height: 1604, format: 'jpeg', quality });
+      plannedWrites.set(resolve(portraitOut), portraitEncoded.buffer);
+      updatedFiles.push('src/assets/photos/m31-portrait.jpg');
     }
-    plannedWrites.set(resolve(m31PicPath), Buffer.from(picText, 'utf8'));
-    updatedFiles.push('src/components/M31Picture.astro');
+
+    if (existsSync(m31PicPath)) {
+      let picText = readFileSync(m31PicPath, 'utf8');
+      const blurWide = await makeBlurDataUri(encoded.buffer);
+      const wideRe = /(const blurWide = )'data:image\/webp;base64,[^']+';/;
+      if (!wideRe.test(picText)) throw new Error('Failed to locate blurWide in src/components/M31Picture.astro');
+      picText = picText.replace(wideRe, `$1'${blurWide}';`);
+      if (portraitEncoded) {
+        const blurTall = await makeBlurDataUri(portraitEncoded.buffer);
+        const tallRe = /(const blurTall = )'data:image\/webp;base64,[^']+';/;
+        if (!tallRe.test(picText)) throw new Error('Failed to locate blurTall in src/components/M31Picture.astro');
+        picText = picText.replace(tallRe, `$1'${blurTall}';`);
+      }
+      plannedWrites.set(resolve(m31PicPath), Buffer.from(picText, 'utf8'));
+      updatedFiles.push('src/components/M31Picture.astro');
+    }
+
+    const m31GatePath = join(root, 'src', 'assets', 'app', 'm31-gate.webp');
+    if (existsSync(m31GatePath)) {
+      const gate = await encodeCoverDerivative(portraitSource ?? imagePath, { width: 920, height: 1315, format: 'webp', quality: 86 });
+      plannedWrites.set(resolve(m31GatePath), gate.buffer);
+      updatedFiles.push('src/assets/app/m31-gate.webp');
+    }
+
+    const ogPath = join(root, 'public', 'og.jpg');
+    if (existsSync(ogPath)) {
+      const og = await encodeCoverDerivative(imagePath, { width: 1200, height: 630, format: 'jpeg', quality: 88 });
+      plannedWrites.set(resolve(ogPath), og.buffer);
+      updatedFiles.push('public/og.jpg');
+    }
   }
 
   // 校验 src + public 总大小不超过 15 MB（与 dist.test.mjs 同口径）
