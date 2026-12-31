@@ -14,7 +14,7 @@ interface Props {
 const { id, title, topic } = Astro.props;
 
 const entries = (
-  await getCollection('photos', ({ data }) => (topic ? data.topics.includes(topic) : !data.hero))
+  await getCollection('photos', ({ data }) => (topic ? data.topics.includes(topic) : true))
 ).sort((a, b) => a.data.order - b.data.order);
 const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...(await photoLink(data)) })));
 // 总览 2 张图时保持经典 1.45:1 等高双栏；3 张及以上或专题画廊自动切为等宽多列 3:2 网格
