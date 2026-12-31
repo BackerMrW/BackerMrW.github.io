@@ -2143,6 +2143,8 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     const [ox, oy] = spread.match(/at ([\d.]+)px ([\d.]+)px/).slice(1).map(Number);
     assert.ok(Math.hypot(ox - x, oy - y) < 1.5, spread);
     await page.waitForSelector('.flight-sun .flight-photo');
+    // 慢机器上截图前可能已经出现“正在打开…”，这里只比底色
+    await page.evaluate(() => { document.querySelector('.sky-flight .flight-status').style.visibility = 'hidden'; });
     await page.evaluate(() => { window.sunMove.currentTime = 620; });
     const last = await page.screenshot();
     assert.equal((await skySeen(page)).layers.includes('flight-layer'), false, '不抬头');
