@@ -175,6 +175,12 @@ async function makeBlurDataUri(buffer) {
   return `data:image/webp;base64,${tiny.toString('base64')}`;
 }
 
+/** Match existence separately from replacement so an identical blur is a valid retry. */
+function replaceBlurConstant(text, pattern, blur, location) {
+  if (!pattern.test(text)) throw new Error(`Failed to locate ${location}`);
+  return text.replace(pattern, (_, prefix) => `${prefix}'${blur}';`);
+}
+
 export async function importAstroPhoto(opts) {
   const root = resolve(opts.root ?? '.');
   const maxEdge = opts.maxEdge ?? 3200;
@@ -203,7 +209,11 @@ export async function importAstroPhoto(opts) {
 
   const code = opts.code ?? existing.code;
   const name = opts.name ?? existing.name;
-  const exposureSeconds = opts.exposure !== undefined ? parseDurationSeconds(opts.exposure) : existing.exposureSeconds;
+  // A new source may have different contributing frames. Never silently inherit an old image's exposure.
+  if (opts.exposure === undefined) {
+    throw new Error(`Missing --exposure for photo "${slug}"; provide the verified total exposure even for updates`);
+  }
+  const exposureSeconds = parseDurationSeconds(opts.exposure);
   const alt = opts.alt ?? existing.alt;
   if (!code) throw new Error(`Missing --code for new photo "${slug}"`);
   if (!name) throw new Error(`Missing --name for new photo "${slug}"`);
@@ -255,8 +265,7 @@ export async function importAstroPhoto(opts) {
   if (slug === 'm42' && existsSync(visualsPath)) {
     const blur = await makeBlurDataUri(encoded.buffer);
     const prev = readFileSync(visualsPath, 'utf8');
-    const next = prev.replace(/(const M42_BLUR =\r?\n\s*)'data:image\/webp;base64,[^']+';/, `$1'${blur}';`);
-    if (next === prev) throw new Error('Failed to locate M42_BLUR in src/config/topic-visuals.ts');
+    const next = replaceBlurConstant(prev, /(const M42_BLUR =\r?\n\s*)'data:image\/webp;base64,[^']+';/, blur, 'M42_BLUR in src/config/topic-visuals.ts');
     plannedWrites.set(resolve(visualsPath), Buffer.from(next, 'utf8'));
     updatedFiles.push('src/config/topic-visuals.ts');
   }
@@ -267,9 +276,7 @@ export async function importAstroPhoto(opts) {
   if (slug === 'm31' && existsSync(m31PicPath)) {
     let picText = readFileSync(m31PicPath, 'utf8');
     const blurWide = await makeBlurDataUri(encoded.buffer);
-    const afterWide = picText.replace(/(const blurWide = )'data:image\/webp;base64,[^']+';/, `$1'${blurWide}';`);
-    if (afterWide === picText) throw new Error('Failed to locate blurWide in src/components/M31Picture.astro');
-    picText = afterWide;
+    picText = replaceBlurConstant(picText, /(const blurWide = )'data:image\/webp;base64,[^']+';/, blurWide, 'blurWide in src/components/M31Picture.astro');
     if (opts.portrait) {
       const { imagePath: portraitPath } = resolveSourceInput(opts.portrait);
       portraitEncoded = await encodeFinishedPlate(portraitPath, { maxEdge: Math.min(maxEdge || 2400, 2400), quality });
@@ -277,9 +284,7 @@ export async function importAstroPhoto(opts) {
       plannedWrites.set(resolve(portraitOut), portraitEncoded.buffer);
       updatedFiles.push('src/assets/photos/m31-portrait.jpg');
       const blurTall = await makeBlurDataUri(portraitEncoded.buffer);
-      const afterTall = picText.replace(/(const blurTall = )'data:image\/webp;base64,[^']+';/, `$1'${blurTall}';`);
-      if (afterTall === picText) throw new Error('Failed to locate blurTall in src/components/M31Picture.astro');
-      picText = afterTall;
+      picText = replaceBlurConstant(picText, /(const blurTall = )'data:image\/webp;base64,[^']+';/, blurTall, 'blurTall in src/components/M31Picture.astro');
     }
     plannedWrites.set(resolve(m31PicPath), Buffer.from(picText, 'utf8'));
     updatedFiles.push('src/components/M31Picture.astro');
@@ -352,7 +357,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
 
   if (!values.src) {
     console.error(
-      'Usage: node scripts/import-astro-photo.mjs --src <file|astroimgRunDir> [--slug <slug>] [--code <M42>] [--name <名称>] [--exposure <9240|2h34m>] [--alt <图注>] [--topics <csv>] [--order <n>] [--max-edge 3200] [--quality 94] [--portrait <file>] [--dry-run] [--json]',
+      'Usage: node scripts/import-astro-photo.mjs --src <file|astroimgRunDir> [--slug <slug>] [--code <M42>] [--name <名称>] --exposure <9240|2h34m> [--alt <图注>] [--topics <csv>] [--order <n>] [--max-edge 3200] [--quality 94] [--portrait <file>] [--dry-run] [--json]',
     );
     process.exit(1);
   }
