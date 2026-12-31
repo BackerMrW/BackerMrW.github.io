@@ -28,11 +28,19 @@ npm test         # 检查构建产物与浏览器表现；没有 Chrome 时可�
 | 星空的数量、亮度、冷暖、光变 | `src/config/starfield.ts` |
 | 颜色、字体、圆角、宽度（分 `night` / `hearth`） | `src/styles/tokens/` |
 | 主页首屏底图 | `src/assets/hub/meadow-hero.webp`，冬季为 `winter-hero.webp`（无元数据 WebP） |
-| 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/`；`hero: true` 的那张在天文总览里只出现在首屏；`topics` 决定归入哪些子专题 |
+| 深空摄影照片 | `src/content/photos/`，图片放 `src/assets/photos/`；`hero: true` 的那张在天文总览里只出现在首屏；`topics` 决定归入哪些子专题；支持用 `npm run photo:import -- --src <成片或目录>` 一键高清导入 |
 | 天文子专题的名称、顺序、对应天体 | `src/config/astro-topics.ts`；简介、参数和正文在 `src/content/astro-topics/<slug>.md` |
 | 开源项目 | `src/content/projects/` |
 
-照片和插画放进来前先清除 EXIF/XMP/IPTC 元数据并压缩，原片不要提交。
+照片和插画放进来前先清除 EXIF/XMP/IPTC 元数据，原片不要提交。深空成片建议直接用一键导入脚本处理（自动转 4:4:4 高清无元数据 JPEG、保留最高 3200px 锐度、灯箱直出零二次压缩、自动同步 `M42`/`M31` 模糊底图与全仓 15 MB 预算校验）：
+
+```bash
+# 更新已有目标（自动同步模糊底图，未填字段沿用原值）
+npm run photo:import -- --src "<成片路径或 astroimg 输出目录>" --slug m42 --exposure 3h10m
+
+# 新增深空目标（自动分配顺序并归入 deep-sky，3 张及以上摄影区自动切为多列网格）
+npm run photo:import -- --src "<成片路径或 astroimg 输出目录>" --code SH2-190 --name 心脏星云 --exposure 4h --alt "心脏星云 SH2-190：..."
+```
 
 ## 新增一个主题
 
