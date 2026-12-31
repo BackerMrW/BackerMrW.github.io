@@ -2142,12 +2142,13 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     const spread = await page.evaluate(() => window.sunMove.effect.getKeyframes()[0].clipPath);
     const [ox, oy] = spread.match(/at ([\d.]+)px ([\d.]+)px/).slice(1).map(Number);
     assert.ok(Math.hypot(ox - x, oy - y) < 1.5, spread);
-    await page.evaluate(() => window.sunMove.play());
-    await page.waitForFunction((text) => document.querySelector('.sky-flight .flight-status')?.textContent === text, openingText('太阳'));
-    await page.evaluate(() => { document.querySelector('.sky-flight .flight-status').style.visibility = 'hidden'; });
+    await page.waitForSelector('.flight-sun .flight-photo');
+    await page.evaluate(() => { window.sunMove.currentTime = 620; });
     const last = await page.screenshot();
     assert.equal((await skySeen(page)).layers.includes('flight-layer'), false, '不抬头');
     assert.deepEqual(requests.filter((u) => /\/_astro\/m31\./.test(u)), []);
+    await page.evaluate(() => window.sunMove.play());
+    await page.waitForFunction((text) => document.querySelector('.sky-flight .flight-status')?.textContent === text, openingText('太阳'));
     await release();
     await page.mouse.click(640, 360);
     await page.waitForURL('**' + path);
