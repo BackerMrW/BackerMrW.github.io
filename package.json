@@ -21,7 +21,8 @@
     "test:integration": "node --test --test-concurrency=1 --test-timeout=180000 tests/integration/*.test.mjs",
     "test:ui": "node --test --test-concurrency=1 --test-timeout=180000 tests/ui/*.test.mjs",
     "admin:grant": "node scripts/grant-admin.mjs",
-    "bench:hash": "node scripts/bench-hash.mjs"
+    "bench:hash": "node scripts/bench-hash.mjs",
+    "photo:import": "node scripts/import-astro-photo.mjs"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^15.0.0",

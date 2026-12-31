@@ -17,21 +17,23 @@ const entries = (
   await getCollection('photos', ({ data }) => (topic ? data.topics.includes(topic) : !data.hero))
 ).sort((a, b) => a.data.order - b.data.order);
 const photos = await Promise.all(entries.map(async ({ data }) => ({ ...data, ...(await photoLink(data)) })));
+// 总览 2 张图时保持经典 1.45:1 等高双栏；3 张及以上或专题画廊自动切为等宽多列 3:2 网格
+const uniformGrid = Boolean(topic) || photos.length > 2;
 ---
 
 <section class="section" id={id} aria-labelledby={`${id}-title`}>
   <h2 id={`${id}-title`}>{title}</h2>
-  <div class:list={['grid', { 'topic-grid': Boolean(topic) }]}>
+  <div class:list={['grid', { 'topic-grid': uniformGrid }]}>
     {
       photos.map((p) => (
-        <figure class:list={['card', { featured: !topic && p.featured }]}>
+        <figure class:list={['card', { featured: !uniformGrid && p.featured }]}>
           <a {...p.attrs}>
             <Picture
               src={p.image}
               formats={['avif', 'webp']}
-              widths={p.featured ? [480, 800, 1340] : [400, 700, 1300]}
-              sizes={topic ? '(max-width: 680px) 100vw, (max-width: 960px) 50vw, 340px' : '(max-width: 680px) 100vw, 630px'}
-              quality={p.featured ? 60 : 50}
+              widths={uniformGrid ? [480, 800, 1340] : p.featured ? [480, 800, 1340] : [400, 700, 1300]}
+              sizes={uniformGrid ? '(max-width: 680px) 100vw, (max-width: 960px) 50vw, 340px' : '(max-width: 680px) 100vw, 630px'}
+              quality={p.featured ? 78 : 74}
               alt={p.alt}
             />
             <ExpandIcon />

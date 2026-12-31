@@ -1,6 +1,6 @@
 // 在真实浏览器里检查首页和 /agn/。默认用 Chrome，本机可设 BROWSER_CHANNEL=msedge
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
@@ -10,6 +10,34 @@ import {
   SKY_OUTLINE_WINTER, computeCoverTransform, getFocalPoint, groundColor, hexToRgb, parseWinterPoster, relativeLuminance, sampleSkyAtmosphere,
 } from '../src/config/meadow-scene.ts';
 import { ASTRO_TOPICS, openingText, topicPath } from '../src/config/astro-topics.ts';
+import { formatExposure } from '../src/scripts/format.ts';
+
+/** 从 src/content/photos/*.md 读取照片清单，导入新成片或更新曝光后测试自动同步 */
+function readPhotoCatalog() {
+  const dir = 'src/content/photos';
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => {
+      const text = readFileSync(join(dir, f), 'utf8');
+      const field = (k) => text.match(new RegExp(`^${k}:\\s*(.+)$`, 'm'))?.[1]?.trim().replace(/^['"]|['"]$/g, '');
+      const topics = [...(text.match(/^topics:\s*\r?\n((?:\s*-\s*.+\r?\n?)*)/m)?.[1] ?? '').matchAll(/^\s*-\s*(.+)$/gm)].map((m) => m[1].trim());
+      return {
+        slug: f.replace(/\.md$/, ''),
+        code: field('code'),
+        name: field('name'),
+        exposureSeconds: Number(field('exposureSeconds')),
+        order: Number(field('order')),
+        hero: field('hero') === 'true',
+        topics: topics.length ? topics : ['deep-sky'],
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+const PHOTO_CATALOG = readPhotoCatalog();
+const HERO_PHOTO = PHOTO_CATALOG.find((p) => p.hero);
+const GALLERY_PHOTOS = PHOTO_CATALOG.filter((p) => !p.hero);
+const ASTRO_PHOTO_CODES = [HERO_PHOTO.code, ...GALLERY_PHOTOS.map((p) => p.code)];
+const DEEP_SKY_CODES = PHOTO_CATALOG.filter((p) => p.topics.includes('deep-sky')).map((p) => p.code);
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 // @astrojs/cloudflare@15 的客户端静态产物根目录
@@ -1578,8 +1606,8 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
       const { context, page, errors } = await open('/astro/', { viewport: { width, height } });
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'night');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      assert.deepEqual(await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.dataset.photo.split(' ')[0])), ['M31', 'M42', 'M33']);
-      for (const i of [0, 1, 2]) {
+      assert.deepEqual(await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.dataset.photo.split(' ')[0])), ASTRO_PHOTO_CODES);
+      for (let i = 0; i < ASTRO_PHOTO_CODES.length; i++) {
         await page.locator('a[data-photo]').nth(i).click();
         const image = page.locator('#lightbox img');
         await image.evaluate((img) => img.decode());
@@ -1615,7 +1643,8 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     await link.focus();
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), true);
-    assert.match(await page.locator('#lightbox-title').innerText(), /M42 猎户座大星云，总曝光 2 小时 34 分/);
+    const first = GALLERY_PHOTOS[0];
+    assert.equal(await page.locator('#lightbox-title').innerText(), `${first.code} ${first.name}，总曝光 ${formatExposure(first.exposureSeconds)}`);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#lightbox').evaluate((d) => d.open), false);
     assert.equal(await link.evaluate((a) => document.activeElement === a), true);
@@ -1638,12 +1667,12 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     const { context, page } = await open('/astro/', { reducedMotion: 'reduce' });
     assert.equal(await page.locator('.hero .identity').innerText(), '天体物理方向硕士生');
     await page.locator('.hero').getByText('查看大图').click();
-    assert.match(await page.locator('#lightbox-title').innerText(), /M31 仙女座星系，总曝光 9 分/);
+    assert.equal(await page.locator('#lightbox-title').innerText(), `${HERO_PHOTO.code} ${HERO_PHOTO.name}，总曝光 ${formatExposure(HERO_PHOTO.exposureSeconds)}`);
     await page.keyboard.press('Escape');
     await context.close();
   });
 
-  test('摄影区两张照片：并排时等高，手机上都是 3:2', async () => {
+  test('摄影区照片网格：桌面同行等高，手机上都是 3:2', async () => {
     const { context, page } = await open('/astro/');
     for (const [width, height] of [[1440, 900], [800, 400], [768, 1024], [690, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
@@ -2289,8 +2318,8 @@ describe('天文子专题页', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('深空页三张照片按顺序排，首屏已有的照片不再重复', async () => {
-    for (const [slug, photos] of [['deep-sky', ['M42', 'M33', 'M31']], ['m31', ['M31']], ['m42', ['M42']], ['moon', []], ['sun', []]]) {
+  test('深空页照片按顺序排，首屏已有的照片不再重复', async () => {
+    for (const [slug, photos] of [['deep-sky', DEEP_SKY_CODES], ['m31', ['M31']], ['m42', ['M42']], ['moon', []], ['sun', []]]) {
       const { context, page } = await open(topicPath(slug));
       assert.deepEqual(await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.dataset.photo.split(' ')[0])), photos, slug);
       if (photos.length) {
