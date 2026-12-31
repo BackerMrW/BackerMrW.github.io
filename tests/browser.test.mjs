@@ -2122,13 +2122,16 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     const release = await stayPut(page, path);
     const [x, y] = placeIn(width, height).to(...at);
     await page.evaluate(() => {
-      new MutationObserver((_, watch) => {
-        const move = document.querySelector('.flight-sun')?.getAnimations()[0];
-        if (!move) return;
-        watch.disconnect();
-        move.pause();
-        window.sunMove = move;
-      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+      const orig = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const move = orig.apply(this, args);
+        if (this.classList?.contains('flight-sun')) {
+          Element.prototype.animate = orig;
+          move.pause();
+          window.sunMove = move;
+        }
+        return move;
+      };
     });
     await page.mouse.click(x, y);
     await page.waitForFunction(() => window.sunMove);
