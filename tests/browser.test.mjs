@@ -35,7 +35,7 @@ function readPhotoCatalog() {
 }
 const PHOTO_CATALOG = readPhotoCatalog();
 const HERO_PHOTO = PHOTO_CATALOG.find((p) => p.hero);
-const GALLERY_PHOTOS = PHOTO_CATALOG.filter((p) => !p.hero);
+const GALLERY_PHOTOS = PHOTO_CATALOG;
 const ASTRO_PHOTO_CODES = [HERO_PHOTO.code, ...GALLERY_PHOTOS.map((p) => p.code)];
 const DEEP_SKY_CODES = PHOTO_CATALOG.filter((p) => p.topics.includes('deep-sky')).map((p) => p.code);
 
@@ -1663,10 +1663,13 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     await context.close();
   });
 
-  test('首屏写明身份；M31 从首屏打开大图，摄影区不重复', async () => {
+  test('首屏写明身份；M31 从首屏与摄影区均可打开大图', async () => {
     const { context, page } = await open('/astro/', { reducedMotion: 'reduce' });
     assert.equal(await page.locator('.hero .identity').innerText(), '天体物理方向硕士生');
     await page.locator('.hero').getByText('查看大图').click();
+    assert.equal(await page.locator('#lightbox-title').innerText(), `${HERO_PHOTO.code} ${HERO_PHOTO.name}，总曝光 ${formatExposure(HERO_PHOTO.exposureSeconds)}`);
+    await page.keyboard.press('Escape');
+    await page.locator(`#photos a[data-photo^="${HERO_PHOTO.code} "]`).click();
     assert.equal(await page.locator('#lightbox-title').innerText(), `${HERO_PHOTO.code} ${HERO_PHOTO.name}，总曝光 ${formatExposure(HERO_PHOTO.exposureSeconds)}`);
     await page.keyboard.press('Escape');
     await context.close();
@@ -1676,10 +1679,12 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     const { context, page } = await open('/astro/');
     for (const [width, height] of [[1440, 900], [800, 400], [768, 1024], [690, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
-      const [a, b] = await page.locator('#photos figure img').evaluateAll((els) => els.map((img) => { const r = img.getBoundingClientRect(); return [r.width, r.height, r.top]; }));
-      assert.ok(Math.abs(a[0] / a[1] - 1.5) < 0.01, `${width}: ${a}`);
-      if (width > 680) assert.ok(Math.abs(a[1] - b[1]) < 1 && Math.abs(a[2] - b[2]) < 1, `${width}: ${a} / ${b}`);
-      else assert.ok(Math.abs(b[0] / b[1] - 1.5) < 0.01 && b[2] >= a[2] + a[1] + 40, `${width}: ${a} / ${b}`);
+      const cards = await page.locator('#photos figure img').evaluateAll((els) => els.map((img) => { const r = img.getBoundingClientRect(); return [r.width, r.height, r.top]; }));
+      const [a, b, c] = cards;
+      for (const item of cards) assert.ok(Math.abs(item[0] / item[1] - 1.5) < 0.01, `${width}: ${item}`);
+      if (width > 960 && c) assert.ok(Math.abs(a[1] - b[1]) < 1 && Math.abs(a[2] - b[2]) < 1 && Math.abs(a[1] - c[1]) < 1 && Math.abs(a[2] - c[2]) < 1, `${width}: ${cards}`);
+      else if (width > 680) assert.ok(Math.abs(a[1] - b[1]) < 1 && Math.abs(a[2] - b[2]) < 1, `${width}: ${cards}`);
+      else assert.ok(b[2] >= a[2] + a[1] + 40, `${width}: ${cards}`);
     }
     await context.close();
   });
@@ -1796,7 +1801,7 @@ describe('/astro/ 天文主题页', { concurrency: 4 }, () => {
     const { context, page } = await open('/astro/', { javaScriptEnabled: false });
     for (const text of ['BackerMrW', '活动星系核与 TeV 耀变体的光变和偏振', 'siril-ipados']) assert.ok(await page.getByText(text).first().isVisible(), text);
     const links = await page.locator('a[data-photo]').evaluateAll((els) => els.map((a) => a.getAttribute('href')));
-    assert.equal(links.length, 3);
+    assert.equal(links.length, ASTRO_PHOTO_CODES.length);
     for (const href of links) assert.match((await page.goto(base + href)).headers()['content-type'], /^image\//);
     await context.close();
   });
@@ -2117,13 +2122,16 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     const release = await stayPut(page, path);
     const [x, y] = placeIn(width, height).to(...at);
     await page.evaluate(() => {
-      new MutationObserver((_, watch) => {
-        const move = document.querySelector('.flight-sun')?.getAnimations()[0];
-        if (!move) return;
-        watch.disconnect();
-        move.pause();
-        window.sunMove = move;
-      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+      const orig = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const move = orig.apply(this, args);
+        if (this.classList?.contains('flight-sun')) {
+          Element.prototype.animate = orig;
+          move.pause();
+          window.sunMove = move;
+        }
+        return move;
+      };
     });
     await page.mouse.click(x, y);
     await page.waitForFunction(() => window.sunMove);
@@ -2143,6 +2151,8 @@ describe('首页天空里的天体', { concurrency: 4 }, () => {
     const [ox, oy] = spread.match(/at ([\d.]+)px ([\d.]+)px/).slice(1).map(Number);
     assert.ok(Math.hypot(ox - x, oy - y) < 1.5, spread);
     await page.waitForSelector('.flight-sun .flight-photo');
+    // 慢机器上截图前可能已经出现“正在打开…”，这里只比底色
+    await page.evaluate(() => { document.querySelector('.sky-flight .flight-status').style.visibility = 'hidden'; });
     await page.evaluate(() => { window.sunMove.currentTime = 620; });
     const last = await page.screenshot();
     assert.equal((await skySeen(page)).layers.includes('flight-layer'), false, '不抬头');

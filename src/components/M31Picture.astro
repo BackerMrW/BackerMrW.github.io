@@ -20,8 +20,8 @@ const [wideAvif, wideWebp, tallAvif, tallWebp] = await Promise.all([
 ]);
 const phone = '(max-width: 680px)';
 // 28px 宽的模糊小样，照片到之前先垫着，不露空底
-const blurWide = 'data:image/webp;base64,UklGRk4AAABXRUJQVlA4IEIAAACQAwCdASocABMAPvVmqk4qpaQiMAgBUB6JZwDGBCHfi/+9I6wQAP7ugBxNZth2P1YzCLV6LAOQRDZPok739b4AAAA=';
-const blurTall = 'data:image/webp;base64,UklGRmgAAABXRUJQVlA4IFwAAADwBACdASocACgAPuFepk4opSOiNUgBEBwJZwDMlCzayFZ8hsinkftFjsXJOqoXRAAA/vC7oCGvzn7rlw5arPde08bIM8HxnC+qAxCW+VD2SxjTunr5Lg++OhQAAA==';
+const blurWide = 'data:image/webp;base64,UklGRlwAAABXRUJQVlA4IFAAAAAwBACdASocABIAPrlKn0onJCKhsAgA4BcJZwDO7CHfwNMvy9ftSKzW6OAA/vVsCDZ1gB1NV5stq1Tk4688oVfPqN4JaxcHPCsRgr/EjVAAAA==';
+const blurTall = 'data:image/webp;base64,UklGRnwAAABXRUJQVlA4IHAAAABQBQCdASocACgAPrFMnUonJKKhtVgIAOAWCWcAyFxFbSrwALfY8pntfiaFSCgZcGNdlAAA/vkPfWreHo1XFQojliIS3HpY07SFDJCNaMFmrWyxkR89iHViZsb7aLsZxjaTF3yIQHILIG3XrTkxNoAA';
 ---
 
 <picture class="m31" style={`--blur-wide:url(${blurWide});--blur-tall:url(${blurTall})`}>

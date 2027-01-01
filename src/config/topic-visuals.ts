@@ -4,7 +4,7 @@ import type { TopicSlug } from './astro-topics.ts';
 
 // 由 src/assets/photos/m42.jpg 生成的 28px 宽无 EXIF 模糊小样
 const M42_BLUR =
-  'data:image/webp;base64,UklGRnAAAABXRUJQVlA4IGQAAAAQBACdASocABUAPsFap06npSOiKAgA8BgJQAAdnMx2WC/KqVTlFrlhwAD+/KYJDHVd0lI2t3Qn/jfkv+TBWeFvSjzEihCb4gmZNhz3Db05lGlaGU/mL8XnNPDUIkvrfuR1OoAA';
+  'data:image/webp;base64,UklGRl4AAABXRUJQVlA4IFIAAAAwBACdASocABMAPrlMnkonJCKhsAgA4BcJZQDKACHfxyKMXm3Wt55ejwAA/vd4FwTsz2RmJ8ubRjDjkl9deDDV6l3KnLzW6mkExK6osVxumAAA';
 
 export const TOPIC_ART: Readonly<Record<Exclude<TopicSlug, 'm31'>, string>> = {
   moon: [

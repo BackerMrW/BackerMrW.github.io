@@ -6,6 +6,9 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { importAstroPhoto, parseDurationSeconds, resolveSourceInput, slugifyCode } from '../../scripts/import-astro-photo.mjs';
 
+// Windows 上 libvips 缓存会短暂持有临时目录句柄，关闭缓存避免测试清理 EPERM
+sharp.cache(false);
+
 function makeFixtureRoot() {
   const dir = mkdtempSync(join(tmpdir(), 'astro-import-'));
   mkdirSync(join(dir, 'src', 'assets', 'photos'), { recursive: true });
@@ -88,8 +91,70 @@ test('更新 M42：剥离 EXIF、保留未传字段并自动同步 M42_BLUR 模�
     assert.equal(readFileSync(join(root, 'src', 'config', 'topic-visuals.ts'), 'utf8'), visuals);
     assert.equal(readFileSync(join(root, 'src', 'content', 'photos', 'm42.md'), 'utf8'), md);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(srcDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(srcDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('更新 M31 与 M42 时同步全部派生图（登录侧图、竖屏首图、入口卡片、OG 封面）', async () => {
+  const root = makeFixtureRoot();
+  const srcDir = mkdtempSync(join(tmpdir(), 'astro-src-'));
+  try {
+    mkdirSync(join(root, 'src', 'assets', 'app'), { recursive: true });
+    mkdirSync(join(root, 'src', 'components'), { recursive: true });
+    writeFileSync(join(root, 'src', 'assets', 'app', 'm42-entry.webp'), 'old');
+    writeFileSync(join(root, 'src', 'assets', 'app', 'm31-gate.webp'), 'old');
+    writeFileSync(join(root, 'src', 'assets', 'photos', 'm31-portrait.jpg'), 'old');
+    writeFileSync(join(root, 'public', 'og.jpg'), 'old');
+    writeFileSync(
+      join(root, 'src', 'content', 'photos', 'm31.md'),
+      `---\ncode: M31\nname: 仙女座星系\nexposureSeconds: 540\nimage: ../../assets/photos/m31.jpg\nalt: 旧 M31\norder: 3\nhero: true\ntopics:\n  - m31\n  - deep-sky\n---\n`,
+    );
+    writeFileSync(
+      join(root, 'src', 'components', 'M31Picture.astro'),
+      `const blurWide = 'data:image/webp;base64,OLD_W';\nconst blurTall = 'data:image/webp;base64,OLD_T';\n`,
+    );
+
+    const m42Src = join(srcDir, 'm42.png');
+    await sharp({ create: { width: 1200, height: 800, channels: 3, background: { r: 220, g: 70, b: 120 } } }).png().toFile(m42Src);
+    const m42Res = await importAstroPhoto({ root, src: m42Src, slug: 'm42', exposure: 9240 });
+    assert.equal(m42Res.exposureSeconds, 9240);
+    assert.ok(m42Res.updatedFiles.includes('src/assets/app/m42-entry.webp'));
+    const entryMeta = await sharp(join(root, 'src', 'assets', 'app', 'm42-entry.webp')).metadata();
+    assert.equal(`${entryMeta.width}x${entryMeta.height}`, '760x570');
+    assert.equal(entryMeta.format, 'webp');
+
+    const m31Src = join(srcDir, 'm31.png');
+    await sharp({ create: { width: 2400, height: 1600, channels: 3, background: { r: 180, g: 160, b: 130 } } }).png().toFile(m31Src);
+    const m31Res = await importAstroPhoto({ root, src: m31Src, slug: 'm31', exposure: '5m' });
+    assert.equal(m31Res.exposureSeconds, 300);
+    for (const f of [
+      'src/assets/photos/m31.jpg',
+      'src/assets/photos/m31-portrait.jpg',
+      'src/components/M31Picture.astro',
+      'src/assets/app/m31-gate.webp',
+      'public/og.jpg',
+    ]) {
+      assert.ok(m31Res.updatedFiles.includes(f), `missing ${f}`);
+    }
+    const gateMeta = await sharp(join(root, 'src', 'assets', 'app', 'm31-gate.webp')).metadata();
+    assert.equal(`${gateMeta.width}x${gateMeta.height}`, '920x1315');
+    assert.equal(gateMeta.format, 'webp');
+    const portraitMeta = await sharp(join(root, 'src', 'assets', 'photos', 'm31-portrait.jpg')).metadata();
+    assert.equal(`${portraitMeta.width}x${portraitMeta.height}`, '1122x1604');
+    const ogMeta = await sharp(join(root, 'public', 'og.jpg')).metadata();
+    assert.equal(`${ogMeta.width}x${ogMeta.height}`, '1200x630');
+    const picText = readFileSync(join(root, 'src', 'components', 'M31Picture.astro'), 'utf8');
+    assert.doesNotMatch(picText, /OLD_W|OLD_T/);
+
+    // The updated derivative pipeline is also safe to rerun with the same source.
+    const outputs = m31Res.updatedFiles.map((f) => join(root, f));
+    const before = outputs.map((f) => readFileSync(f));
+    await importAstroPhoto({ root, src: m31Src, slug: 'm31', exposure: '5m' });
+    assert.deepEqual(outputs.map((f) => readFileSync(f)), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(srcDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
@@ -134,8 +199,8 @@ test('新增未收录目标：自动分配 order、归入 deep-sky，dry-run 不
     assert.match(md, /order: 2/);
     assert.match(md, /- deep-sky/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(srcDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(srcDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
@@ -155,8 +220,8 @@ test('更新已有照片必须明确提供曝光时长，dry-run 与实际导入
       assert.deepEqual([mdPath, jpgPath, visualsPath].map((p) => readFileSync(p)), before);
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(srcDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(srcDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
@@ -180,7 +245,7 @@ test('M31 宽图与竖图连续导入相同成片时可重复执行，真实缺�
     writeFileSync(picPath, first.replace(/const blurTall = [^\n]+\n/, ''));
     await assert.rejects(importAstroPhoto(options), /Failed to locate blurTall/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(srcDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(srcDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
