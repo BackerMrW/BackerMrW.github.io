@@ -23,7 +23,7 @@ export function parseDurationSeconds(input) {
     if (n > 0) return n;
     throw new Error(`Exposure must be positive: ${s}`);
   }
-  const re = /(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|小时|m|min|mins|minute|minutes|分|分钟|s|sec|secs|second|seconds|秒)/gi;
+  const re = /(\d+(?:\.\d+)?)\s*(hours|hour|hrs|hr|h|小时|minutes|minute|mins|min|m|分钟|分|seconds|second|secs|sec|s|秒)/gi;
   let total = 0;
   let matched = '';
   for (const m of s.matchAll(re)) {
@@ -221,7 +221,11 @@ export async function importAstroPhoto(opts) {
 
   const code = opts.code ?? existing.code;
   const name = opts.name ?? existing.name;
-  const exposureSeconds = opts.exposure !== undefined ? parseDurationSeconds(opts.exposure) : existing.exposureSeconds;
+  // A new source may have different contributing frames. Never silently inherit an old image's exposure.
+  if (opts.exposure === undefined) {
+    throw new Error(`Missing --exposure for photo "${slug}"; provide the verified total exposure even for updates`);
+  }
+  const exposureSeconds = parseDurationSeconds(opts.exposure);
   const alt = opts.alt ?? existing.alt;
   if (!code) throw new Error(`Missing --code for new photo "${slug}"`);
   if (!name) throw new Error(`Missing --name for new photo "${slug}"`);
@@ -403,7 +407,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
 
   if (!values.src) {
     console.error(
-      'Usage: node scripts/import-astro-photo.mjs --src <file|astroimgRunDir> [--slug <slug>] [--code <M42>] [--name <名称>] [--exposure <9240|2h34m>] [--alt <图注>] [--topics <csv>] [--order <n>] [--max-edge 3200] [--quality 94] [--portrait <file>] [--dry-run] [--json]',
+      'Usage: node scripts/import-astro-photo.mjs --src <file|astroimgRunDir> [--slug <slug>] [--code <M42>] [--name <名称>] --exposure <9240|2h34m> [--alt <图注>] [--topics <csv>] [--order <n>] [--max-edge 3200] [--quality 94] [--portrait <file>] [--dry-run] [--json]',
     );
     process.exit(1);
   }
