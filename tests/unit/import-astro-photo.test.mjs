@@ -32,6 +32,15 @@ test('曝光时长解析支持秒数与中英文时分秒格式', () => {
   assert.equal(parseDurationSeconds('2h34m'), 9240);
   assert.equal(parseDurationSeconds('1小时 25分 30秒'), 5130);
   assert.equal(parseDurationSeconds('2.5h'), 9000);
+  // Long unit spellings must be matched before their single-letter prefixes.
+  assert.equal(parseDurationSeconds('1小时7分钟'), 4020);
+  assert.equal(parseDurationSeconds('25分钟'), 1500);
+  assert.equal(parseDurationSeconds('25 minutes'), 1500);
+  assert.equal(parseDurationSeconds('1 hour 7 minutes'), 4020);
+  assert.equal(parseDurationSeconds('1hr 7mins 30secs'), 4050);
+  assert.equal(parseDurationSeconds('30 seconds'), 30);
+  assert.throws(() => parseDurationSeconds('25分钟abc'));
+  assert.throws(() => parseDurationSeconds('25 minutesx'));
   assert.throws(() => parseDurationSeconds('0'));
   assert.throws(() => parseDurationSeconds('abc'));
 });

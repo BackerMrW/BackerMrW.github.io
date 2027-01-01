@@ -23,7 +23,7 @@ export function parseDurationSeconds(input) {
     if (n > 0) return n;
     throw new Error(`Exposure must be positive: ${s}`);
   }
-  const re = /(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|小时|m|min|mins|minute|minutes|分|分钟|s|sec|secs|second|seconds|秒)/gi;
+  const re = /(\d+(?:\.\d+)?)\s*(hours|hour|hrs|hr|h|小时|minutes|minute|mins|min|m|分钟|分|seconds|second|secs|sec|s|秒)/gi;
   let total = 0;
   let matched = '';
   for (const m of s.matchAll(re)) {
